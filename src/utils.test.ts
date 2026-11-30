@@ -13,10 +13,11 @@ import {
     expandParam,
     handleAssinafyResponse,
     idempotencyConfig,
-    isE164PhoneNumber,
+    isPhoneNumber,
     isEmail,
     MAX_LIST_PAGE_SIZE,
-    serializeJsonRecord,
+    assertTimestamp,
+    requireIdList,
     toSdkError,
 } from './utils';
 import { ApiError, AssinafyError, NetworkError, ValidationError } from './errors';
@@ -80,19 +81,6 @@ describe('assertExpirationDate', () => {
             null,
         ]) {
             expect(() => assertExpirationDate(value, 'expires_at')).toThrow(ValidationError);
-        }
-    });
-});
-
-describe('serializeJsonRecord', () => {
-    test('requires serialization to remain a JSON object', () => {
-        expect(serializeJsonRecord({ id: 1 }, 'metadata')).toBe('{"id":1}');
-        for (const value of [
-            { toJSON: () => undefined },
-            { toJSON: () => null },
-            { toJSON: () => [] },
-        ]) {
-            expect(() => serializeJsonRecord(value, 'metadata')).toThrow(ValidationError);
         }
     });
 });
@@ -438,20 +426,19 @@ describe('shared contact validation', () => {
         }
     });
 
-    test('isE164PhoneNumber enforces + then 2-15 digits with no leading zero', () => {
-        for (const value of ['+5511999998888', '+12', '+123456789012345']) {
-            expect(isE164PhoneNumber(value)).toBe(true);
+    test('isPhoneNumber accepts E.164 and Brazilian numbers the API normalizes', () => {
+        for (const value of ['+5511999998888', '5511999998888', '(48) 99999-0000', '+55 11 99999-8888', '+12025550123']) {
+            expect(isPhoneNumber(value)).toBe(true);
         }
         for (const value of [
-            '5511999998888',        // no +
-            '+0511999998888',       // leading zero
-            '+1',                   // too short
+            '1234567',              // 7 digits, too short
             '+1234567890123456',    // 16 digits, too long
-            '+55 11 99999-8888',    // punctuation
+            '+55 11 9999a-8888',    // letter
+            'signer@example.com',
             '',
             null,
         ]) {
-            expect(isE164PhoneNumber(value)).toBe(false);
+            expect(isPhoneNumber(value)).toBe(false);
         }
     });
 
@@ -470,18 +457,36 @@ describe('shared request guards', () => {
         }
     });
 
+    test('assertTimestamp accepts ISO dates and whole Unix seconds only', () => {
+        for (const value of [0, 1_800_000_000, '2027-01-15', '2027-01-15T12:00:00', '2027-01-15T12:00:00-03:00']) {
+            expect(() => assertTimestamp(value, 'send_at')).not.toThrow();
+        }
+        for (const value of [-1, 1.5, NaN, Infinity, '', 'tomorrow', '2027-02-29', null, undefined, {}, []]) {
+            expect(() => assertTimestamp(value, 'send_at')).toThrow(ValidationError);
+        }
+    });
+
+    test('requireIdList returns a copy of a list of non-empty IDs and refuses anything else', () => {
+        const ids = ['a', 'b'];
+        const copy = requireIdList(ids, 'ids');
+        expect(copy).toEqual(ids);
+        expect(copy).not.toBe(ids);
+        expect(requireIdList([], 'ids')).toEqual([]);
+        for (const value of [undefined, null, 'a', {}, [''], [' '], [1], ['a', null]]) {
+            expect(() => requireIdList(value, 'ids')).toThrow(ValidationError);
+        }
+    });
+
     test('idempotencyConfig sets the header only for a non-empty key', () => {
         expect(idempotencyConfig(undefined)).toEqual({});
         expect(idempotencyConfig('key-1')).toEqual({ headers: { 'Idempotency-Key': 'key-1' } });
         for (const value of ['', '  ', 42, null]) expect(() => idempotencyConfig(value)).toThrow(ValidationError);
     });
 
-    test('assertBooleanMap requires a non-empty boolean map and, when given, known keys', () => {
-        const known = new Set(['A']);
-        expect(() => assertBooleanMap({ A: true }, 'prefs', known)).not.toThrow();
-        expect(() => assertBooleanMap({ B: false }, 'prefs')).not.toThrow();
-        for (const value of [{}, { A: 'yes' }, { B: true }, null]) {
-            expect(() => assertBooleanMap(value, 'prefs', known)).toThrow(ValidationError);
+    test('assertBooleanMap requires a non-empty boolean map', () => {
+        expect(() => assertBooleanMap({ A: true, B: false }, 'prefs')).not.toThrow();
+        for (const value of [{}, { A: 'yes' }, null, []]) {
+            expect(() => assertBooleanMap(value, 'prefs')).toThrow(ValidationError);
         }
     });
 });

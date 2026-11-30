@@ -135,8 +135,11 @@ export class WebhookVerifier {
     }
 
     /**
-     * Parse the raw webhook body into a JSON object. Both the rich envelope and
-     * compatibility `{ type, data }` form are accepted.
+     * Parse the raw webhook body into a JSON object. Assinafy sends the
+     * `{ id, event, object, subject, payload, … }` envelope. Any other JSON
+     * object, such as the deprecated `{ type, data }` form, is also returned
+     * as is: Assinafy never sends that form, and it is accepted only so older
+     * receivers and their test fixtures keep working.
      *
      * @param payload - Raw UTF-8 JSON request body.
      * @returns The object envelope, or `null` for malformed JSON, primitives,
@@ -159,7 +162,11 @@ export class WebhookVerifier {
     }
 
     /**
-     * Extract an event name from the current `event` or legacy `type` field.
+     * Extract an event name from the `event` field.
+     *
+     * Deprecated fallback: when `event` is absent the legacy `type` field is
+     * read. Assinafy never sends `type`; the fallback stays for backwards
+     * compatibility.
      *
      * @param event - Parsed webhook envelope, or a nullable parse result.
      * @returns The event name, or `null` when neither field is a string.
@@ -172,26 +179,32 @@ export class WebhookVerifier {
      */
     getEventType(event: IWebhookPayload | null | undefined): string | null {
         if (!event || typeof event !== 'object') return null;
+        // `type` is the deprecated `{ type, data }` envelope, kept for older fixtures.
         const candidate = event.event ?? event.type;
         return typeof candidate === 'string' ? candidate : null;
     }
 
     /**
-     * Extract the event-specific object, falling back to legacy `data`.
+     * Extract the event-specific object from `event.object`.
+     *
+     * Deprecated fallback: when `object` is absent the legacy `data` field is
+     * read. Assinafy never sends `data`; the fallback stays for backwards
+     * compatibility.
      *
      * @param event - Parsed webhook envelope, or a nullable parse result.
-     * @returns `event.object`, then `event.data`, or an empty object when no
-     * object payload exists.
+     * @returns `event.object`, then the deprecated `event.data`, or an empty
+     * object when no object payload exists.
      *
      * @example
      * ```ts
      * const data = verifier.getEventData(event);
-     * console.log(data.document_id);
+     * console.log(data.id); // the document, for document events
      * ```
      */
     getEventData(event: IWebhookPayload | null | undefined): Record<string, unknown> {
         if (!event || typeof event !== 'object') return {};
         if (isRecord(event.object)) return event.object;
+        // Deprecated `{ type, data }` envelope, kept for older fixtures.
         if (isRecord(event.data)) return event.data;
         return {};
     }

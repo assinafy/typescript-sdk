@@ -58,26 +58,30 @@ describe('buildUploadForm', () => {
         expect(file.name).toBe('src.pdf');
     });
 
-    test('JSON-encodes metadata only when supplied', async () => {
-        expect(buildUploadForm(Buffer.from('%PDF'), 'a.pdf').get('metadata')).toBeNull();
-        const form = buildUploadForm(Buffer.from('%PDF'), 'a.pdf', { metadata: { orderId: 'A-1' } });
-        expect(form.get('metadata')).toBe('{"orderId":"A-1"}');
+    test('sends only the file part', () => {
+        const form = buildUploadForm(Buffer.from('%PDF'), 'a.pdf', { name: 'Display' });
+        expect([...form.keys()]).toEqual(['file']);
     });
 
-    test('rejects non-record or circular metadata with ValidationError', () => {
-        expect(() =>
-            buildUploadForm(Buffer.from('%PDF'), 'a.pdf', { metadata: [] as never }),
-        ).toThrow(ValidationError);
-        const metadata: Record<string, unknown> = {};
-        metadata['self'] = metadata;
-        expect(() => buildUploadForm(Buffer.from('%PDF'), 'a.pdf', { metadata })).toThrow(
-            'metadata must be JSON-serializable',
-        );
+    test('marks the file part with the content type of its format', async () => {
+        for (const [fileName, type] of FORMATS) {
+            const { file } = await filePart(buildUploadForm(Buffer.from('x'), fileName));
+            expect([file.name, file.type]).toEqual([fileName, type]);
+        }
     });
 
-    test('marks the file part as application/pdf', async () => {
-        const { file } = await filePart(buildUploadForm(Buffer.from('%PDF'), 'a.pdf'));
-        expect(file.type).toBe('application/pdf');
+    test('appends the source file’s own extension to a display name, never .pdf onto another format', async () => {
+        const cases: Array<[string, string, string]> = [
+            ['proposal.docx', 'Proposal', 'Proposal.docx'],
+            ['proposal.docx', 'Proposal.DOCX', 'Proposal.DOCX'],
+            ['notes.odt', 'Notes', 'Notes.odt'],
+            ['legacy.doc', 'Legacy', 'Legacy.doc'],
+            ['contract.pdf', 'Contract', 'Contract.pdf'],
+        ];
+        for (const [fileName, name, expected] of cases) {
+            const { file } = await filePart(buildUploadForm(Buffer.from('x'), fileName, { name }));
+            expect(file.name).toBe(expected);
+        }
     });
 });
 
@@ -86,16 +90,32 @@ describe('validateUpload', () => {
         expect(() => validateUpload(Buffer.alloc(0), 'a.pdf')).toThrow(ValidationError);
     });
 
-    test('requires both a PDF extension and PDF magic bytes', () => {
-        expect(() => validateUpload(Buffer.from('%PDF-1.4'), 'a.docx')).toThrow(ValidationError);
-        expect(() => validateUpload(Buffer.from('not-a-pdf'), 'a.PDF')).toThrow(ValidationError);
-        expect(() => validateUpload(Buffer.from('%PDF-1.7'), 'a.PDF')).not.toThrow();
+    test('accepts PDF, DOC, DOCX and ODT whose content starts with the format signature', () => {
+        for (const [fileName, bytes] of [
+            ['a.PDF', PDF],
+            ['a.doc', DOC],
+            ['a.docx', ZIP],
+            ['a.ODT', ZIP],
+        ] as const) {
+            expect(() => validateUpload(bytes, fileName)).not.toThrow();
+        }
     });
 
-    test('rejects a file over the API’s 25 MB hard limit but accepts one exactly at it', () => {
-        expect(MAX_UPLOAD_BYTES).toBe(25 * 1024 * 1024);
-        expect(() => validateUpload(pdfBuffer(MAX_UPLOAD_BYTES + 1), 'a.pdf')).toThrow(ValidationError);
-        expect(() => validateUpload(pdfBuffer(MAX_UPLOAD_BYTES), 'a.pdf')).not.toThrow();
+    test('rejects an unsupported extension or content that does not match the extension', () => {
+        const cases: Array<[string, Buffer]> = [
+            ['a.txt', PDF],
+            ['a', PDF],
+            ['a.constructor', PDF],
+            ['a.docx', PDF],
+            ['a.pdf', ZIP],
+            ['a.doc', ZIP],
+            ['a.odt', DOC],
+            ['a.pdf', Buffer.from('%PD')],
+            ['a.pdf', Buffer.from('not-a-pdf')],
+        ];
+        for (const [fileName, bytes] of cases) {
+            expect(() => validateUpload(bytes, fileName)).toThrow(ValidationError);
+        }
     });
 });
 
@@ -187,6 +207,16 @@ describe('loadSource', () => {
         }
     });
 
+    test('rejects a buffer over the API’s 25 MB hard limit but accepts one exactly at it', async () => {
+        expect(MAX_UPLOAD_BYTES).toBe(25 * 1024 * 1024);
+        const options = { maxBytes: MAX_UPLOAD_BYTES };
+        await expect(
+            loadSource({ buffer: Buffer.alloc(MAX_UPLOAD_BYTES + 1), fileName: 'a.pdf' }, options),
+        ).rejects.toThrow('File size exceeds maximum allowed (25MB)');
+        const exact = { buffer: Buffer.alloc(MAX_UPLOAD_BYTES), fileName: 'a.pdf' };
+        await expect(loadSource(exact, options)).resolves.toEqual(exact);
+    });
+
     test('applies a size limit only when the caller supplies one', async () => {
         const source = { buffer: Buffer.from('ab'), fileName: 'logo.png' };
         await expect(loadSource(source)).resolves.toEqual(source);
@@ -196,8 +226,12 @@ describe('loadSource', () => {
     });
 });
 
-function pdfBuffer(size: number): Buffer {
-    const buffer = Buffer.alloc(size);
-    buffer.write('%PDF-');
-    return buffer;
-}
+const PDF = Buffer.from('%PDF-1.7');
+const DOC = Buffer.from('d0cf11e0a1b11ae100', 'hex');
+const ZIP = Buffer.from('504b030414000600', 'hex');
+const FORMATS = [
+    ['a.pdf', 'application/pdf'],
+    ['a.doc', 'application/msword'],
+    ['a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    ['a.odt', 'application/vnd.oasis.opendocument.text'],
+] as const;

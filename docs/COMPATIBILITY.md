@@ -6,46 +6,6 @@ New integrations should send the published request shape. Compatibility paths
 are narrow, typed, and used only when a caller selects one or when a validation
 response unambiguously requests an older shape.
 
-## Host availability
-
-The production contract includes these account and authenticated-user routes:
-
-```text
-GET, POST          /v1/accounts
-GET, PUT, DELETE   /v1/accounts/{accountId}
-GET, POST, DELETE  /v1/accounts/{accountId}/logo
-GET                /v1/accounts/{accountId}/theme
-GET                /v1/accounts/{accountId}/stats
-GET                /v1/accounts/{accountId}/usage
-GET, PUT           /v1/accounts/{accountId}/notification-policy
-GET, POST, PUT, DELETE /v1/accounts/{accountId}/embed-origins (and per-origin routes)
-GET, POST, PATCH, PUT, DELETE /v1/accounts/{accountId}/envelopes (and per-envelope routes)
-GET                /v1/users/self
-GET, PUT           /v1/users/self/notification-preferences
-GET, PUT           /v1/users/self/push-preferences
-GET                /v1/users/self/stats
-GET                /v1/users/self/mfa (and the two-factor management routes)
-POST               /v1/authentication/mfa/verify
-GET, POST          /v1/accounts/{accountId}/webhooks/endpoints (and per-endpoint routes)
-```
-
-Sandbox deployments can return `404` for user statistics, account statistics,
-notification preferences, two-factor routes, webhook endpoint routes, envelopes,
-embedded signing, usage, notification policy, push preferences, the signing-page
-theme/logo and certified-copy routes while production serves them. The SDK keeps the official paths and response types. A
-sandbox `404` does not cause the client to route a request elsewhere.
-
-Two browser URL helpers used by older deployments remain available:
-
-```text
-GET /v1/auth/authenticate
-GET /v1/login-callback
-```
-
-They map to `auth.getSocialLoginUrl()` and
-`auth.getSocialLoginCallbackUrl()` and are not part of the official
-147-operation total.
-
 The SDK also includes the production contract additions for:
 
 - the `pades` document artifact;
@@ -61,27 +21,9 @@ Older signer-self responses can omit `has_signature`, `has_initial`, and
 `is_signature_reusable`; assignment signers can omit `notification_history`.
 Those fields are optional in the SDK response types.
 
-## Staging additions
-
-Staging publishes 157 operations; production publishes 147. The additional
-operations expose scheduled assignments/envelopes (`client.scheduledSends`),
-document watchers, signer capacities, notification delivery/open history, and
-envelope reminder estimates. They are marked **Covered (staging)** in the
-coverage ledger. No method falls back to another environment.
-
-Assignment creation and estimates also accept nullable `sign_as`; it is a
-sender-stated certificate label, not an identity claim. Signature-image upload
-accepts PNG and, on staging, JPEG. Plan prices are deployment-specific: use
-cost estimates and pass `max_total_credits` when creating a signing request.
-
-Run `ASSINAFY_CONTRACT_ENV=staging ASSINAFY_OPENAPI_URL=... bun run audit:api`
-to validate the staging specification. OAuth discovery checks target the public
-production and sandbox deployments.
-Keep the selected deployment URL in local configuration.
-
 ## Contract lifecycle management (CLM)
 
-Production exposes the six contract lifecycle operations under
+The API exposes the six contract lifecycle operations under
 `/v1/accounts/{accountId}` through `client.contracts`. They track terms on an
 existing document, link signed amendment/renewal/termination instruments, run
 the hourly renewal and expiration lifecycle, and expose portfolio filters.
@@ -108,14 +50,10 @@ unexpected failure. Refusals of the contract routes themselves carry a
 machine-readable `ApiError.code` (`ContractChanged`, `NoContractTerms`,
 `PlanRestricted`) and, for a `400`, `ApiError.fieldErrors`.
 
-A sandbox may return the generic `404` while these routes are not deployed, or
-`403` while its workspace plan does not include contract tracking. The SDK does
-not reinterpret either response or route a sandbox request to production.
-Read operations remain available after a production plan lapses; writes are
-plan-gated. Signed amendments wait and the lifecycle catches up after the plan
-returns, as defined by the production integration guide.
-Staging publishes the six CLM operations and activity paging. Deployment
-availability remains explicit: configure `baseUrl` for the environment being used.
+A workspace whose plan does not include contract tracking receives `403`; the
+SDK does not reinterpret it. Read operations remain available after a plan
+lapses; writes are plan-gated. Signed amendments wait and the lifecycle catches
+up after the plan returns, as defined by the API's integration guide.
 
 `documents.details()` can expose `has_contract` only in a workspace context and
 only when contract tracking is available. A missing key means unknown, not
@@ -128,7 +66,8 @@ catalog with `webhooks.listEventTypes()`.
 `DocumentStatsRow` separates notification-channel counters from verification
 method counters. Notification counters are not mutually exclusive.
 `signature_requests_verification_{email,whatsapp,bypass,digital_certificate}`
-are mutually exclusive and sum to `signature_requests`. Older unsuffixed email
+are mutually exclusive and sum to `signature_requests` minus the
+`IdDocumentFaceMatchBasic` requests, which have no counter. Older unsuffixed email
 and WhatsApp counters remain optional.
 
 ## OAuth uses separate API and authorization hosts
@@ -149,14 +88,13 @@ base URL's **origin**, not from `baseUrl` itself, and
 `getAuthorizationServerMetadata()` issues a cross-host request on the
 credential-free transport.
 
-The sandbox has its own authorization server at
-`https://auth-sandbox.assinafy.com.br`, with the consent screen at
-`/oauth/authorize`. Both discovery documents are available, and its OpenAPI
-contract includes the token, revocation and userinfo routes. Discover the
-sandbox issuer from its API origin:
+Discover the issuer from the API origin instead of hardcoding it: without an
+argument, `getAuthorizationServerMetadata()` and `createAuthorizationUrl()`
+read the protected-resource document of the configured `baseUrl` and use the
+authorization server it names.
 
 ```ts
-const client = new AssinafyClient({ baseUrl: 'https://sandbox.assinafy.com.br/v1' });
+const client = new AssinafyClient({ baseUrl: 'https://api.assinafy.com.br/v1' });
 const metadata = await client.oauth.getAuthorizationServerMetadata();
 const request = await client.oauth.createAuthorizationUrl({
   clientId: process.env.ASSINAFY_CLIENT_ID!,
@@ -165,9 +103,8 @@ const request = await client.oauth.createAuthorizationUrl({
 });
 ```
 
-Register the application in the matching environment. Production and sandbox
-use different issuers, clients, credentials and workspace IDs; keep the entire
-connection in one environment. Token, revocation and userinfo requests use the
+Keep each connection's issuer, client, credentials, workspace ID and `baseUrl`
+together. Token, revocation and userinfo requests use the
 configured `baseUrl`. Use a temporary HTTPS tunnel for local callbacks and
 register its exact callback URL before starting the connection.
 
@@ -215,7 +152,7 @@ const { data, meta } = await client.documents.list({ 'per-page': MAX_LIST_PAGE_S
 
 ### Document activities
 
-Production `GET /v1/documents/{documentId}/activities` is paginated: 20 entries
+`GET /v1/documents/{documentId}/activities` is paginated: 20 entries
 per page by default, with `page`, `per-page` (at most 50, as above), and `sort`
 (`-id` for newest first, the default; `id` for oldest first). A page beyond the
 end returns an empty `data` array. `envelopes.listActivities()` reads an
@@ -225,7 +162,7 @@ envelope's trail the same way.
 `IDocumentActivity[]`, normalizing an absent body to `[]`. It accepts `per_page`
 as an alias for `per-page`, with the hyphenated form taking precedence. It makes
 one request. Use `documents.listActivities()` to receive `{ data, meta }`, with
-`current_page`, `per_page`, `total` and `last_page` parsed from the production
+`current_page`, `per_page`, `total` and `last_page` parsed from the
 `X-Pagination-*` headers. `meta` is absent when the server sends no pagination
 headers.
 
@@ -238,22 +175,17 @@ for (let page = 1; ; page++) {
     page, 'per-page': 50, sort: 'id',
   });
   events.push(...data);
-  // Unpaged sandbox responses have no meta and must be consumed only once.
+  // A response without pagination headers has no meta: stop after it.
   if (!meta?.last_page || page >= meta.last_page || data.length === 0) break;
 }
 ```
 
-Production's change from an unpaged history to a default page of 20 affects
+The change from an unpaged history to a default page of 20 affects
 existing clients even without an SDK upgrade: a successful request no longer
 implies a complete activity log. SDK 2.9.1 and earlier cannot request later
 pages through `activities()`. Integrations that need the full history must
 upgrade to SDK 2.10.0 or later and explicitly traverse
 pages. This SDK change does not automatically fetch the entire history.
-
-Sandbox still serves an unpaged activity log and may ignore these parameters.
-Do not use a loop that waits for an empty page on that deployment: it can keep
-returning the same full log. A successful sandbox call does not verify production
-pagination.
 
 ## Assignment list account context
 
@@ -337,27 +269,17 @@ const result = await client.documents.detachTag(documentId, tag.id);
 The API accepts a tag color with or without a leading `#` and returns the
 stored six-character value without it. Unknown tag names are not the normal
 attachment input; create or list the tag first and send its ID. An empty array
-passed to `replaceTags` detaches every tag.
-
-Older sandbox deployments interpret those same string arrays as **tag names**:
-sending an ID creates a new tag whose name is that ID. On such a deployment,
-pass the existing tag's `name` intentionally to attach it. `detachTag` still
-takes an ID. The SDK sends the supplied strings unchanged; it does not retry a
-successful mutation or infer an ID-to-name translation. Check the returned tag
-IDs and names when selecting the deployment's input shape.
+passed to `replaceTags` detaches every tag. The SDK sends the supplied strings
+unchanged; it does not retry a successful mutation or translate names to IDs.
 
 ## Account branding fields
 
 The official account create/update request schemas define `name` and
 `notification_sender_type`. The response includes `primary_color` and
-`secondary_color`. Some deployments also accept those two color fields on
-create/update, so the SDK retains them as optional inputs. Account colors must
-be six hexadecimal characters without a leading `#`.
-
-Some sandbox plans reject `notification_sender_type` during account creation
-while accepting it on update. If that occurs, create with `{ name }` and apply
-the sender type in a separate update. `getTheme`, `downloadLogo`, `uploadLogo`,
-and `deleteLogo` are official operations.
+`secondary_color`. The SDK also retains those two color fields as optional
+create/update inputs. Account colors must be six hexadecimal characters without
+a leading `#`. `getTheme`, `downloadLogo`, `uploadLogo`, and `deleteLogo` are
+official operations.
 
 `workspaces.delete(accountId, { force: true })` requests cancellation of an
 active paid subscription as part of account deletion. It is not a general
@@ -368,7 +290,7 @@ override for unrelated deletion restrictions.
 The official field-create body defines `type`, `name`, nullable `regex`, and
 `is_required`; update defines `name`, nullable `regex`, and `is_active`. The SDK
 also retains `is_active` on create and `type` or `is_required` on update for
-deployments that accept them. New code should prefer the operation-specific
+API versions that accept them. New code should prefer the operation-specific
 official fields.
 
 Field validation authenticates with the workspace credentials or with a signer
@@ -485,7 +407,7 @@ as a `Buffer`. `thumbnail()` and `downloadPage()` accept `{ artifact:
 The production signer `confirm-data` body contains `email`,
 `whatsapp_phone_number` and `has_accepted_terms`: the signer sends the contact
 their channel needs, saved only when they have none. It answers `data: []`, so
-`confirmData()` resolves to `null`; older deployments read `full_name` and
+`confirmData()` resolves to `null`; older API versions read `full_name` and
 `government_id` and return the signer, so the SDK still forwards those fields.
 A certificate signer must confirm data and accept terms before
 `getAssignment()`; either send `has_accepted_terms: true` with `confirmData()`
@@ -503,179 +425,38 @@ documentId })`, and `expand: ['envelope']` names the envelope.
 viewed the assignment. The SDK therefore excludes this request from automatic
 HTTP 429 replay.
 
-`sign()` sends a non-empty array of `{ itemId, fieldId, pageId, value }` and is
-intended for collect assignments. A virtual signer must confirm their data
+`sign()` sends an array of `{ itemId, fieldId, pageId, value }` for collect
+assignments, or `[]` for a virtual assignment, whose entries the API ignores. A virtual signer must confirm their data
 before signing and should use `signMultiple()`, which accepts only virtual
 documents. Certificate signers cannot use `sign()`; they complete the
 certificate-start and certificate-complete browser flow.
 
-Signature image upload sends raw PNG bytes with `Content-Type: image/png`.
-`reuse: true` persists the image for later documents. A deprecated
-`contentType` option remains for older integrations, but the official contract
-supports PNG only.
+Signature image upload sends raw image bytes: PNG by default
+(`Content-Type: image/png`), or JPEG with `contentType: 'image/jpeg'`.
+The upload always replaces the stored image of that type; `reuse: true` marks
+it reusable on later documents. Other media types remain a deprecated overload. The API answers `400` with
+`SignatureImageInvalid` for a file that is not PNG or JPEG and
+`SignatureImageBlank` for a blank image.
 
-## Upload metadata and expiration reset
+## Uploads and expiration reset
 
-Document upload accepts a PDF of at most 25 MB and 2,000 pages. The multipart
-schema documents the file; the SDK's optional `metadata` JSON part is retained
-for deployments that accept application-owned opaque metadata.
+Document and template upload accept PDF, DOC, DOCX or ODT, at most 25 MB and
+2,000 pages. The multipart body carries only the `file` part; its filename keeps
+the real extension, which the API uses to recognise the format.
 
 Assignment expiration accepts an ISO-8601 date (ending at 23:59 UTC), a
 date-time without an offset (UTC), or an offset-aware date-time. The
 reset-expiration schema requires the `expires_at` key itself; send `null` to
 remove the expiration. The SDK always sends that key.
 
-## Resend-cost response variants
+## Resend-cost responses
 
-Production answers the compact `ResendCostEstimate` (`total`,
-`has_sufficient_credits`, nullable `credit_balance`); older deployments return
-the full `ICostEstimate`, so the SDK exposes `IResendCostEstimate`:
-
-```ts
-const estimate = await client.assignments.estimateResendCost(
-  documentId,
-  assignmentId,
-  signerId,
-);
-
-if ('total_credits' in estimate) {
-  console.log(estimate.has_sufficient_resources);
-} else {
-  console.log(estimate.total, estimate.has_sufficient_credits);
-}
-```
-
-The SDK does not add absent balance fields.
-
-## Public document and signer download
-
-The official public-document response is the full `Document` schema. Compact
-responses can contain only `id`, `name`, `page_count`, and `created_by`.
-`IPublicDocumentInfo` requires `id` and `name`, keeps expanded fields optional,
-and retains the compact fields:
-
-```ts
-const document = await client.documents.getPublic(documentId);
-const pages = document.pages?.length ?? Number(document.page_count ?? 0);
-```
-
-Signer artifact download requires the access code and offers only `original`;
-without a usable code the API redirects to its expired-link page. The SDK does
-not follow that redirect, so the call throws `ApiError` (`302`) instead of
-returning HTML bytes. The certified-copy link download
-(`downloadCertifiedCopy(token)`) behaves the same way for an expired link; ask
-for a new link with `resendCertifiedCopyFromLink(token)`.
-
-## Empty acknowledgements
-
-Several write operations return a success envelope without `data`; older
-responses can use an empty array or object. Methods with no meaningful result
-resolve to `Promise<void>` after validating the HTTP and envelope status. This
-applies to signer OTP verification, signature-image upload, bulk signer
-actions, and deletions without a documented result. `acceptTerms()` returns
-the signer's `{ full_name, email, has_accepted_terms }`. Tag deletion and
-document-tag detachment preserve `{ deleted: boolean }` and
-`{ detached: boolean }`.
-
-## WhatsApp notification buttons
-
-The published notification button schema requires `text`. Production strips
-button URLs; the sandbox returns `url`, so the SDK types it as optional. A
-button URL can contain a signer access or verification value; treat it as a
-credential and never log it. `sent_at` is an ISO-8601 string.
-
-## Webhook delivery
-
-Assinafy sends webhook events as HTTP `POST` JSON requests with
-`Connection: close`, `webhook-id` and `webhook-timestamp` headers, and a
-`webhook-signature` header on signing-enabled endpoints. Every active endpoint
-subscribed to an event receives it independently. Any `2xx` is successful.
-Connection failures, timeouts, `408`, `429`, and `5xx` receive up to six
-attempts about ten minutes apart. After ten failed deliveries in a row, the
-endpoint is held and probed after 3, 15, and 60 minutes, then every six hours.
-Success replays missed events oldest first. `webhooks.retryDispatch()` sends
-once immediately, even while held. The first 2,000 response characters and the
-delivery entry are retained for seven days.
-
-The common body contains `id`, `event`, nullable `message`, nullable `payload`,
-nullable `origin`, Unix-second `created_at`, polymorphic `subject` and `object`,
-and `account_id`. Deduplicate on the `webhook-id` header, which also tells
-deliveries of the same event to different endpoints apart, and accept unknown
-fields.
-
-## Webhook endpoints and signatures
-
-An account has 1 webhook endpoint, or up to 3 on paid plans. The subscription
-routes (`webhooks.register()`, `get()`, `inactivate()`) act on the account's
-oldest endpoint; the endpoint routes address each one by ID. Exact registered
-URLs can also filter `listEndpoints(accountId?, { url })` and identify the
-target of `deleteEndpointByUrl(url, accountId?)`.
-
-New or changed endpoint URLs must use HTTPS. Endpoint responses expose
-`is_held` and `held_since`; dispatch entries expose `webhook_id`, `attempt`,
-`kind`, `will_retry`, and `duration_ms`. `testEndpoint()` sends one signed
-`webhook_test` event (not subscribable, `payload` and `origin` `null`), also to a
-held or inactive endpoint, without lifting or counting toward a hold; it is
-limited to 10 per user every 10 minutes. `rotateEndpointSecret(endpointId,
-accountId?, { keep_previous: true })` keeps the old secret signing beside the
-new one for 24 hours (`previous_secret_expires_at`); each delivery then carries
-two `v1,` entries, which `verifySignature()` accepts. `createEndpoint()` returns
-`IWebhookEndpointCreateResponse` with `secret` when signing is enabled.
-`updateEndpoint()` returns the same shape and includes `secret` when that
-request turns signing on. Store the value securely. OAuth applications cannot
-read it afterward, but can rotate it with `webhooks:write`.
-
-Signing-enabled endpoints follow Standard Webhooks:
-`webhook-signature` holds space-separated `v1,<base64>` entries, each an
-HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{raw body}` keyed with the
-base64-decoded part of the `whsec_` secret.
-`webhookVerifier.verifySignature()` implements this, with a 300-second
-timestamp tolerance by default; non-finite or negative windows fail closed.
-The secret-read route is not available to OAuth applications. The earlier
-`webhookVerifier.verify()` (hex HMAC over the
-body alone) is deprecated; it never matched an Assinafy signature.
-
-Older sandbox deployments can omit `secret` from creation/update responses and
-return `404` for deletion by URL. API-key integrations can still read/rotate
-the secret and delete by ID. OAuth integrations can rotate a lost secret where
-the production route is available.
-
-## Refusal codes, idempotency and Bypass
-
-- Error bodies carry a string `code` and, for a field `400`, `errors[]`; the SDK
-  exposes them as `ApiError.code` and `ApiError.fieldErrors`. The generic `404`
-  body's numeric `code: 0` is ignored.
-- Only envelope creation and template document creation deduplicate an
-  `Idempotency-Key`; other routes ignore it, so the SDK sends it only from
-  `envelopes.create()` and `documents.createFromTemplate()`. Assignment creation
-  answers a retry with `400`.
-- `Bypass` verification and notification are enabled per account and absent
-  from the published request enums; the SDK accepts them with the pairing the
-  API applies: the `Bypass` notification with `Bypass`, `DigitalCertificate` or
-  `IdDocumentFaceMatchBasic` verification, and `Bypass` verification with any
-  notification.
-- The embed session exchange route belongs to Assinafy's embed page and is not
-  exposed.
-
-Usage is documented in the [manual](README.en.md#envelopes) and in each
-method's JSDoc.
-
-## Authentication isolation
-
-Public documents, login and social login, password reset, OAuth URLs, and
-signer-access-code flows use a separate HTTP transport without `X-Api-Key` or
-`Authorization` defaults. A credentialless `new AssinafyClient()` can drive
-those flows, and credentials configured for protected resources are not sent.
-
-Protected methods use the authenticated transport and receive the API's normal
-`401` response when credentials are absent or invalid. The authenticated
-transport accepts same-origin absolute URLs, rejects cross-origin requests
-before dispatch, and treats credentials as redirect-sensitive. Use a separate
-HTTP client for unrelated origins.
+Both reminder estimates answer the compact `ResendCostEstimate`
+(`IResendCostEstimate`): `total`, the `breakdown`, a nullable `credit_balance`
+and `has_sufficient_credits`.
 
 ## Authenticated-user response variants
 
-`GET /users/self` officially returns `AuthUser` directly. Some sandbox
-deployments return `{ user, accounts }` and add `user.is_password_set`.
-`users.getCurrent()` normalizes both forms to `IAuthenticatedUser`, where
-`is_password_set` is optional.
+`GET /users/self` answers `{ user, accounts }` while the published schema
+documents a bare `AuthUser`. `users.getCurrent()` accepts both forms and returns
+the user as `IAuthenticatedUser`.

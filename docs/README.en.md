@@ -4,9 +4,9 @@
 
 TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs) — a Brazilian digital signature platform.
 
-Maps all 147 operations in the current official OpenAPI document (146 with SDK
-methods; the embed session exchange is reserved for Assinafy's embed page): accounts,
-authentication, OAuth 2.1 applications, users, documents, assignments,
+Maps all 158 operations in the current official OpenAPI document (142 with SDK
+methods; the embed session exchange and the login, password, two-factor and API
+key routes belong to the Assinafy app): accounts, OAuth 2.1 applications, users, documents, assignments,
 envelopes, embedded signing, signers, signer-side flows, contract lifecycle
 management (CLM), templates, tags, fields, webhooks, branding, plan usage,
 notification policy, statistics, and
@@ -15,8 +15,8 @@ template-management routes used by existing integrations and two legacy browser
 URL helpers are retained for compatibility.
 
 See [API coverage](API_COVERAGE.md) for the operation map and
-[compatibility notes](COMPATIBILITY.md) for deployment-specific request
-and response variants.
+[compatibility notes](COMPATIBILITY.md) for the request and response variants
+the SDK accepts.
 
 ## Contents
 
@@ -45,13 +45,12 @@ afterwards.
 [embedded signing](#embedded-signing) · [templates](#templates) ·
 [tags](#tags) · [workspaces](#workspaces) ·
 [field definitions](#field-definitions) ·
-[auth and API keys](#authentication--api-key-management) ·
 [the current user](#authenticated-user) · [webhooks](#webhooks)
 ([verification](#webhook-verification)) ·
 [signer-side endpoints](#signer-side-endpoints)
 
 **Everything else** — [High-level helper](#high-level-helper) ·
-[Errors](#errors) · [Environments](#environments) ·
+[Errors](#errors) · [API host](#api-host) ·
 [Development](#development) · [License](#license)
 
 ## Requirements
@@ -109,14 +108,16 @@ and ICP-Brasil certificate signing have separate prerequisites and costs; see
 
 ## Authentication
 
-The API supports three credentials. Which one you need depends on *whose*
-workspace you are acting in.
+The SDK authenticates with an API key or an OAuth access token. Which one you
+need depends on *whose* workspace you are acting in.
 
 | Credential | Acts on | Choose it when |
 | --- | --- | --- |
-| `apiKey` (`X-Api-Key`) | **Your own** workspace | You automate your own account. Recommended for back-end services. |
-| `token` (`Authorization: Bearer`) | The logged-in user | You bootstrapped a session with `auth.login()`. |
-| OAuth access token (`Authorization: Bearer`) | **Someone else's** workspace, with their permission | You build an app other people connect. See [OAuth applications](#oauth-applications). |
+| `apiKey` (`X-Api-Key`) | **Your own** workspace | You automate your own account. Recommended for back-end services. The user creates the key logged in to the Assinafy app. |
+| `token` (`Authorization: Bearer`) | **Someone else's** workspace, with their permission | You build an app other people connect: an OAuth access token. See [OAuth applications](#oauth-applications). |
+
+Login, password, two-factor and API key management belong to the Assinafy app;
+the SDK does not expose them.
 
 Prefer `apiKey` for a server-to-server integration — it maps to the `X-Api-Key`
 header recommended by Assinafy for backend services.
@@ -125,12 +126,12 @@ header recommended by Assinafy for backend services.
 // Preferred: X-Api-Key header
 new AssinafyClient({ apiKey: 'k_xxx', accountId: 'acc_xxx' });
 
-// Access token: Authorization: Bearer <token>
-new AssinafyClient({ token: 'jwt_xxx', accountId: 'acc_xxx' });
+// OAuth access token: Authorization: Bearer <token>
+new AssinafyClient({ token: oauthAccessToken, accountId: 'acc_xxx' });
 ```
 
 Credentials are optional at construction time. A credentialless client uses a
-separate, auth-free transport for public authentication and signer-access-code
+separate, auth-free transport for public, OAuth and signer-access-code
 operations, so an API key or Bearer token is never attached accidentally:
 
 ```ts
@@ -138,7 +139,6 @@ const publicClient = new AssinafyClient({
   baseUrl: 'https://api.assinafy.com.br/v1',
 });
 
-await publicClient.auth.login('me@example.com', 'password');
 await publicClient.documents.getPublic(documentId);
 await publicClient.signerDocuments.self(signerAccessCode);
 ```
@@ -321,8 +321,11 @@ On an HTTP `429`, the client automatically retries up to `maxRetries` times,
 waiting for the server-provided `Retry-After` (or `X-Rate-Limit-Reset`) delay
 before each attempt. Automatic replay is limited to read-safe `GET`, `HEAD`,
 `OPTIONS`, and `DELETE` requests. `GET /sign` is excluded because it records
-that the signer viewed the assignment. Writes are not replayed by default.
-A non-empty `Idempotency-Key` opts a request into SDK replay. Envelope creation
+that the signer viewed the assignment. Writes are not replayed by default, and
+`PUT` and `PATCH` never are. A non-empty `Idempotency-Key` opts a `POST` into SDK replay. When
+the server asks to wait longer than the retry cap (30 s) — the free plan's daily
+signer e-mail limit answers `429 FreePlanEmailLimit` with a wait of hours — the
+`ApiError` is thrown at once instead. Envelope creation
 and template document creation deduplicate it server-side, so
 `envelopes.create(…, { idempotencyKey })` and `documents.createFromTemplate(…,
 { idempotencyKey })` are safe to retry; other routes ignore the header. No
@@ -344,10 +347,7 @@ const client = AssinafyClient.fromConfig({
 The configuration object accepted by `fromConfig` has the exported type
 `ClientConfigInput`.
 
-## Scheduled sends and document notifications (staging)
-
-These operations require a deployment that publishes them. Configure its API
-URL through `baseUrl`; the SDK never changes environments on a refusal.
+## Scheduled sends and document notifications
 
 ```ts
 const scheduled = await client.scheduledSends.createAssignment(document.id, {
@@ -366,8 +366,8 @@ The request is the ordinary assignment body plus `send_at`. Its response is:
 {
   "resource": "scheduled_send", "id": "send-1", "type": "assignment",
   "document_ids": ["doc-1"], "status": "pending",
-  "send_at": "2026-12-01T12:00:00Z", "assignment_id": null,
-  "envelope_id": null, "failure_reason": null,
+  "send_at": "2026-12-01T12:00:00Z", "next_attempt_at": null,
+  "assignment_id": null, "envelope_id": null, "failure_reason": null,
   "created_at": "2026-11-30T12:00:00Z", "processed_at": null
 }
 ```
@@ -378,6 +378,11 @@ the send time. Scheduling sends and charges nothing; execution rechecks the
 request, plan and balance. The server checks due requests every five minutes.
 `sign_as` records the sender's stated capacity on the certificate page only;
 omitting it or sending `null` means `Sign`. It does not change verification.
+
+`next_attempt_at` (ISO date-time or `null`) is set while a `pending` send is
+postponed by the free plan's daily signer e-mail limit; `send_at` keeps the
+original time. A send held back for 7 days past `send_at` fails with
+`failure_reason`.
 
 ```ts
 const page = await client.scheduledSends.list({ document_id: document.id });
@@ -395,9 +400,12 @@ All five methods, including listing, require OAuth `documents:write`.
 `list()` returns `{ data: IScheduledSend[], meta }`. Cancellation and immediate
 dispatch return the same state object, with `processed_at` and the created
 `assignment_id` or `envelope_id` when sent. A refused immediate dispatch leaves
-the request pending; cancel it to stop its future attempt. A failed scheduled
-execution records `failure_reason`. Mutations have no automatic retry or
-idempotency key; read the state after a lost response before acting again.
+the request pending; cancel it to stop its future attempt. On a free plan,
+`sendNow()` answers `429` with `ApiError.code` `FreePlanEmailLimit` and
+`Retry-After` once the daily signer e-mail limit is reached: nothing is charged
+and the send stays pending. A failed scheduled execution records
+`failure_reason`. Mutations have no automatic retry or idempotency key; read
+the state after a lost response before acting again.
 
 ```ts
 await client.documents.setWatchers(document.id, [contact.id]);
@@ -409,7 +417,8 @@ const reminder = await client.envelopes.estimateResendCost(envelope.id, signer.i
 ```
 
 Watcher writes send `{ "watcher_ids": ["contact-1"] }`; reads and writes return
-`ISigner[]`. Up to ten distinct workspace contacts with email receive terminal
+`ISigner[]`. At most ten entries (duplicates count toward the limit and are
+stored once) of workspace contacts with email receive terminal
 notifications without a document link or attachment. Configure them before
 sending or while the document is open. These routes require an API key or user
 token; OAuth application tokens cannot manage watchers.
@@ -423,26 +432,27 @@ Both reads require `documents:read` and return `[]` for an unsent document.
 Reminder estimates require `documents:write` and return
 `{ total, breakdown, credit_balance, has_sufficient_credits }` without sending
 or checking the cooldown. See each method's JSDoc for full typed examples and
-HTTP errors. Staging also accepts raw JPEG signature images using
+HTTP errors. Signature images may be PNG or JPEG: send JPEG bytes with
 `uploadSignature(code, bytes, { contentType: 'image/jpeg' })`; PNG remains the default.
 
 Signer refusals expose `ApiError.code`: `SignerDataUnconfirmed`,
 `EmailVerificationRequired`, `WhatsappVerificationRequired`,
-`DigitalCertificateRequired` and `IdentityVerificationRequired` identify the
-missing signing step. Complete that step through the appropriate signer flow.
+`DigitalCertificateRequired`, `IdentityVerificationRequired` and
+`TermsNotAccepted` identify the missing signing step. Complete that step
+through the appropriate signer flow.
 Email token requests can return `429` during a two-minute cooldown; inspect
 `error.rateLimit.retryAfter` and do not loop on the send operation.
 
 ## Endpoint coverage
 
-All 147 operations documented at https://api.assinafy.com.br/v1/docs are
-mapped: 146 have SDK methods, and the embed session exchange is reserved for
-Assinafy's embed page. The table below is the resource-level summary; the detailed operation
+All 158 operations documented at https://api.assinafy.com.br/v1/docs are
+mapped: 142 have SDK methods; the embed session exchange and the login,
+password, two-factor and API key routes belong to the Assinafy app. The table below is the resource-level summary; the detailed operation
 ledger is in [API_COVERAGE.md](API_COVERAGE.md).
 
 | Resource              | Endpoints                                                                                                                                                                                                                                          |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `client.documents`    | list, **search**, upload, details, get, **rename**, activities, listActivities, waitUntilReady, download, thumbnail, downloadPage, statuses, delete, verify, createFromTemplate, estimateCostFromTemplate, getPublic, sendToken, listTags, replaceTags, addTags, detachTag, isFullySigned, getSigningProgress, listWatchers, setWatchers |
+| `client.documents`    | list, **search**, upload, details, get, **rename**, activities, listActivities, waitUntilReady, download, thumbnail, downloadPage, statuses, cancel, delete, verify, createFromTemplate, estimateCostFromTemplate, getPublic, sendToken, listTags, replaceTags, addTags, detachTag, isFullySigned, getSigningProgress, listWatchers, setWatchers |
 | `client.signers`      | create, get, list, update, delete, findByEmail                                                                                                                                                                                                     |
 | `client.assignments`  | list, create, estimateCost, resetExpiration, resendNotification, estimateResendCost, listWhatsAppNotifications, getIdentityVerification, downloadIdentityVerificationImage, reviewIdentityVerification, getSignerCapacities, getNotificationHistory |
 | `client.scheduledSends` | createAssignment, createEnvelope, list, cancel, sendNow |
@@ -455,8 +465,7 @@ ledger is in [API_COVERAGE.md](API_COVERAGE.md).
 | `client.webhooks`     | listEndpoints, createEndpoint, getEndpoint, updateEndpoint, deleteEndpoint, deleteEndpointByUrl, getEndpointSecret, rotateEndpointSecret, testEndpoint, register, get, inactivate, listEventTypes, listDispatches, retryDispatch |
 | `client.fields`       | create, list, get, update, delete, validate, validateMultiple, listTypes                                                                                                                                                                           |
 | `client.oauth`        | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
-| `client.auth`         | getSocialLoginUrl, getSocialLoginCallbackUrl, login, verifyMfa, socialLogin, linkSocialLogin, createApiKey, getApiKey, deleteApiKey, changePassword, requestPasswordReset, resetPassword                                                                      |
-| `client.users`        | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences, getMfa, startTotpEnrollment, confirmTotpEnrollment, regenerateRecoveryCodes, deleteMfaMethod |
+| `client.users`        | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences |
 | `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
 | `client.webhookVerifier` | verifySignature, extractEvent, getEventType, getEventData |
 
@@ -497,8 +506,7 @@ const uploaded = await client.documents.upload({ filePath: './contract.pdf' });
 ```
 
 The official multipart body contains the `file` part. The SDK also supports a
-display-name override (used as that file part's filename) and an optional JSON
-`metadata` part for deployments that accept it. A successful response is
+display-name override (used as that file part's filename). A successful response is
 `IDocumentUploadResponse`:
 
 ```ts
@@ -533,9 +541,10 @@ type DocumentUploadShape = {
 `metadata_ready`, `pending_signature`, `pending_identity_review`, `expired`, `certificating`,
 `certificated`, `rejected_by_signer`, `rejected_by_user`, and `failed`.
 
-Uploads must be PDFs, at most 25 MB and at most 2,000 pages (the byte limit is
-exported as `MAX_UPLOAD_BYTES`). The SDK checks the
-extension, size, and `%PDF-` header before sending. A new upload can have an
+Uploads may be PDF, DOC, DOCX or ODT, at most 25 MB and at most 2,000 pages
+(the byte limit is exported as `MAX_UPLOAD_BYTES`); the API converts Word and
+ODT files to PDF. The SDK checks the extension, size and the format's leading
+bytes before sending, and keeps the file's real extension in the part name. A new upload can have an
 empty `pages` array until metadata processing finishes. Wait before creating a
 `collect` assignment because its fields refer to rendered page IDs; a
 `virtual` assignment may be created immediately.
@@ -684,7 +693,7 @@ await signerClient.signerDocuments.confirmData(
   uploaded.id,
   accessCode,
   { ...(self.email === null ? {} : { email: self.email }), has_accepted_terms: true },
-); // null on production (data: [])
+); // null (the API answers data: [])
 
 const signable = await signerClient.signerDocuments.getAssignment(accessCode, {
   hasAcceptedTerms: true,
@@ -705,8 +714,8 @@ can sign in parallel.
 
 `signMultiple` is only for `virtual` assignments. For `collect`, read
 `signable.assignment.items`, then call `sign(documentId, assignmentId,
-accessCode, entries)` with a non-empty array of
-`{ itemId, fieldId, pageId, value }`. A virtual signer must confirm their data
+accessCode, entries)` with an array of `{ itemId, fieldId, pageId, value }`
+(`[]` for a virtual assignment, whose entries the API ignores). A virtual signer must confirm their data
 before signing. A `DigitalCertificate` signer cannot call `sign`; that branch
 uses Assinafy's certificate flow, described in
 [ICP-Brasil digital certificate](#icp-brasil-digital-certificate).
@@ -823,10 +832,10 @@ const { data, meta } = await client.documents.list({ page: 1, 'per-page': 20, so
 const hits = await client.documents.search({ search: 'agreement', status: 'pending_signature', 'per-page': 20 });
 
 await client.documents.details(doc.id);
-// Production: page 2 of activities, oldest first; returns an array.
-await client.documents.activities(doc.id, { page: 2, 'per-page': 100, sort: 'id' });
+// Page 2 of activities, oldest first; returns an array.
+await client.documents.activities(doc.id, { page: 2, 'per-page': 50, sort: 'id' });
 // Use listActivities for { data, meta }, including total and last_page.
-await client.documents.listActivities(doc.id, { page: 2, 'per-page': 100, sort: 'id' });
+await client.documents.listActivities(doc.id, { page: 2, 'per-page': 50, sort: 'id' });
 await client.documents.waitUntilReady(doc.id, { maxWaitMs: 30_000 });
 
 // Rename. The API rejects this with 400 while the document is still in
@@ -845,6 +854,8 @@ await client.documents.downloadPage(doc.id, pageId);
 await client.documents.statuses();                          // list every status code + deletable flag
 await client.documents.isFullySigned(doc.id);
 await client.documents.getSigningProgress(doc.id);
+// Cancel a pending document and keep it → the document, now `rejected_by_user`
+await client.documents.cancel(doc.id);
 await client.documents.delete(doc.id);
 
 // Verify a signed document by its Assinafy signature hash
@@ -865,9 +876,20 @@ await client.documents.addTags(doc.id, [urgentTag.id]);                         
 await client.documents.detachTag(doc.id, urgentTag.id); // → { detached: true }
 ```
 
-Uploads are validated locally: only `.pdf` files up to 25 MB whose bytes begin
-with the PDF magic header (`%PDF-`) are accepted. The API also limits documents
-to 2,000 pages.
+Uploads are validated locally: `.pdf`, `.doc`, `.docx` and `.odt` files up to
+25 MB whose bytes begin with that format's signature (`%PDF-`, the ZIP header
+for DOCX/ODT, the OLE header for DOC) are accepted. The API also limits
+documents to 2,000 pages.
+
+`documents.cancel(documentId)` (`PUT /v1/documents/{documentId}/cancel`)
+cancels a `pending_signature` or `pending_identity_review` document and keeps
+it: it moves to `rejected_by_user`, its signers and owner are told, the
+cancellation is recorded, and its files and history stay. It returns the
+document. A document that is not pending answers `400`; one of an open
+envelope answers `409` with `ApiError.code` `EnvelopeOpen` (cancel the envelope
+or take the document out of it); once every signer has signed it answers `409`
+`DocumentClosed`. `documents.delete()` runs the same cancel first for a pending
+document, then deletes it.
 
 Page and artifact URLs embedded in JSON responses still require the same
 account authentication as their download operations. Prefer
@@ -882,19 +904,17 @@ both are silent rather than errors:
 - Only the hyphenated `per-page` is read. `per_page` is accepted and ignored,
   falling back to 20 rows — so the SDK rewrites `per_page` to `per-page` on
   every list method, and an explicit `per-page` wins when both are given.
-- Document and signer lists have been observed to clamp `per-page` to **50**.
-  Asking for 100 returns 50 rows with a `200` on those deployments.
-  The exported `MAX_LIST_PAGE_SIZE` constant is that observed ceiling; page through with
+- Lists clamp `per-page` to **50**: asking for 100 returns 50 rows with a `200`.
+  The exported `MAX_LIST_PAGE_SIZE` constant is that ceiling; page through with
   `page` rather than requesting a larger page, and trust `meta.per_page` over
   the value you asked for.
 
 `documents.activities(documentId, params?)` keeps its array return type and does
 not expose pagination metadata; use `documents.listActivities()` for `{ data, meta }`.
-In production, these methods return **20 entries per page**
-by default and documents a maximum `per-page` of **100**. Use `page` to fetch later
+These methods return **20 entries per page**
+by default, with a maximum `per-page` of **50**. Use `page` to fetch later
 entries; an empty array marks the end. `sort: 'id'` returns oldest first, and
-`sort: '-id'` (the default) returns newest first. Sandbox still returns the full,
-unpaged log and may ignore these parameters, so do not loop through pages there.
+`sort: '-id'` (the default) returns newest first.
 Existing integrations that read the entire history in one request must now
 request subsequent pages. See the [migration example](COMPATIBILITY.md#document-activities).
 
@@ -902,9 +922,8 @@ request subsequent pages. See the [migration example](COMPATIBILITY.md#document-
 
 Contract lifecycle management tracks the business terms attached to an existing
 document without changing how that document is uploaded, sent, or signed. The
-production API supports the complete flow below; a sandbox can lag a newly
-released CLM route or plan entitlement (see
-[compatibility notes](COMPATIBILITY.md#contract-lifecycle-management-clm)).
+complete flow is below; plan and OAuth-scope requirements are in the
+[compatibility notes](COMPATIBILITY.md#contract-lifecycle-management-clm).
 
 ```ts
 // 1. Upload or select the contract document, then attach its terms.
@@ -1102,8 +1121,7 @@ await client.assignments.resendNotification(documentId, assignmentId, signerId);
 // → { is_sent: true, document_id: '…', signer_id: '…' }
 
 const resendCost = await client.assignments.estimateResendCost(documentId, assignmentId, signerId);
-// Production: { total, breakdown, credit_balance, has_sufficient_credits }. Older
-// deployments return a full ICostEstimate; narrow with `'total_credits' in resendCost`.
+// → { total, breakdown, credit_balance, has_sufficient_credits }
 ```
 
 The `create` response is an `IAssignment`: `{ id, method, signers: [...],
@@ -1111,10 +1129,11 @@ items: [{ display_settings, ... }], signing_urls: [{ signer_id, url, embedded }]
 
 For backwards compatibility, the SDK also accepts legacy `signer_ids` and `signerIds` payloads and rewrites them to the current `signers: [{ id }]` format expected by the API.
 
-**Cancelling a signature request.** Assinafy has no workspace-side "cancel" endpoint. To stop a pending request either delete the document (when its status is deletable) or have the signer decline:
+**Cancelling a signature request.** Cancel the document to stop a pending request and keep it, delete it to remove it as well, or have the signer decline:
 
 ```ts
-await client.documents.delete(documentId);                                  // workspace-side (an envelope: envelopes.cancel)
+await client.documents.cancel(documentId);                                  // workspace-side, keeps the document (an envelope: envelopes.cancel)
+await client.documents.delete(documentId);                                  // cancels a pending document, then deletes it
 await client.signerDocuments.decline(documentId, assignmentId, accessCode, 'No longer needed'); // signer-side
 ```
 
@@ -1188,7 +1207,7 @@ forward them outside the signing flow.
 `DigitalCertificate` requires `method: 'virtual'`, the account feature, a CPF
 or CNPJ in the signer's `government_id`, and exactly one certificate signer in
 that signing step. Estimates take the same `step` as creation: with two or
-more certificate signers, give each its own step in both calls. The price depends on the workspace and deployment; call `estimateCost()`
+more certificate signers, give each its own step in both calls. The price depends on the workspace; call `estimateCost()`
 and use its `total_credits` as `max_total_credits` when creating the request. A certificate flow completes the signer's
 virtual item; it cannot submit placed fields through the ordinary `collect`
 signing endpoint.
@@ -1205,8 +1224,7 @@ signing time: A1 lives in software (a file on the machine) and A3 in hardware
 (a token or smartcard). The API models both with the single
 `DigitalCertificate` value — there is no `A1`/`A3` field to send, and the
 resulting PAdES signature is qualified in either case. Certificate signers
-complete a Web PKI handshake on two production-only routes that are not part
-of this SDK.
+complete a Web PKI handshake on two routes that are not part of this SDK.
 
 ```ts
 const certificateSigner = await client.signers.update(signerId, {
@@ -1320,7 +1338,7 @@ const { url, expires_at } = await client.embed.createSession(documentId, assignm
 integrations can also use five template-management routes—`create`, `get`,
 `update`, `delete`, and `downloadPage`—that are absent from that document. See
 [compatibility notes](COMPATIBILITY.md#template-management-extensions).
-Template status casing can vary by deployment; normalize with
+Template status casing can vary; normalize with
 `template.status.toLowerCase()` when branching on it.
 
 ```ts
@@ -1404,15 +1422,14 @@ await client.tags.delete(tag.id, { force: true });        // detach everywhere, 
 
 Attach/detach tags on a specific document via `client.documents.listTags / replaceTags / addTags / detachTag` (see [Documents](#documents)).
 
-The published attachment contract takes tag IDs. Older sandbox deployments
-instead interpret strings as names and create ID-named tags for ID inputs;
-pass existing names intentionally there. See [document tag compatibility](COMPATIBILITY.md#document-tags).
+The published attachment contract takes tag IDs: create or list the tag first
+and send its ID. See [document tag compatibility](COMPATIBILITY.md#document-tags).
 
 ### Workspaces
 
 The official create/update request schemas define `name` and
-`notification_sender_type`. The sandbox also accepts the color fields shown
-below; they are retained as a documented compatibility extension.
+`notification_sender_type`. The color fields shown below are retained as a
+documented compatibility extension.
 
 ```ts
 // Colours are 6-char hex WITHOUT a leading '#' (unlike tags, which strip it).
@@ -1494,37 +1511,6 @@ await client.fields.validateMultiple(
 await client.fields.listTypes();
 ```
 
-### Authentication / API key management
-
-Most server-side integrations should just use `X-Api-Key` directly. Use these endpoints when you need to bootstrap a session for a human user.
-
-```ts
-// Browser OAuth: redirect the user to this URL. The callback helper returns the
-// Assinafy callback URL for provider configuration; neither follows a redirect.
-const oauthStart = client.auth.getSocialLoginUrl('google');
-const oauthCallback = client.auth.getSocialLoginCallbackUrl();
-
-let session = await client.auth.login('me@example.com', 'pw');
-// With two-factor authentication on, login returns `mfa_token`; exchange it
-// within 5 minutes for an authenticator code or a recovery code.
-if (session.mfa_token) {
-  session = await client.auth.verifyMfa(session.mfa_token, '123456');
-}
-const { access_token, user, accounts } = session;
-await client.auth.socialLogin({ provider: 'google', token: 'google-id-token', has_accepted_terms: true });
-await client.auth.linkSocialLogin({ provider: 'google', token: 'google-id-token' });
-
-// Personal API key
-await client.auth.createApiKey('current-password');
-await client.auth.getApiKey();                     // → { api_key: '****...nBNr' } or null
-await client.auth.deleteApiKey();
-
-// Password lifecycle
-await client.auth.changePassword({ email, password: 'current', new_password: 'next' });
-await client.auth.requestPasswordReset('me@example.com');
-await client.auth.resetPassword({ email, token: 'tk', new_password: 'next' });
-```
-
 ### Authenticated user
 
 ```ts
@@ -1555,27 +1541,6 @@ await client.users.updateNotificationPreferences({
 const push = await client.users.getPushPreferences(); // every key, default true
 await client.users.updatePushPreferences({ SignerViewed: false });
 ```
-
-#### Two-factor authentication
-
-Available in production. The TOTP secret and the recovery codes are shown once.
-
-```ts
-const enrollment = await client.users.startTotpEnrollment('My phone');
-// → { id, secret, provisioning_uri } — render provisioning_uri as a QR code
-const { recovery_codes } = await client.users.confirmTotpEnrollment({
-  id: enrollment.id,
-  code: '123456', // current code from the new device
-});
-// From now on every login needs the second factor.
-
-const { methods, recovery_codes_remaining } = await client.users.getMfa();
-await client.users.regenerateRecoveryCodes({ password: 'current-password' }); // or { code }
-await client.users.deleteMfaMethod(methods[0]!.id, { code: '123456' });       // → { is_mfa_enabled }
-```
-
-Replacing an already confirmed authenticator also needs `password` or
-`reauth_code` in `confirmTotpEnrollment()`; first-time enrollment does not.
 
 ### Webhooks
 
@@ -1699,6 +1664,8 @@ Event-specific values are:
 | `document_ready` | `Account` | `Document` | — |
 | `document_processing_failed` | `Account` | `Document` | `error_message` |
 | `signature_requested` | `User` | `Document` | `signer_email`, `signer_full_name`, or `signer_whatsapp_phone_number`, according to channel |
+| `signature_reminder_sent` | `Document` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` |
+| `signature_request_delivery_failed` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`whatsapp`) |
 | `signer_created` | `User` | `Signer` | `signer_full_name` |
 | `signer_email_verified` | `Signer` | `Document` | `signer_email` |
 | `signer_whatsapp_verified` | `Signer` | `Document` | `signer_whatsapp_phone_number` |
@@ -1712,6 +1679,8 @@ Event-specific values are:
 | `signer_signed_document` | `Signer` | `Document` | `signer_full_name` |
 | `signer_rejected_document` | `Signer` | `Document` | `signer_full_name` |
 | `user_rejected_document` | `User` | `Document` | `user_name` |
+| `document_expiring` | `Document` | `Document` | — |
+| `document_expired` | `Document` | `Document` | — |
 | `template_created` | `User` | `Template` | — |
 | `template_processed` | `User` | `Template` | — |
 | `template_processing_failed` | `Account` | `Template` | `error_message` |
@@ -1722,6 +1691,15 @@ processing. Non-`2xx` responses, timeouts, and connection failures all count as
 failed deliveries. `assignment_created` and `document_metadata_ready` have no
 guaranteed ordering. For account entities, Assinafy removes the `integration`
 property before delivery.
+
+`signature_reminder_sent` accompanies `signature_requested` for each reminder
+that went out. `signature_request_delivery_failed` reports a WhatsApp
+invitation or reminder that could not be delivered. `document_expiring` fires
+once per deadline when it is less than 24 hours away and the remaining signers
+were warned; `document_expired` fires when the deadline passed and the status
+became `expired`. Reminders and both deadline events carry the document itself
+as `subject`. Subscribe to these events explicitly; the default set does not
+include them.
 
 ### Webhook verification
 
@@ -1787,7 +1765,7 @@ await client.signerDocuments.download(signerId, documentId, 'original', accessCo
 await client.signerDocuments.confirmData(documentId, accessCode, {
   email: 'me@example.com',
   has_accepted_terms: true,
-}); // null on production
+}); // null (the API answers data: [])
 // Alternatively, accept terms separately before getAssignment():
 // await client.signerDocuments.acceptTerms(accessCode); // { full_name, email, has_accepted_terms }
 
@@ -1822,6 +1800,9 @@ await client.signerDocuments.declineMultiple(['doc-1'], 'Unfavorable terms', acc
 `sign()` also requires virtual signers to have confirmed their data first, but
 virtual assignments should normally use `signMultiple()`. Certificate signers
 cannot use `sign()`; see [Paid signing branches](#paid-signing-branches).
+A signer who already signed and calls `sign()` again gets `200` with the
+current assignment, even after that signature closed the document, so it is
+safe to repeat after a lost response.
 
 ## High-level helper
 
@@ -1851,13 +1832,12 @@ result.signer_ids; // string[]
 
 `waitForReady: false` skips post-assignment polling and returns the initial
 upload response. With the default `true`, the helper creates the assignment first and
-then waits for the current document details. Both production and sandbox allow
-virtual assignments in `uploaded` and `metadata_processing` and promote them
+then waits for the current document details. The API allows
+virtual assignments in `uploaded` and `metadata_processing` and promotes them
 automatically; only `collect` assignments require rendered pages.
 Every signer above uses the default email channel. A phone-only signer selects
 the paid WhatsApp branch described earlier. `copyReceivers` accepts existing
-signer IDs, not email addresses; check the returned assignment before treating
-a copy receiver as registered.
+signer IDs, not email addresses; they receive a copy of the signed document.
 
 The helper is not transactional. A post-assignment polling error includes the
 created `documentId`, `assignmentId`, and `signerIds` in its `context` (and in
@@ -1867,8 +1847,8 @@ whether to retry the workflow.
 ## Errors
 
 HTTP methods reject with an `AssinafyError` subclass. Synchronous helpers such
-as `getSocialLoginUrl()` and `readAuthorizationCallback()` can throw
-`ValidationError` before any request.
+as `oauth.readAuthorizationCallback()` can throw `ValidationError` before any
+request.
 
 ```ts
 import { ApiError, OAuthError, ValidationError, NetworkError, AssinafyError } from '@assinafy/sdk';
@@ -1899,20 +1879,31 @@ try {
 internally is exported as `parseWwwAuthenticate()`, for reading the
 `WWW-Authenticate` header of responses received outside the SDK.
 
-## Environments
+Besides the codes named in each section, these refusals carry an
+`ApiError.code`:
 
-| | |
-| --- | --- |
-| Production | `https://api.assinafy.com.br/v1` |
-| Sandbox | `https://sandbox.assinafy.com.br/v1` |
+| `err.code` | Status | When |
+| --- | --- | --- |
+| `FreePlanSignerLimit` | `403` | A free workspace asks for more than three signers when creating or estimating an assignment, envelope, template document or scheduled send |
+| `DocumentClosed` | `409` | The document closed and will not reopen; do not retry |
+| `EmailVerificationRequired`, `WhatsappVerificationRequired`, `IdentityVerificationRequired`, `TermsNotAccepted` | `400` | A signer route needs that step first |
+| `SignatureImageInvalid`, `SignatureImageBlank` | `400` | Signature upload: the file is not PNG or JPEG, or the image is blank |
+| `InvalidEmail` | `400` | Signer create/update or `confirmData()`: the address cannot receive messages |
+| `FreeWorkspaceLimit` | `403` | Creating an additional workspace without a paid plan |
+| `FreePlanEmailLimit` | `429` | `scheduledSends.sendNow()` reached the free plan's daily signer e-mail limit; read `Retry-After`. Nothing is charged, the send stays pending, and the SDK never retries it automatically |
 
-The sandbox runs its own authorization server at
-`https://auth-sandbox.assinafy.com.br`, with the consent screen at
-`/oauth/authorize`. Discovery is available and selects that server from the
-configured `baseUrl`:
+## API host
+
+The API is at `https://api.assinafy.com.br/v1`, the `baseUrl` default. OAuth
+discovery starts from the configured `baseUrl`: the protected-resource
+document (`https://api.assinafy.com.br/.well-known/oauth-protected-resource`)
+names the issuer, whose metadata is at
+`https://auth.assinafy.com.br/.well-known/oauth-authorization-server`, with the
+consent screen at `/oauth/authorize`. Discover the issuer from the API origin
+rather than hardcoding it:
 
 ```ts
-const client = new AssinafyClient({ baseUrl: 'https://sandbox.assinafy.com.br/v1' });
+const client = new AssinafyClient({ baseUrl: 'https://api.assinafy.com.br/v1' });
 const metadata = await client.oauth.getAuthorizationServerMetadata();
 const request = await client.oauth.createAuthorizationUrl({
   clientId: process.env.ASSINAFY_CLIENT_ID!,
@@ -1921,9 +1912,8 @@ const request = await client.oauth.createAuthorizationUrl({
 });
 ```
 
-Register the application in the matching environment. Production and sandbox
-have separate issuers, client IDs, credentials and workspaces; keep each
-connection entirely in one environment. Token, revocation and userinfo requests
+Keep each connection's issuer, client ID, credentials, workspace and `baseUrl`
+together. Token, revocation and userinfo requests
 use the configured `baseUrl`. For local testing, expose only the callback
 through an HTTPS tunnel, register its exact URL and revoke tokens afterward.
 See [COMPATIBILITY.md](COMPATIBILITY.md).
@@ -1945,7 +1935,7 @@ bun run verify       # complete local release gate
 
 - **[README.md](README.md)** — the same complete reference in Portuguese
 - [API_COVERAGE.md](API_COVERAGE.md) — operation map
-- [COMPATIBILITY.md](COMPATIBILITY.md) — per-deployment request and response variants
+- [COMPATIBILITY.md](COMPATIBILITY.md) — request and response variants
 - [RELEASING.md](RELEASING.md) — publishing process
 - [API documentation](https://api.assinafy.com.br/v1/docs)
 

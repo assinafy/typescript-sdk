@@ -1,7 +1,7 @@
 /**
  * Rate-limit retry helpers.
  *
- * Assinafy deployments may return standard `Retry-After` or
+ * The Assinafy API may return standard `Retry-After` or
  * `X-Rate-Limit-Reset` hints on a 429. The client honors a usable hint when
  * present and otherwise applies bounded exponential backoff.
  */
@@ -13,7 +13,7 @@ import { readHeader } from './headers';
  * HTTP-date) or `X-Rate-Limit-Reset` (seconds). Returns `undefined` when the
  * response carries no usable hint.
  */
-export function retryDelayFromHeaders(headers: Record<string, unknown> | undefined): number | undefined {
+function retryDelayFromHeaders(headers: Record<string, unknown> | undefined): number | undefined {
     const retryAfter = readHeader(headers, 'retry-after');
     if (retryAfter !== undefined) {
         const value = retryAfter.trim();
@@ -32,20 +32,22 @@ export function retryDelayFromHeaders(headers: Record<string, unknown> | undefin
 }
 
 /** Exponential backoff (1s, 2s, 4s, …) used when the server gives no hint. */
-export function backoffMs(attempt: number): number {
+function backoffMs(attempt: number): number {
     return Math.min(1000 * 2 ** Math.max(0, attempt - 1), 8000);
 }
 
 /**
- * Effective wait before a retry: the server hint (capped at `maxDelayMs`) if
- * present, otherwise exponential backoff.
+ * Effective wait before a retry: the server hint if present, otherwise
+ * exponential backoff. `undefined` when the hint exceeds `maxDelayMs`: retrying
+ * sooner than the server asked only repeats the refusal (a daily limit answers
+ * `Retry-After` in hours), so the caller gets the `429` at once instead.
  */
 export function nextRetryDelayMs(
     headers: Record<string, unknown> | undefined,
     attempt: number,
     maxDelayMs = 30_000,
-): number {
+): number | undefined {
     const hinted = retryDelayFromHeaders(headers);
-    if (hinted !== undefined) return Math.min(hinted, maxDelayMs);
+    if (hinted !== undefined) return hinted > maxDelayMs ? undefined : hinted;
     return Math.min(backoffMs(attempt), maxDelayMs);
 }

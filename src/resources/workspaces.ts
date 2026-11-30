@@ -41,6 +41,10 @@ export class WorkspaceResource extends BaseResource {
     /**
      * Create a new workspace (`POST /accounts`).
      *
+     * The caller becomes its owner. A user can own one free workspace; more
+     * require owning a workspace with an active paid subscription, or an
+     * active user contract.
+     *
      * Request body (`application/json`):
      * ```jsonc
      * {
@@ -55,23 +59,23 @@ export class WorkspaceResource extends BaseResource {
      * optional `notification_sender_type` (`User` or `Account`). Optional brand
      * colours use six hex characters without
      * a leading `#`.
-     * @returns The created workspace. Response shape:
+     * @returns The created workspace. Only these fields are returned; read
+     * `roles`, `is_delete_allowed` and `limits` with {@link WorkspaceResource.get}:
      * ```jsonc
      * {
-     *   "resource": "account",
      *   "id": "acc_example",
      *   "name": "Acme Legal",
-     *   "notification_sender_type": "Account",
      *   "primary_color": "ff0066",
      *   "secondary_color": "0066ff",
-     *   "roles": ["owner"],
-     *   "is_delete_allowed": true,
+     *   "notification_sender_type": "Account",
      *   "created_at": "2026-05-12T18:05:11Z"
      * }
      * ```
      * @throws {ValidationError} If `payload` is not an object.
-     * @throws {ApiError} If the API rejects the request — e.g. `400` when a
-     * colour is not exactly 6 hex characters (or carries a leading `#`).
+     * @throws {ApiError} `400` when a colour is not exactly 6 hex characters
+     * (or carries a leading `#`); `403` with `code` `FreeWorkspaceLimit` when
+     * the user already owns a free workspace and neither owns a paid one nor
+     * has a user contract.
      *
      * @example
      * ```ts
@@ -365,18 +369,21 @@ export class WorkspaceResource extends BaseResource {
     /**
      * Upload or replace the account logo (`POST /accounts/{accountId}/logo`).
      *
-     * The request is `multipart/form-data` with exactly one `file` part. No
-     * response data is defined; the method resolves once the API acknowledges
-     * the update.
+     * The request is `multipart/form-data` with exactly one `file` part. The
+     * API accepts PNG, JPEG or WebP and detects the type from the file's bytes,
+     * not from its name or the part's content type. Unlike PDF uploads, the
+     * logo operation defines no 25 MB cap, so the SDK does not impose the
+     * document limit here. Owners only.
      *
      * @param accountId - Account whose logo will be replaced.
      * @param source - File path or `{ buffer, fileName }`; optionally set an
-     * explicit MIME `contentType` for an in-memory image.
+     * explicit MIME `contentType` for the part. Without one it is taken from
+     * a `.png`, `.jpg`/`.jpeg` or `.webp` file name, else
+     * `application/octet-stream`.
      * @returns Resolves when the API acknowledges the multipart upload.
      * @throws {ValidationError} If an id/file name is missing or the file is empty.
-     * Unlike PDF uploads, the official logo operation defines no 25 MB cap, so
-     * the SDK does not impose the document limit here.
-     * @throws {ApiError} `400`/`415` if the API rejects the image.
+     * @throws {ApiError} `400` (`Wrong mime type.`) when the bytes are not a
+     * PNG, JPEG or WebP image, or the `file` part is missing.
      *
      * @example
      * ```ts
@@ -425,6 +432,14 @@ export class WorkspaceResource extends BaseResource {
      * Return this account's document-funnel KPIs
      * (`GET /accounts/{accountId}/stats`).
      *
+     * Monthly rows cover the last 12 months, most recent first; daily rows
+     * cover the requested month. The `signature_requests_notification_*`
+     * counters can overlap (a signer reached on two channels counts twice).
+     * The four `signature_requests_verification_*` counters do not overlap and
+     * sum to `signature_requests` minus the requests verified by ID document
+     * and face match (`IdDocumentFaceMatchBasic`), which have no counter.
+     * OAuth tokens need the `account:read` scope.
+     *
      * @param accountId - Account to aggregate.
      * @param params - Omit for 12 monthly rows, or request daily rows with
      * `{ granularity: 'daily', month: '2026-06' }`.
@@ -449,10 +464,10 @@ export class WorkspaceResource extends BaseResource {
      *   "documents_certified": 30
      * }]
      * ```
-     * @throws {ValidationError} For an empty account id, missing daily month,
-     * or a month not formatted as `YYYY-MM`.
-     * @throws {ApiError} `401` for invalid credentials or `404` when the route
-     * is not deployed in a lagging environment.
+     * @throws {ValidationError} For an empty account id, an unknown
+     * `granularity`, a missing daily month, or a month not formatted as `YYYY-MM`.
+     * @throws {ApiError} `400` for an invalid `granularity` or `month`; `401`
+     * for invalid credentials; `403` when an OAuth token lacks `account:read`.
      *
      * @example
      * ```ts
@@ -493,17 +508,15 @@ export class WorkspaceResource extends BaseResource {
      * `notification_sender_type` (`User` or `Account`). Brand colours use six
      * hex characters without a leading `#`;
      * pass `null` to clear one.
-     * @returns The updated workspace. Response shape:
+     * @returns The updated workspace, with the same fields as
+     * {@link WorkspaceResource.create} returns:
      * ```jsonc
      * {
-     *   "resource": "account",
      *   "id": "acc_example",
      *   "name": "Acme Legal (Renamed)",
-     *   "notification_sender_type": "Account",
      *   "primary_color": "ff0066",
      *   "secondary_color": "0066ff",
-     *   "roles": ["owner"],
-     *   "is_delete_allowed": true,
+     *   "notification_sender_type": "Account",
      *   "created_at": "2026-05-12T18:05:11Z"
      * }
      * ```
@@ -543,10 +556,15 @@ export class WorkspaceResource extends BaseResource {
     /**
      * Delete a workspace (`DELETE /accounts/{accountId}`).
      *
-     * A workspace with an active paid subscription is rejected with `400` and
-     * a `restrictions` list. `{ force: true }` cancels that subscription and
-     * proceeds with deletion; it is not documented as a blanket override for
-     * unrelated restrictions. The flag is sent in the request body.
+     * Owners only. A workspace with an active paid subscription is rejected
+     * with `400` and a `restrictions` list (`ActivePaidSubscription`, plus
+     * `PendingDocuments` when documents are still in progress). Without a paid
+     * subscription, pending documents do not block deletion.
+     *
+     * `{ force: true }` skips that check: it cancels the active subscription
+     * and also cancels every pending document of the workspace, notifying its
+     * signers, before deleting. Neither can be undone. The flag is sent in the
+     * request body.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -556,18 +574,20 @@ export class WorkspaceResource extends BaseResource {
      * ```
      *
      * @param accountId - The workspace to delete.
-     * @param options - Set `force: true` to cancel an active paid subscription
-     * and proceed with deletion.
-     * @param options.force - Cancel an active subscription and bypass deletion restrictions.
+     * @param options - Deletion options.
+     * @param options.force - Cancel the active paid subscription and every
+     * pending document (signers are notified), then delete.
      * @returns Nothing on success (`200` with no meaningful body).
-     * @throws {ValidationError} If `accountId` is missing.
+     * @throws {ValidationError} If `accountId` is missing or `force` is not a boolean.
      * @throws {ApiError} `400` (with a `restrictions` list) when the workspace
-     * has restrictions and `force` was not set; `404` if it does not exist.
+     * has an active paid subscription and `force` was not set; `403` for an
+     * OAuth application token, a deactivated membership or a non-owner role;
+     * `404` if it does not exist.
      *
      * @example
      * ```ts
      * await client.workspaces.delete('acc_example');
-     * // cancel an active paid subscription, then delete:
+     * // cancel the paid subscription and pending documents, then delete:
      * await client.workspaces.delete('acc_example', { force: true });
      * ```
      */
@@ -584,13 +604,12 @@ export class WorkspaceResource extends BaseResource {
     }
 }
 
+// Only the formats the API accepts; it sniffs the bytes, so the label is a courtesy.
 function imageContentType(fileName: string): string {
     const name = fileName.toLowerCase();
     if (name.endsWith('.png')) return 'image/png';
     if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
-    if (name.endsWith('.gif')) return 'image/gif';
     if (name.endsWith('.webp')) return 'image/webp';
-    if (name.endsWith('.svg')) return 'image/svg+xml';
     return 'application/octet-stream';
 }
 

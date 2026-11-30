@@ -2,9 +2,8 @@
 
 This ledger maps the official
 [`GET /v1/docs/openapi.json`](https://api.assinafy.com.br/v1/docs/openapi.json)
-contract to the public SDK API: 112 paths, 147 HTTP operations, and 62 component
-schemas. Staging additionally publishes 10 operations (120 paths, 157 operations,
-63 schemas); those methods require a deployment that serves them.
+contract to the public SDK API: 121 paths, 158 HTTP operations, and 63 component
+schemas.
 
 All paths below include the `/v1` prefix shown by the OpenAPI document, except
 the RFC 8615 `.well-known` document, which is served at the host root. The
@@ -14,11 +13,11 @@ the corresponding relative path without repeating that prefix.
 Status meanings:
 
 - **Covered** — a public, typed SDK method sends the operation.
-- **Covered (staging)** — typed method for an operation currently published on staging.
-- **Not exposed** — official route the API reserves for Assinafy's own pages;
-  integrations must not call it.
+- **Not exposed** — official route reserved for Assinafy's own pages and app:
+  the embed session exchange, and the session, password, two-factor and API
+  key routes (integrations authenticate with an API key or OAuth instead).
 - **Compatibility extension** — route retained for existing integrations but
-  absent from the current OpenAPI path set and excluded from the 147-operation
+  absent from the current OpenAPI path set and excluded from the 158-operation
   total.
 
 ## Accounts — 13/13
@@ -39,7 +38,7 @@ Status meanings:
 | `GET` | `/v1/accounts/{accountId}/notification-policy` | `client.workspaces.getNotificationPolicy(accountId)` | Covered |
 | `PUT` | `/v1/accounts/{accountId}/notification-policy` | `client.workspaces.updateNotificationPolicy(accountId, payload)` | Covered |
 
-## Assignments — 10/10
+## Assignments — 12/12
 
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
@@ -53,21 +52,32 @@ Status meanings:
 | `GET` | `/v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/identity-verification` | `client.assignments.getIdentityVerification(documentId, assignmentId, signerId)` | Covered |
 | `GET` | `/v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/identity-verification/images/{name}` | `client.assignments.downloadIdentityVerificationImage(documentId, assignmentId, signerId, name)` | Covered |
 | `POST` | `/v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/identity-verification/review` | `client.assignments.reviewIdentityVerification(documentId, assignmentId, signerId, payload)` | Covered |
+| `GET` | `/v1/documents/{documentId}/signer-capacities` | `client.assignments.getSignerCapacities(documentId)` | Covered |
+| `GET` | `/v1/documents/{documentId}/notification-history` | `client.assignments.getNotificationHistory(documentId)` | Covered |
 
-## Authentication — 10/10
+## Authentication — not exposed (15)
+
+Session, password, two-factor and API key routes belong to the Assinafy app.
+Integrations authenticate with an API key (`apiKey`), created by the user in
+the app, or with an OAuth 2.1 access token (`token`, from `client.oauth`).
 
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
-| `POST` | `/v1/login` | `client.auth.login(email, password)` | Covered |
-| `POST` | `/v1/authentication/mfa/verify` | `client.auth.verifyMfa(mfaToken, code)` | Covered |
-| `PUT` | `/v1/authentication/request-password-reset` | `client.auth.requestPasswordReset(email)` | Covered |
-| `PUT` | `/v1/authentication/reset-password` | `client.auth.resetPassword(payload)` | Covered |
-| `PUT` | `/v1/authentication/change-password` | `client.auth.changePassword(payload)` | Covered |
-| `POST` | `/v1/authentication/social-login` | `client.auth.socialLogin(payload)` | Covered |
-| `POST` | `/v1/auth/link-social-login` | `client.auth.linkSocialLogin(payload)` | Covered |
-| `GET` | `/v1/users/api-keys` | `client.auth.getApiKey()` | Covered |
-| `POST` | `/v1/users/api-keys` | `client.auth.createApiKey(password)` | Covered |
-| `DELETE` | `/v1/users/api-keys` | `client.auth.deleteApiKey()` | Covered |
+| `POST` | `/v1/login` | — | Not exposed |
+| `POST` | `/v1/authentication/mfa/verify` | — | Not exposed |
+| `PUT` | `/v1/authentication/request-password-reset` | — | Not exposed |
+| `PUT` | `/v1/authentication/reset-password` | — | Not exposed |
+| `PUT` | `/v1/authentication/change-password` | — | Not exposed |
+| `POST` | `/v1/authentication/social-login` | — | Not exposed |
+| `POST` | `/v1/auth/link-social-login` | — | Not exposed |
+| `GET` | `/v1/users/api-keys` | — | Not exposed |
+| `POST` | `/v1/users/api-keys` | — | Not exposed |
+| `DELETE` | `/v1/users/api-keys` | — | Not exposed |
+| `GET` | `/v1/users/self/mfa` | — | Not exposed |
+| `POST` | `/v1/users/self/mfa/totp` | — | Not exposed |
+| `PUT` | `/v1/users/self/mfa/totp/confirm` | — | Not exposed |
+| `POST` | `/v1/users/self/mfa/recovery-codes` | — | Not exposed |
+| `DELETE` | `/v1/users/self/mfa/{customId}` | — | Not exposed |
 
 ## Contract lifecycle management (CLM) — 6/6
 
@@ -95,7 +105,7 @@ single-use token, and spending it from an integration would break the frame.
 | `POST` | `/v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/embed-sessions` | `client.embed.createSession(documentId, assignmentId, signerId)` | Covered |
 | `POST` | `/v1/embed/sessions/{token}/exchange` | — | Not exposed |
 
-## Envelopes — 12/12
+## Envelopes — 13/13
 
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
@@ -111,8 +121,19 @@ single-use token, and spending it from an integration would break the frame.
 | `DELETE` | `/v1/accounts/{accountId}/envelopes/{envelopeId}/documents/{documentId}` | `client.envelopes.removeDocument(envelopeId, documentId, accountId?)` | Covered |
 | `GET` | `/v1/accounts/{accountId}/envelopes/{envelopeId}/download/{artifactName}` | `client.envelopes.download(envelopeId, artifactName, accountId?)` | Covered |
 | `PUT` | `/v1/accounts/{accountId}/envelopes/{envelopeId}/signers/{signerId}/resend` | `client.envelopes.resendNotification(envelopeId, signerId, accountId?)` | Covered |
+| `POST` | `/v1/accounts/{accountId}/envelopes/{envelopeId}/signers/{signerId}/estimate-resend-cost` | `client.envelopes.estimateResendCost(envelopeId, signerId, accountId?)` | Covered |
 
-## Documents — 18/18
+## Scheduled sends — 5/5
+
+| Method | Path | SDK method | Status |
+| --- | --- | --- | --- |
+| `POST` | `/v1/documents/{documentId}/scheduled-sends` | `client.scheduledSends.createAssignment(documentId, payload)` | Covered |
+| `POST` | `/v1/accounts/{accountId}/scheduled-sends` | `client.scheduledSends.createEnvelope(payload, accountId?)` | Covered |
+| `GET` | `/v1/accounts/{accountId}/scheduled-sends` | `client.scheduledSends.list(params?, accountId?)` | Covered |
+| `PUT` | `/v1/accounts/{accountId}/scheduled-sends/{scheduledSendId}/cancel` | `client.scheduledSends.cancel(scheduledSendId, accountId?)` | Covered |
+| `PUT` | `/v1/accounts/{accountId}/scheduled-sends/{scheduledSendId}/send` | `client.scheduledSends.sendNow(scheduledSendId, accountId?)` | Covered |
+
+## Documents — 21/21
 
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
@@ -123,6 +144,9 @@ single-use token, and spending it from an integration would break the frame.
 | `GET` | `/v1/documents/{documentId}` | `client.documents.details(documentId, options?)` / `get(documentId, options?)` | Covered |
 | `DELETE` | `/v1/documents/{documentId}` | `client.documents.delete(documentId)` | Covered |
 | `PATCH` | `/v1/documents/{documentId}` | `client.documents.rename(documentId, name)` | Covered |
+| `PUT` | `/v1/documents/{documentId}/cancel` | `client.documents.cancel(documentId)` | Covered |
+| `GET` | `/v1/documents/{documentId}/watchers` | `client.documents.listWatchers(documentId)` | Covered |
+| `PUT` | `/v1/documents/{documentId}/watchers` | `client.documents.setWatchers(documentId, watcherIds)` | Covered |
 | `GET` | `/v1/documents/{documentId}/activities` | `client.documents.activities(documentId, params?)` / `client.documents.listActivities(documentId, params?)` | Covered |
 | `GET` | `/v1/documents/{documentId}/download/{artifactName}` | `client.documents.download(documentId, artifactName)` | Covered |
 | `GET` | `/v1/documents/{documentSignatureHash}/verify` | `client.documents.verify(documentSignatureHash)` | Covered |
@@ -231,7 +255,7 @@ validation with a signer code (see Fields) also runs on the auth-free transport.
 Five additional routes are documented separately under
 [Template compatibility routes](#template-compatibility-routes).
 
-## Users — 11/11
+## Users — 6/6
 
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
@@ -241,11 +265,6 @@ Five additional routes are documented separately under
 | `PUT` | `/v1/users/self/notification-preferences` | `client.users.updateNotificationPreferences(preferences)` | Covered |
 | `GET` | `/v1/users/self/push-preferences` | `client.users.getPushPreferences()` | Covered |
 | `PUT` | `/v1/users/self/push-preferences` | `client.users.updatePushPreferences(preferences)` | Covered |
-| `GET` | `/v1/users/self/mfa` | `client.users.getMfa()` | Covered |
-| `POST` | `/v1/users/self/mfa/totp` | `client.users.startTotpEnrollment(label?)` | Covered |
-| `PUT` | `/v1/users/self/mfa/totp/confirm` | `client.users.confirmTotpEnrollment(payload)` | Covered |
-| `POST` | `/v1/users/self/mfa/recovery-codes` | `client.users.regenerateRecoveryCodes(proof)` | Covered |
-| `DELETE` | `/v1/users/self/mfa/{customId}` | `client.users.deleteMfaMethod(methodId, proof)` | Covered |
 
 ## Webhooks — 15/15
 
@@ -270,7 +289,7 @@ Five additional routes are documented separately under
 ## Template compatibility routes
 
 These routes are available to existing integrations but do not appear in the
-current OpenAPI path set. They are excluded from the official 147-operation
+current OpenAPI path set. They are excluded from the official 158-operation
 coverage count.
 
 | Method | Path | SDK method | Status |
@@ -280,17 +299,6 @@ coverage count.
 | `PUT` | `/v1/accounts/{accountId}/templates/{templateId}` | `client.templates.update(templateId, payload, accountId?)` | Compatibility extension |
 | `DELETE` | `/v1/accounts/{accountId}/templates/{templateId}` | `client.templates.delete(templateId, accountId?)` | Compatibility extension |
 | `GET` | `/v1/accounts/{accountId}/templates/{templateId}/pages/{pageId}/download` | `client.templates.downloadPage(templateId, pageId, accountId?)` | Compatibility extension |
-
-## Browser URL helpers
-
-Two browser URL helpers used by older deployments are live but absent from the
-current OpenAPI path set, so they are likewise excluded from the official
-147-operation coverage count.
-
-| Method | Path | SDK method | Status |
-| --- | --- | --- | --- |
-| `GET` | `/v1/auth/authenticate` | `client.auth.getSocialLoginUrl()` | Compatibility extension |
-| `GET` | `/v1/login-callback` | `client.auth.getSocialLoginCallbackUrl()` | Compatibility extension |
 
 ## SDK conveniences
 
@@ -320,21 +328,6 @@ the endpoint count:
 
 For request and response payload definitions, use the exported TypeScript
 interfaces and each method's JSDoc examples together with the
-[official API reference](https://api.assinafy.com.br/v1/docs). Deployment
+[official API reference](https://api.assinafy.com.br/v1/docs). Response
 variants that require compatibility handling are recorded in
 [COMPATIBILITY.md](COMPATIBILITY.md).
-
-## Additional staging operations — 10/10
-
-| Method | Path | SDK method | Status |
-| --- | --- | --- | --- |
-| `GET` | `/v1/documents/{documentId}/signer-capacities` | `client.assignments.getSignerCapacities(documentId)` | Covered (staging) |
-| `GET` | `/v1/documents/{documentId}/notification-history` | `client.assignments.getNotificationHistory(documentId)` | Covered (staging) |
-| `GET` | `/v1/documents/{documentId}/watchers` | `client.documents.listWatchers(documentId)` | Covered (staging) |
-| `PUT` | `/v1/documents/{documentId}/watchers` | `client.documents.setWatchers(documentId, watcherIds)` | Covered (staging) |
-| `POST` | `/v1/accounts/{accountId}/envelopes/{envelopeId}/signers/{signerId}/estimate-resend-cost` | `client.envelopes.estimateResendCost(envelopeId, signerId, accountId?)` | Covered (staging) |
-| `POST` | `/v1/documents/{documentId}/scheduled-sends` | `client.scheduledSends.createAssignment(documentId, payload)` | Covered (staging) |
-| `POST` | `/v1/accounts/{accountId}/scheduled-sends` | `client.scheduledSends.createEnvelope(payload, accountId?)` | Covered (staging) |
-| `GET` | `/v1/accounts/{accountId}/scheduled-sends` | `client.scheduledSends.list(params?, accountId?)` | Covered (staging) |
-| `PUT` | `/v1/accounts/{accountId}/scheduled-sends/{scheduledSendId}/cancel` | `client.scheduledSends.cancel(scheduledSendId, accountId?)` | Covered (staging) |
-| `PUT` | `/v1/accounts/{accountId}/scheduled-sends/{scheduledSendId}/send` | `client.scheduledSends.sendNow(scheduledSendId, accountId?)` | Covered (staging) |

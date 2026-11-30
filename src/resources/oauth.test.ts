@@ -234,6 +234,17 @@ describe('OAuthResource.createAuthorizationUrl', () => {
         expect(transport.calls).toHaveLength(2);
     });
 
+    test('bounds a caller-supplied state and nonce to what the authorization server accepts', async () => {
+        const oauth = resourceFor(discoveryTransport());
+        const longest = await oauth.createAuthorizationUrl({
+            ...base, state: 's'.repeat(2048), nonce: 'n'.repeat(255),
+        });
+        expect(new URL(longest.url).searchParams.get('state')).toHaveLength(2048);
+        for (const options of [{ state: 's'.repeat(2049) }, { nonce: 'n'.repeat(256) }]) {
+            await expect(oauth.createAuthorizationUrl({ ...base, ...options })).rejects.toBeInstanceOf(ValidationError);
+        }
+    });
+
     test('adds a nonce for openid, honours an explicit one, and omits it on null', async () => {
         const oauth = resourceFor(discoveryTransport());
 
@@ -342,7 +353,7 @@ describe('OAuthResource.readAuthorizationCallback', () => {
 
         for (const params of [
             { code: 'c', state: 'stored-state' },
-            { code: 'c', state: 'stored-state', iss: 'https://auth-sandbox.assinafy.com.br' },
+            { code: 'c', state: 'stored-state', iss: 'https://auth.example.com' },
             // An error return is refused the same way before its error is surfaced.
             { error: 'access_denied', state: 'stored-state' },
         ]) {

@@ -49,8 +49,8 @@ describe('TemplateResource', () => {
         expect(form).toBeInstanceOf(FormData);
         // The API derives the display name from the file part's filename and
         // ignores a separate `name` field, so `name` must ride on the filename.
-        // The templates endpoint 415s on a filename with no `.pdf` extension,
-        // so the extension is appended when absent.
+        // The templates endpoint 415s on a filename without an accepted
+        // extension, so the source file's extension is appended when absent.
         expect(form.get('file')).toBeInstanceOf(File);
         expect((form.get('file') as File).name).toBe('My Template.pdf');
         expect(form.get('name')).toBeNull();
@@ -90,12 +90,35 @@ describe('TemplateResource', () => {
         expect(((calls[0]?.body as FormData).get('file') as File).name).toBe('Upper.PDF');
     });
 
-    test('create rejects non-PDF uploads before any request', async () => {
+    test('create uploads DOC, DOCX and ODT files under their own extension and content type', async () => {
         const { http, calls } = mockHttp();
         const templates = new TemplateResource(http, 'acc');
-        await expect(
-            templates.create({ buffer: Buffer.from('x'), fileName: 'notes.txt' }),
-        ).rejects.toThrow(ValidationError);
+        const zip = Buffer.from('504b0304', 'hex');
+        const cases = [
+            ['nda.doc', Buffer.from('d0cf11e0a1b11ae1', 'hex'), 'NDA.doc', 'application/msword'],
+            ['nda.docx', zip, 'NDA.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+            ['nda.odt', zip, 'NDA.odt', 'application/vnd.oasis.opendocument.text'],
+        ] as const;
+        for (const [fileName, buffer, partName, type] of cases) {
+            await templates.create({ buffer, fileName }, { name: 'NDA' });
+            const call = calls.at(-1);
+            expect(call?.url).toBe('/accounts/acc/templates');
+            const file = (call?.body as FormData).get('file') as File;
+            expect([file.name, file.type]).toEqual([partName, type]);
+        }
+    });
+
+    test('create rejects unsupported or mismatched uploads before any request', async () => {
+        const { http, calls } = mockHttp();
+        const templates = new TemplateResource(http, 'acc');
+        const sources = [
+            { buffer: Buffer.from('x'), fileName: 'notes.txt' },
+            { buffer: Buffer.from('%PDF-1.4'), fileName: 'nda.docx' },
+            { buffer: Buffer.from('504b0304', 'hex'), fileName: 'nda.pdf' },
+        ];
+        for (const source of sources) {
+            await expect(templates.create(source)).rejects.toThrow(ValidationError);
+        }
         expect(calls.length).toBe(0);
     });
 
@@ -122,13 +145,6 @@ describe('TemplateResource', () => {
             templates.update('tmpl-1', { message: {} } as never),
         ).rejects.toBeInstanceOf(ValidationError);
         expect(calls).toHaveLength(0);
-    });
-
-    test('get fetches the single-template endpoint', async () => {
-        const { http, calls } = mockHttp();
-        const templates = new TemplateResource(http, 'acc');
-        await templates.get('tmpl-1');
-        expect(calls[0]).toMatchObject({ method: 'GET', url: '/accounts/acc/templates/tmpl-1' });
     });
 
     test('get validates the template id', async () => {

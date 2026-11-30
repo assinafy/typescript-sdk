@@ -19,7 +19,6 @@ export {
 export { WebhookResource, DEFAULT_WEBHOOK_EVENTS } from './resources/webhooks';
 export { TemplateResource } from './resources/templates';
 export { TagResource } from './resources/tags';
-export { AuthenticationResource } from './resources/authentication';
 export { OAuthResource } from './resources/oauth';
 export { FieldsResource } from './resources/fields';
 export { SignerDocumentsResource } from './resources/signer-documents';

@@ -19,11 +19,12 @@ import { ValidationError } from '../errors';
 import {
     assertCreditCeiling,
     assertDocumentArtifactName,
-    assertExpirationDate,
     assertNonEmptyString,
     assertRecord,
+    assertTimestamp,
     cleanListParams,
     idempotencyConfig,
+    requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
 import { normaliseAssignmentEntries, validateAssignmentSignerOptions } from './assignments';
@@ -146,7 +147,8 @@ export class EnvelopeResource extends BaseResource {
      * signer's notification and identity check once, and each certificate
      * signature on every document it is made on. A refused request creates and
      * charges nothing. Pass an `idempotencyKey` to retry safely after a lost
-     * response; the SDK then also replays a `429`.
+     * response; the SDK then also replays a `429` whose wait fits its retry cap
+     * (not `FreePlanEmailLimit`, which waits hours).
      *
      * @param payload - Envelope definition.
      * @param payload.name - 1–255 characters without `<`; invitations use it in
@@ -157,16 +159,22 @@ export class EnvelopeResource extends BaseResource {
      * @param payload.signers - 1–20 `{ id, verification_method?, notification_methods?, embedded? }`.
      * @param payload.documents - 1–20 `{ id, signer_ids, method?, entries?, expires_at?, copy_receiver_ids? }`,
      * in envelope order. `collect` documents need `entries` whose signers are
-     * exactly `signer_ids`.
+     * exactly `signer_ids`. `expires_at` is an ISO date or date-time (a date
+     * ends at 23:59 UTC; no offset means UTC), Unix seconds, or `null` for none.
      * @param options - `idempotencyKey`: new for each envelope you mean to create.
      * @param accountId - Override the client's default account ID.
      * @returns The created envelope (see {@link EnvelopeResource.list}). An
      * embedded or WhatsApp-only signer has `url: null` in `signing_urls`.
      * @throws {ValidationError} If the payload is malformed, a signer's channels
      * do not pair, or a `collect` document has no `entries`.
-     * @throws {ApiError} `400` with `fieldErrors` naming each field at fault, `403`
-     * (`PlanRestricted` or `InsufficientScope`), `409` (`CreditCeilingExceeded`,
-     * or `IdempotencyKeyInUse` while the first request with that key runs).
+     * @throws {ApiError} `400` with `fieldErrors` naming each field at fault;
+     * `403` (`PlanRestricted`, `FreePlanSignerLimit` for a free workspace above
+     * three signers, or `InsufficientScope`); `404` for an unknown workspace;
+     * `409` (`CreditCeilingExceeded`, or `IdempotencyKeyInUse` while the first
+     * request with that key runs); `429` (`FreePlanEmailLimit`) when the free
+     * plan's daily signer e-mail limit has no room for the invitations:
+     * `Retry-After` gives the seconds until it has (often hours), and nothing
+     * is created or charged.
      *
      * @example
      * ```ts
@@ -212,13 +220,13 @@ export class EnvelopeResource extends BaseResource {
      * ```jsonc
      * {
      *   "documents": 1,
-     *   "credits": 1.45,
+     *   "credits": 1.35,                // sum of the breakdown costs
      *   "needs_extra_document": false,
-     *   "extra_document_cost": 1,
-     *   "total_credits": 1.45,
+     *   "extra_document_cost": 1,       // added to total_credits only when needs_extra_document
+     *   "total_credits": 1.35,
      *   "breakdown": [
      *     { "code": "NotificationWhatsapp", "name": "WhatsApp notification", "cost": 0.45, "quantity": 1, "unit_cost": 0.45 },
-     *     { "code": "SignatureDigitalCertificate", "name": "Digital certificate signature", "cost": 1, "quantity": 2, "unit_cost": 0.5 }
+     *     { "code": "SignatureDigitalCertificate", "name": "Digital certificate signature", "cost": 0.9, "quantity": 2, "unit_cost": 0.45 }
      *   ],
      *   "document_balance": 97,        // null when documents are not limited
      *   "credit_balance": 10,          // null when credits are not limited
@@ -228,8 +236,9 @@ export class EnvelopeResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If the payload is malformed or a signer's channels do not pair.
-     * @throws {ApiError} `400` for fields at fault, `403` (`PlanRestricted` or
-     * `InsufficientScope`).
+     * @throws {ApiError} `400` for fields at fault; `403` (`PlanRestricted`,
+     * `FreePlanSignerLimit` for a free workspace above three signers, or
+     * `InsufficientScope`); `404` for an unknown workspace.
      *
      * @example
      * ```ts
@@ -426,16 +435,24 @@ export class EnvelopeResource extends BaseResource {
      *
      * The document is checked as on creation and goes last. Only its
      * certificate signatures are charged; the chosen signers receive the
-     * envelope invitation again, now listing it. No new signer can join, and an
-     * envelope holds at most 20 documents.
+     * envelope invitation again, now listing it. No new signer can join. An
+     * envelope holds 20 documents at a time and 60 over the envelope's life,
+     * counting documents taken out; past either, or past 2,000 fields or 100
+     * copy receivers, it answers `400` (an `errors` entry with a `null` field)
+     * and sends nothing.
      *
      * @param envelopeId - Envelope ID.
      * @param payload - `{ id, signer_ids, method?, entries?, expires_at?, copy_receiver_ids?, max_total_credits? }`.
      * @param accountId - Override the client's default account ID.
      * @returns The updated envelope (see {@link EnvelopeResource.list}).
      * @throws {ValidationError} If the document definition is malformed.
-     * @throws {ApiError} `400` for fields at fault, `403` (`PlanRestricted` or
-     * `InsufficientScope`), `409` (`EnvelopeClosed`, `CreditCeilingExceeded`).
+     * @throws {ApiError} `400` for fields at fault or a limit above; `403`
+     * (`PlanRestricted`, `FreePlanSignerLimit` for a free workspace above three
+     * signers, or `InsufficientScope`); `404` for an unknown envelope; `409`
+     * (`EnvelopeClosed`, `CreditCeilingExceeded`); `429` (`FreePlanEmailLimit`)
+     * when the free plan's daily signer e-mail limit has no room for the
+     * invitations: `Retry-After` gives the seconds until it has (often hours),
+     * and nothing is added or charged.
      *
      * @example
      * ```ts
@@ -529,7 +546,7 @@ export class EnvelopeResource extends BaseResource {
      * Price a whole-envelope reminder
      * (`POST /accounts/{accountId}/envelopes/{envelopeId}/signers/{signerId}/estimate-resend-cost`).
      *
-     * Staging extension. Sends and charges nothing. Prices one reminder per
+     * Sends and charges nothing. Prices one reminder per
      * channel regardless of document count, without checking reminder cooldown
      * or whether the envelope is closed. OAuth requires `documents:write`.
      * @param envelopeId - Envelope ID.
@@ -540,7 +557,7 @@ export class EnvelopeResource extends BaseResource {
      * { "total": 0, "breakdown": [], "credit_balance": null, "has_sufficient_credits": true }
      * ```
      * @throws {ValidationError} If an ID is missing or invalid.
-     * @throws {ApiError} `401`, `403`, or `404` for an unknown envelope/signer or older deployment.
+     * @throws {ApiError} `401`, `403`, or `404` for an unknown envelope or signer.
      * @example
      * ```ts
      * const estimate = await client.envelopes.estimateResendCost(envelope.id, signer.id);
@@ -612,18 +629,18 @@ function buildEnvelopeDocument(document: unknown, label: string): Record<string,
         throw new ValidationError(`${label}.entries is required for collect documents`);
     }
     if (input.expires_at !== undefined && input.expires_at !== null) {
-        assertExpirationDate(input.expires_at, `${label}.expires_at`);
+        assertTimestamp(input.expires_at, `${label}.expires_at`);
     }
 
     const projected: Record<string, unknown> = {
         id: input.id,
         method,
-        signer_ids: idList(input.signer_ids, `${label}.signer_ids`),
+        signer_ids: requireIdList(input.signer_ids, `${label}.signer_ids`),
     };
     if (entries !== undefined) projected['entries'] = entries;
     if (input.expires_at !== undefined) projected['expires_at'] = input.expires_at;
     if (input.copy_receiver_ids !== undefined) {
-        projected['copy_receiver_ids'] = idList(input.copy_receiver_ids, `${label}.copy_receiver_ids`);
+        projected['copy_receiver_ids'] = requireIdList(input.copy_receiver_ids, `${label}.copy_receiver_ids`);
     }
     return projected;
 }
@@ -640,7 +657,7 @@ function buildUpdatePayload(payload: IUpdateEnvelopePayload): Record<string, unk
         body['message'] = payload.message;
     }
     if (payload.document_ids !== undefined) {
-        body['document_ids'] = idList(payload.document_ids, 'document_ids');
+        body['document_ids'] = requireIdList(payload.document_ids, 'document_ids');
     }
     if (Object.keys(body).length === 0) {
         throw new ValidationError('envelope update must change name, message or document_ids');
@@ -658,11 +675,4 @@ function records(value: unknown, label: string): Array<Record<string, unknown>> 
     if (!Array.isArray(value)) throw new ValidationError(`${label} must be an array`);
     value.forEach((item, index) => assertRecord(item, `${label}[${index}]`));
     return value as Array<Record<string, unknown>>;
-}
-
-function idList(value: unknown, label: string): string[] {
-    if (!Array.isArray(value) || value.some((id) => typeof id !== 'string' || !id.trim())) {
-        throw new ValidationError(`${label} must be an array of IDs`);
-    }
-    return [...(value as string[])];
 }

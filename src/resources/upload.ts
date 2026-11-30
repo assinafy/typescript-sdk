@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ValidationError } from '../errors';
-import { assertRecord, serializeJsonRecord } from '../utils';
+import { assertRecord } from '../utils';
 
 /** Maximum upload size accepted by the API (hard limit, 25 MB). */
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -11,7 +11,7 @@ export type FileUploadSource =
     | { filePath: string; fileName?: string }
     | { buffer: Buffer; fileName: string };
 
-/** Input accepted by PDF document/template uploads. */
+/** Input accepted by document/template uploads (PDF, DOC, DOCX or ODT). */
 export type DocumentUploadSource = FileUploadSource;
 
 /** Resolve an upload source into a `{ buffer, fileName }` pair. */
@@ -85,17 +85,45 @@ export function validateFileNotEmpty(buffer: Buffer, fileName: string): void {
     }
 }
 
-/** Validate an upload buffer: non-empty, `.pdf`, within the size limit. */
+const ZIP_MAGIC = Buffer.from('504b0304', 'hex');
+
+/**
+ * Formats the document and template upload endpoints accept, keyed by file
+ * extension. A Map, so an extension such as `constructor` cannot resolve to an
+ * `Object.prototype` member.
+ */
+const UPLOAD_FORMATS = new Map<string, { contentType: string; magic: Buffer }>([
+    ['pdf', { contentType: 'application/pdf', magic: Buffer.from('%PDF-') }],
+    ['doc', { contentType: 'application/msword', magic: Buffer.from('d0cf11e0a1b11ae1', 'hex') }],
+    [
+        'docx',
+        {
+            contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            magic: ZIP_MAGIC,
+        },
+    ],
+    ['odt', { contentType: 'application/vnd.oasis.opendocument.text', magic: ZIP_MAGIC }],
+]);
+
+function uploadFormat(fileName: string): { extension: string; contentType: string; magic: Buffer } {
+    const extension = path.extname(fileName).slice(1).toLowerCase();
+    const format = UPLOAD_FORMATS.get(extension);
+    if (!format) {
+        throw new ValidationError('Only PDF, DOC, DOCX and ODT files are supported', { fileName });
+    }
+    return { extension, ...format };
+}
+
+/**
+ * Validate an upload buffer: non-empty, a `.pdf`, `.doc`, `.docx` or `.odt`
+ * name, and content that starts with that format's signature. The 25 MB limit
+ * is enforced earlier by {@link loadSource}.
+ */
 export function validateUpload(buffer: Buffer, fileName: string): void {
     validateFileNotEmpty(buffer, fileName);
-    if (!fileName.toLowerCase().endsWith('.pdf')) {
-        throw new ValidationError('Only PDF files are supported', { fileName });
-    }
-    if (buffer.byteLength > MAX_UPLOAD_BYTES) {
-        throw fileTooLarge(buffer.byteLength, MAX_UPLOAD_BYTES);
-    }
-    if (buffer.byteLength < 5 || !buffer.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
-        throw new ValidationError('File content is not a valid PDF', { fileName });
+    const { extension, magic } = uploadFormat(fileName);
+    if (!buffer.subarray(0, magic.length).equals(magic)) {
+        throw new ValidationError(`File content is not a valid ${extension.toUpperCase()} file`, { fileName });
     }
 }
 
@@ -128,20 +156,20 @@ export function buildFileForm(
 }
 
 /**
- * Normalise a display name into a filename the upload endpoints accept.
+ * Give a display name the source file's extension when it lacks it.
  *
- * `POST /accounts/{id}/templates` rejects a `file` part whose filename has no
- * `.pdf` extension (`415 Unsupported file extension`), so the extension is
- * appended when missing. `.pdf` is also the API's own naming convention — its
- * rename example is `"Service agreement.pdf"`.
+ * The template endpoint refuses a `file` part whose filename has no accepted
+ * extension (`415 Unsupported file extension`), and both endpoints recognise a
+ * DOCX only by a `.docx` suffix, so the real extension is kept rather than
+ * `.pdf` being forced onto a Word or OpenDocument file.
  */
-function toUploadFileName(name: string): string {
-    return name.toLowerCase().endsWith('.pdf') ? name : `${name}.pdf`;
+function toUploadFileName(name: string, extension: string): string {
+    return name.toLowerCase().endsWith(`.${extension}`) ? name : `${name}.${extension}`;
 }
 
 /**
  * Build the `multipart/form-data` body shared by document and template uploads:
- * a `file` part (the PDF) plus an optional JSON `metadata` field.
+ * a single `file` part.
  *
  * The resource's display `name` is taken from the **filename of the `file`
  * part** — the API derives it from there and ignores any separate `name` field
@@ -149,26 +177,23 @@ function toUploadFileName(name: string): string {
  * back to `fileName` (the source file's own name) when not supplied.
  *
  * API-side naming behavior:
- * - The stored name always ends in `.pdf`; `'NDA template'` is stored as
- *   `'NDA template.pdf'`.
+ * - A DOC, DOCX or ODT upload is converted to PDF, and its stored name then
+ *   ends in `.pdf` (`'NDA.docx'` becomes `'NDA.pdf'`).
  * - Accents are transliterated: `'Contrato de Serviço.pdf'` is stored as
  *   `'Contrato de Servico.pdf'`.
  */
 export function buildUploadForm(
     buffer: Buffer,
     fileName: string,
-    options: { name?: string; metadata?: Record<string, unknown> } = {},
+    options: { name?: string } = {},
 ): FormData {
     assertRecord(options, 'upload form options');
     if (options.name !== undefined && (typeof options.name !== 'string' || !options.name.trim())) {
         throw new ValidationError('Upload name must be a non-empty string');
     }
-    const partName = options.name === undefined ? fileName : toUploadFileName(options.name);
+    const { extension, contentType } = uploadFormat(fileName);
+    const partName = options.name === undefined ? fileName : toUploadFileName(options.name, extension);
     // `buildFileForm` preserves the Buffer's byteOffset/byteLength window so a
     // pooled Buffer cannot expose neighboring bytes in the multipart part.
-    const form = buildFileForm(buffer, partName, 'application/pdf');
-    if (options.metadata !== undefined) {
-        form.append('metadata', serializeJsonRecord(options.metadata, 'metadata'));
-    }
-    return form;
+    return buildFileForm(buffer, partName, contentType);
 }

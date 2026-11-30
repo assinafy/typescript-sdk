@@ -12,11 +12,10 @@ import { readFile } from 'node:fs/promises';
 import { AssinafyClient } from '../src';
 import { SDK_USER_AGENT } from '../src/support/transport';
 
-const DEFAULT_SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
+const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = '151cfc722bad1eccdceffddcf61ff14271268f9ec74afd25da6a73f6e8687d1a';
-const EXPECTED_STAGING_FINGERPRINT = '69c991e22614a110bb19669c206c32e44e90d422b62a394879d3029ed87f4a91';
+const EXPECTED_CONTRACT_FINGERPRINT = '5b000db955d1f2f8b0015a676af7b20f315e67fb097effa626c2d2f72f56689c';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -112,7 +111,7 @@ function parameter(
     );
 }
 
-function validateProductionStructure(spec: OpenApiDocument, staging = false): number {
+function validateProductionStructure(spec: OpenApiDocument): number {
     let checked = 0;
     const requireValue = (condition: unknown, message: string): void => {
         assertContract(condition, message);
@@ -489,11 +488,8 @@ function validateProductionStructure(spec: OpenApiDocument, staging = false): nu
         'authorizationCode',
     );
     requireValue(
-        staging
-            ? /^https:\/\/[^/]+\/oauth\/authorize$/u.test(String(at(oauthFlow, 'authorizationUrl')))
-                && /^https:\/\/[^/]+\/v1\/oauth\/token$/u.test(String(at(oauthFlow, 'tokenUrl')))
-            : at(oauthFlow, 'authorizationUrl') === 'https://auth.assinafy.com.br/oauth/authorize'
-                && at(oauthFlow, 'tokenUrl') === 'https://api.assinafy.com.br/v1/oauth/token',
+        at(oauthFlow, 'authorizationUrl') === 'https://auth.assinafy.com.br/oauth/authorize'
+            && at(oauthFlow, 'tokenUrl') === 'https://api.assinafy.com.br/v1/oauth/token',
         'OAuth authorization/token endpoints changed',
     );
     const oauthScopes = at(oauthFlow, 'scopes');
@@ -679,7 +675,8 @@ function validateSigningSurfaces(
     );
 }
 
-function validateStagingStructure(spec: OpenApiDocument): number {
+/** Capacities, JPEG signatures, watchers and scheduled sends. */
+function validateSchedulingStructure(spec: OpenApiDocument): number {
     let checked = 0;
     const check = (condition: unknown, message: string): void => {
         assertContract(condition, message);
@@ -711,8 +708,8 @@ function validateStagingStructure(spec: OpenApiDocument): number {
     check(sameMembers(at(scheduled, 'properties', 'status', 'enum'),
         ['pending', 'processing', 'sent', 'cancelled', 'failed'])
         && sameMembers(at(scheduled, 'required'), [
-            'id', 'type', 'document_ids', 'status', 'send_at', 'assignment_id', 'envelope_id',
-            'failure_reason', 'created_at', 'processed_at',
+            'id', 'type', 'document_ids', 'status', 'send_at', 'next_attempt_at', 'assignment_id',
+            'envelope_id', 'failure_reason', 'created_at', 'processed_at',
         ]), 'scheduled send state or required response fields changed');
     return checked;
 }
@@ -739,7 +736,7 @@ function officialOperations(spec: OpenApiDocument): Set<string> {
     return operations;
 }
 
-function documentedOperations(markdown: string, staging = false): Set<string> {
+function documentedOperations(markdown: string): Set<string> {
     const operations = new Set<string>();
     for (const line of markdown.split(/\r?\n/u)) {
         const columns = line.split('|').map((column) => column.trim().replace(/^`|`$/gu, ''));
@@ -755,7 +752,6 @@ function documentedOperations(markdown: string, staging = false): Set<string> {
         if (status.includes('compatibility extension')) {
             continue;
         }
-        if (status.includes('staging') && !staging) continue;
         // Official routes the API reserves for Assinafy's own pages are listed
         // without a method.
         const notExposed = status.includes('not exposed');
@@ -887,10 +883,7 @@ async function fetchJson(url: string): Promise<unknown> {
 
 async function main(): Promise<void> {
     validateFingerprintNormalization();
-    const staging = process.env['ASSINAFY_CONTRACT_ENV'] === 'staging';
-    assertContract(!staging || process.env['ASSINAFY_OPENAPI_URL'], 'staging checks require ASSINAFY_OPENAPI_URL');
-    const specUrl = process.env['ASSINAFY_OPENAPI_URL'] ?? DEFAULT_SPEC_URL;
-    const response = await fetch(specUrl, {
+    const response = await fetch(SPEC_URL, {
         headers: { Accept: 'application/json', 'User-Agent': SDK_USER_AGENT },
         signal: AbortSignal.timeout(30_000),
     });
@@ -900,16 +893,14 @@ async function main(): Promise<void> {
 
     const spec = (await response.json()) as OpenApiDocument;
     const currentContractFingerprint = contractFingerprint(spec);
-    const expectedFingerprint = staging ? EXPECTED_STAGING_FINGERPRINT : EXPECTED_CONTRACT_FINGERPRINT;
     assertContract(
-        currentContractFingerprint === expectedFingerprint,
-        `full contract fingerprint changed (expected ${expectedFingerprint}, got ${currentContractFingerprint})`,
+        currentContractFingerprint === EXPECTED_CONTRACT_FINGERPRINT,
+        `full contract fingerprint changed (expected ${EXPECTED_CONTRACT_FINGERPRINT}, got ${currentContractFingerprint})`,
     );
     const official = officialOperations(spec);
-    const structuralChecks = validateProductionStructure(spec, staging)
-        + (staging ? validateStagingStructure(spec) : 0);
+    const structuralChecks = validateProductionStructure(spec) + validateSchedulingStructure(spec);
     const markdown = await readFile(COVERAGE_FILE, 'utf8');
-    const coverage = documentedOperations(markdown, staging);
+    const coverage = documentedOperations(markdown);
     const exportedMethods = validateExportedSdkMethods(markdown);
     const missing = difference(official, coverage);
     const stale = difference(coverage, official);
@@ -924,10 +915,9 @@ async function main(): Promise<void> {
 
     console.log(`PASS: ${official.size} operations, ${exportedMethods} exports and ${structuralChecks} schema checks.`);
     const flow = at(spec, 'components', 'securitySchemes', 'oauth2', 'flows', 'authorizationCode');
-    const discoveryChecks = staging ? 0 : await validateOAuthDiscovery(
+    const discoveryChecks = await validateOAuthDiscovery(
         String(at(flow, 'authorizationUrl')), String(at(flow, 'tokenUrl')),
     );
-    if (staging) console.log('OAuth discovery is checked on the public production and sandbox deployments.');
     const operationFingerprint = createHash('sha256')
         .update([...official].sort().join('\n'))
         .digest('hex')
@@ -939,22 +929,6 @@ async function main(): Promise<void> {
 
 test('contract fingerprints retain payload names and ignore prose', validateFingerprintNormalization);
 
-test('deployment-specific coverage rows', () => {
-    const row = '| GET | /v1/example | client.documents.list() | Covered (staging) |';
-    assertContract(documentedOperations(row).size === 0, 'production excludes staging routes');
-    assertContract(documentedOperations(row, true).has('GET /v1/example'), 'staging includes its routes');
-});
-
 test.skipIf(process.env['ASSINAFY_CONTRACT_CHECK'] !== '1')(
     'published API operations, schemas, exports and OAuth discovery', main, 120_000,
-);
-
-
-test.skipIf(process.env['ASSINAFY_CONTRACT_CHECK'] !== '1')(
-    'public sandbox OAuth discovery', async () => {
-        await validateOAuthDiscovery(
-            'https://auth-sandbox.assinafy.com.br/oauth/authorize',
-            'https://sandbox.assinafy.com.br/v1/oauth/token',
-        );
-    }, 90_000,
 );

@@ -26,6 +26,7 @@ import {
     assertRecord,
     cleanListParams,
     cleanParams,
+    requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
 
@@ -149,7 +150,7 @@ export function validateAssignmentSignerOptions(
     }
 }
 
-export function validateSigningOrder(
+function validateSigningOrder(
     signers: ReadonlyArray<{ verification_method?: string; step?: number }>,
     label = 'signers',
 ): void {
@@ -180,7 +181,7 @@ export function validateSigningOrder(
  * Certificate completion can complete only the signer's virtual item; the
  * ordinary field-signing endpoint refuses certificate signers.
  */
-export function validateDigitalCertificateMethod(
+function validateDigitalCertificateMethod(
     method: 'virtual' | 'collect' | undefined,
     signers: ReadonlyArray<{ verification_method?: unknown }>,
 ): void {
@@ -204,7 +205,8 @@ export function validateDigitalCertificateMethod(
  * @param payload - Assignment method, signer references, and optional message,
  * expiration, copy-receiver signer IDs, or collect-field placements.
  * @returns A JSON-ready body shaped as
- * `{ method, signers: [{ id, verification_method?, notification_methods?, embedded?, step? }], message?, expires_at?, copy_receivers?, entries?, max_total_credits? }`.
+ * `{ method, signers: [{ id, verification_method?, notification_methods?, embedded?, step? }], message?, expires_at?, copy_receiver_ids?, entries?, max_total_credits? }`;
+ * `copy_receivers` goes on the wire as `copy_receiver_ids`.
  * @throws {ValidationError} If no signer is present, a signer reference is
  * malformed, a collect assignment has no field-placement entries, or a
  * `DigitalCertificate` signer is combined with `method: 'collect'`. The last
@@ -246,15 +248,9 @@ export function buildAssignmentPayload(
         throw new ValidationError('message must be a string');
     }
     if (payload.expires_at !== undefined) assertExpirationDate(payload.expires_at, 'expires_at');
-    if (
-        payload.copy_receivers !== undefined
-        && (!Array.isArray(payload.copy_receivers)
-            || payload.copy_receivers.some(
-                (id) => typeof id !== 'string' || !id.trim(),
-            ))
-    ) {
-        throw new ValidationError('copy_receivers must be an array of non-empty signer IDs');
-    }
+    const copyReceiverIds = payload.copy_receivers === undefined
+        ? undefined
+        : requireIdList(payload.copy_receivers, 'copy_receivers');
 
     assertCreditCeiling(payload.max_total_credits);
 
@@ -266,7 +262,8 @@ export function buildAssignmentPayload(
         signers: normalisedSigners,
         message: payload.message,
         expires_at: payload.expires_at,
-        copy_receivers: payload.copy_receivers,
+        // The API reads only `copy_receiver_ids`; a `copy_receivers` key is ignored.
+        copy_receiver_ids: copyReceiverIds,
         entries,
         max_total_credits: payload.max_total_credits,
     });
@@ -606,14 +603,17 @@ export class AssignmentResource extends BaseResource {
      * {@link buildAssignmentPayload}. A `virtual` assignment may be created at
      * `uploaded`, `metadata_processing`, or `metadata_ready` and is promoted
      * automatically; `collect` requires rendered pages at `metadata_ready`.
-     * `DigitalCertificate` costs 0.5 credits, requires the feature plus a
+     * `DigitalCertificate` is charged per signer (estimate the current fee:
+     * breakdown code `SignatureDigitalCertificate`), requires the feature plus a
      * signer `government_id`, that signer must be alone in its step, and the
      * assignment must use `method: 'virtual'`. Certificate completion marks a
      * virtual item complete; it cannot submit placed `collect` fields.
      * `IdDocumentFaceMatchBasic` needs the ID Document + Face Match feature
-     * and a valid CPF in the signer's `government_id`; estimate its fee first.
+     * and a valid CPF in the signer's `government_id`; estimate its fee first
+     * (breakdown code `VerificationIdDocumentFaceMatchBasic`).
      *
-     * Request body (`application/json`):
+     * Request body (`application/json`); `copy_receivers` is sent as
+     * `copy_receiver_ids`, the key the API reads:
      * ```jsonc
      * {
      *   "method": "virtual",
@@ -629,7 +629,7 @@ export class AssignmentResource extends BaseResource {
      *   ],
      *   "message": "Please sign this document.",
      *   "expires_at": "2027-12-31T23:59:59Z",
-     *   "copy_receivers": [
+     *   "copy_receiver_ids": [
      *     "copy_signer_example"
      *   ]
      * }
@@ -638,7 +638,8 @@ export class AssignmentResource extends BaseResource {
      * @param documentId - The document to request signatures on.
      * @param payload - Signers plus optional `method` (defaults to `virtual`),
      * `message`, `expires_at`, `copy_receivers` (existing signer IDs, not
-     * addresses), and `collect`-mode `entries` with page-image geometry.
+     * addresses; sent as `copy_receiver_ids`), and `collect`-mode `entries`
+     * with page-image geometry.
      * `expires_at` accepts a date (ending at 23:59 UTC), a date-time without
      * an offset (UTC), or an offset-aware date-time, at least one hour ahead.
      * `max_total_credits` refuses the send above that many credits. Signers may
@@ -647,7 +648,7 @@ export class AssignmentResource extends BaseResource {
      * This route takes no `Idempotency-Key`: a document takes one assignment,
      * so a retry after a lost response answers `400` and charges nothing —
      * read the document to see whether the first request went through.
-     * @param payload.signers[].sign_as - Staging capacity printed on the certificate; omitted/null means `Sign`.
+     * @param payload.signers[].sign_as - Capacity printed on the certificate; omitted/null means `Sign`.
      * @returns The created {@link IAssignment}: `signers` (rich, with `step` /
      * `notified` / `verification_method`), `items` (one row per signer × field),
      * a `summary` count block, and per-signer `signing_urls`. Response shape:
@@ -724,9 +725,13 @@ export class AssignmentResource extends BaseResource {
      * 'digital_certificate_requires_virtual_method'`.
      * @throws {ApiError} `400` for an invalid assignment or unmet verification
      * precondition; `403` (`PlanRestricted` for a method or Embed the plan
-     * lacks, `InsufficientScope`); `404` for a document outside the workspace;
+     * lacks, `FreePlanSignerLimit` for a free workspace above three signers,
+     * `InsufficientScope`); `404` for a document outside the workspace;
      * `409` (`CreditCeilingExceeded`, with `total_credits` and
-     * `max_total_credits` in `responseData`).
+     * `max_total_credits` in `responseData`); `429` (`FreePlanEmailLimit`)
+     * when the free plan's daily signer e-mail limit has no room for the
+     * invitations: `Retry-After` gives the seconds until it has (often hours),
+     * and nothing is created or charged.
      *
      * @example
      * ```ts
@@ -744,10 +749,8 @@ export class AssignmentResource extends BaseResource {
     ): Promise<ICreateAssignmentResponse> {
         const docId = this.requireId(documentId, 'Document ID');
         const body = buildAssignmentPayload(payload);
-        const signers = extractSignerRefs(payload);
         this.logger.info('Creating assignment', {
-            documentId: docId,
-            signerCount: signers.length,
+            signerCount: (body['signers'] as unknown[]).length,
         });
         return this.call('Failed to create assignment', () =>
             this.http.post(
@@ -765,13 +768,14 @@ export class AssignmentResource extends BaseResource {
      * only `verification_method` / `notification_methods` (or `{}` for the
      * default Email channel). {@link buildAssignmentEstimatePayload} projects
      * exactly the fields permitted by the estimate schema.
-     * `DigitalCertificate` is priced at 0.5 credits per signer and remains
-     * subject to the feature and identity requirements. It is valid only with
-     * `method: 'virtual'`; the SDK refuses to quote a certificate/`collect`
-     * request because that assignment cannot be completed.
-     * Current documented unit prices are 1 credit for an extra document, 0 for
-     * email notification, and 0.45 for WhatsApp notification; a digital
-     * certificate charge is added on top of its notification cost.
+     * `DigitalCertificate` remains subject to the feature and identity
+     * requirements. It is valid only with `method: 'virtual'`; the SDK refuses
+     * to quote a certificate/`collect` request because that assignment cannot
+     * be completed. Prices change with the plan, so estimate the current fee
+     * rather than hardcoding it: each paid item is a `breakdown` line
+     * (`NotificationWhatsapp`, `SignatureDigitalCertificate`,
+     * `VerificationIdDocumentFaceMatchBasic`), e-mail notification is free, and
+     * a certificate or identity check is charged on top of its notification.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -793,7 +797,7 @@ export class AssignmentResource extends BaseResource {
      * `collect`-mode `entries`. Signer IDs are not part of this request. Send
      * each signer's creation `step` too: the API keeps every
      * `DigitalCertificate` signer alone in its step when it estimates.
-     * @param payload.signers[].sign_as - Optional staging capacity, validated as on creation; it does not change the cost.
+     * @param payload.signers[].sign_as - Optional capacity, validated as on creation; it does not change the cost.
      * @returns an {@link ICostEstimate} with `total_credits`, balances, a
      * line-item `breakdown`, and a `has_sufficient_resources` gate.
      * `blocking_reason` may be `PendingPayment`, `InsufficientDocuments`, or
@@ -819,7 +823,11 @@ export class AssignmentResource extends BaseResource {
      * combines `DigitalCertificate` with `collect`.
      * The last case has `errors.code ===
      * 'digital_certificate_requires_virtual_method'`.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ApiError} `400` for signers, methods or steps creation would
+     * refuse, or a document that cannot take an assignment; `403`
+     * (`PlanRestricted` for a method the plan lacks, `FreePlanSignerLimit` for
+     * a free workspace above three signers, `InsufficientScope`); `404` for a
+     * document outside the workspace.
      *
      * @example
      * ```ts
@@ -941,11 +949,15 @@ export class AssignmentResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If any of the three IDs is missing.
-     * @throws {ApiError} `400` when the document is not pending signature, the
-     * signer already signed or waits for an earlier step, or credits are short;
-     * `403`; `404`. The same verification code is resent, so an open embed frame
-     * keeps working; envelope signers can be reminded of every document at once
-     * with `envelopes.resendNotification()`.
+     * @throws {ApiError} `400` when the document is not pending signature or
+     * its deadline has passed, the signer is not on the assignment, already
+     * signed or waits for an earlier step, was reminded less than 2 minutes ago
+     * or is being reminded now, was already reminded 10 times in the 24 hours
+     * since the first of those reminders (for an envelope document, reminders
+     * through the envelope or any of its documents count), or credits are
+     * short; `403`; `404`. The same verification code is resent, so an open
+     * embed frame keeps working; envelope signers can be reminded of every
+     * document at once with `envelopes.resendNotification()`.
      *
      * @example
      * ```ts
@@ -978,9 +990,7 @@ export class AssignmentResource extends BaseResource {
      * @param documentId - The document the assignment belongs to.
      * @param assignmentId - The assignment containing the signer.
      * @param signerId - The signer whose notification would be resent.
-     * @returns An {@link IResendCostEstimate}: the compact `total` /
-     * `has_sufficient_credits` shape production returns, or the full
-     * {@link ICostEstimate} on older deployments:
+     * @returns An {@link IResendCostEstimate}:
      * ```jsonc
      * {
      *   "total": 0.45,
@@ -990,8 +1000,9 @@ export class AssignmentResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If any of the three IDs is missing.
-     * @throws {ApiError} `400` when the signer cannot be reminded (signed, not
-     * yet notified, or notified only by `Bypass`), `403`, `404`.
+     * @throws {ApiError} `404` for an unknown assignment or signer, or a signer
+     * not on the assignment; it never checks whether the reminder would be
+     * accepted now.
      *
      * @example
      * ```ts
@@ -1221,7 +1232,7 @@ export class AssignmentResource extends BaseResource {
     /**
      * Read the capacity each signer signs in (`GET /documents/{documentId}/signer-capacities`).
      *
-     * Staging extension. Order matches the assignment's signers; an unsent
+     * Order matches the assignment's signers; an unsent
      * document returns an empty list. OAuth applications need `documents:read`.
      * @param documentId - Workspace document ID.
      * @returns Sender-stated capacities, defaulting to `Sign`:
@@ -1229,7 +1240,7 @@ export class AssignmentResource extends BaseResource {
      * [{ "signer_id": "signer-1", "sign_as": "Witness" }]
      * ```
      * @throws {ValidationError} If the document ID is invalid.
-     * @throws {ApiError} `401`, `403`, or `404` for an unknown document or an older deployment.
+     * @throws {ApiError} `401`, `403`, or `404` for an unknown document.
      * @example
      * ```ts
      * const capacities = await client.assignments.getSignerCapacities(document.id);
@@ -1244,7 +1255,7 @@ export class AssignmentResource extends BaseResource {
     /**
      * Read delivery and open times (`GET /documents/{documentId}/notification-history`).
      *
-     * Staging extension. An open can come from a mail scanner; it is not proof
+     * An open can come from a mail scanner; it is not proof
      * of human reading. An unsent document returns `[]`. Needs `documents:read`.
      * @param documentId - Workspace document ID.
      * @returns History in assignment-signer order:
@@ -1257,7 +1268,7 @@ export class AssignmentResource extends BaseResource {
      * }] }]
      * ```
      * @throws {ValidationError} If the document ID is invalid.
-     * @throws {ApiError} `401`, `403`, or `404` for an unknown document or an older deployment.
+     * @throws {ApiError} `401`, `403`, or `404` for an unknown document.
      * @example
      * ```ts
      * const history = await client.assignments.getNotificationHistory(document.id);

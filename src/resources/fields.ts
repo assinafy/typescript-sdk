@@ -61,8 +61,9 @@ export class FieldsResource extends BaseResource {
      *
      * @param payload - The field to create. `type` and `name` are required;
      *   `type` must be one of the platform field types (see
-     *   {@link FieldsResource.listTypes}); `regex` may be a string or `null`,
-     *   and `is_required` is optional. `is_active` is a compatibility extension.
+     *   {@link FieldsResource.listTypes}); `regex` may be a string or `null`.
+     *   `is_required` and the compatibility extension `is_active` default to
+     *   `true` when omitted.
      * @param accountId - Override the client's default account ID.
      * @returns The created field definition. Response shape:
      * ```jsonc
@@ -217,7 +218,9 @@ export class FieldsResource extends BaseResource {
      *
      * @param fieldId - The field definition to update.
      * @param payload - Fields are `name`, nullable `regex`, and `is_active`;
-     * `type` and `is_required` are compatibility extensions.
+     * `type` and `is_required` are compatibility extensions. A pre-defined
+     * field (`is_pre_defined: true`) takes only `is_active`; the API silently
+     * drops its other keys.
      * @param accountId - Override the client's default account ID.
      * @returns The updated field definition. Response shape:
      * ```jsonc
@@ -235,8 +238,11 @@ export class FieldsResource extends BaseResource {
      *   "is_visible": true
      * }
      * ```
-     * @throws {ValidationError} If `fieldId` or the account ID is missing.
-     * @throws {ApiError} `404` if the field does not exist.
+     * @throws {ValidationError} If `fieldId` or the account ID is missing, or a
+     * value has the wrong type.
+     * @throws {ApiError} `400` for a standard field (`signature`, `initial`,
+     * `signatureDate`), which cannot be updated, or a `type` that is standard or
+     * not a manageable type; `404` if the field does not exist.
      *
      * @example
      * ```ts

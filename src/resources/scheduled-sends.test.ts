@@ -8,7 +8,7 @@ import { ScheduledSendResource } from './scheduled-sends';
 
 const pending: IScheduledSend = {
     resource: 'scheduled_send', id: 'send-1', type: 'assignment', document_ids: ['doc-1'],
-    status: 'pending', send_at: '2026-12-01T12:00:00Z', assignment_id: null,
+    status: 'pending', send_at: '2026-12-01T12:00:00Z', next_attempt_at: null, assignment_id: null,
     envelope_id: null, failure_reason: null, created_at: '2026-11-24T12:00:00Z', processed_at: null,
 };
 
@@ -47,14 +47,15 @@ describe('ScheduledSendResource', () => {
         const resource = new ScheduledSendResource(http);
         for (const expires_at of [undefined, null, 1_800_000_000, '2027-01-15T12:00:00']) {
             const payload = {
-                signer_ids: ['signer-1'], send_at: 1_799_000_000,
+                signer_ids: ['signer-1'], copy_receivers: ['copy-1'], send_at: 1_799_000_000,
                 ...(expires_at === undefined ? {} : { expires_at }),
             };
             expect(await resource.createAssignment('doc/1', payload)).toEqual(pending);
+            // The kept request is replayed through assignment creation, which reads only copy_receiver_ids.
             expect(calls.at(-1)).toEqual({
                 method: 'POST', url: '/documents/doc%2F1/scheduled-sends', config: undefined,
-                body: { method: 'virtual', signers: [{ id: 'signer-1' }], send_at: payload.send_at,
-                    ...(expires_at === undefined ? {} : { expires_at }) },
+                body: { method: 'virtual', signers: [{ id: 'signer-1' }], copy_receiver_ids: ['copy-1'],
+                    send_at: payload.send_at, ...(expires_at === undefined ? {} : { expires_at }) },
             });
         }
     });

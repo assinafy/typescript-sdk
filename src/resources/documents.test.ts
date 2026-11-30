@@ -10,7 +10,7 @@ describe('document watchers', () => {
         const { http, calls } = recordingHttp(contacts);
         const resource = new DocumentResource(http);
         expect(await resource.listWatchers('doc/1')).toEqual(contacts);
-        for (const ids of [['s'], [], Array<string>(11).fill('s')]) {
+        for (const ids of [['s'], [], Array<string>(10).fill('s')]) {
             expect(await resource.setWatchers('doc/1', ids)).toEqual(contacts);
             expect(calls.at(-1)).toEqual({ method: 'PUT', url: '/documents/doc%2F1/watchers', body: { watcher_ids: ids }, config: undefined });
         }
@@ -20,12 +20,27 @@ describe('document watchers', () => {
     test('rejects invalid contacts, IDs and oversized sets before dispatch', async () => {
         const { http, calls } = recordingHttp();
         const resource = new DocumentResource(http);
-        for (const ids of [null, {}, [''], [null], Array.from({ length: 11 }, (_, i) => String(i))]) {
+        const rejected = [null, {}, [''], [null], Array.from({ length: 11 }, (_, i) => String(i)), Array<string>(11).fill('s')];
+        for (const ids of rejected) {
             await expect(resource.setWatchers('d', ids as never)).rejects.toBeInstanceOf(ValidationError);
         }
         await expect(resource.listWatchers('')).rejects.toBeInstanceOf(ValidationError);
         await expect(resource.setWatchers('..', [])).rejects.toBeInstanceOf(ValidationError);
         expect(calls).toHaveLength(0);
+    });
+});
+
+describe('document cancellation', () => {
+    test('cancel sends a bodyless PUT and returns the kept document', async () => {
+        const cancelled = { id: 'doc/1', status: 'rejected_by_user' };
+        const { http, calls } = recordingHttp(cancelled);
+        const resource = new DocumentResource(http);
+        expect(await resource.cancel('doc/1') as unknown).toEqual(cancelled);
+        expect(calls).toEqual([{ method: 'PUT', url: '/documents/doc%2F1/cancel', body: undefined, config: undefined }]);
+        for (const id of ['', ' ', '..']) {
+            await expect(resource.cancel(id)).rejects.toBeInstanceOf(ValidationError);
+        }
+        expect(calls).toHaveLength(1);
     });
 });
 
@@ -43,17 +58,32 @@ describe('DocumentResource', () => {
         docs = new DocumentResource(mockAxios, 'acc');
     });
 
-    test('list forwards status/method/tags filters', async () => {
+    test('list GETs the workspace documents endpoint with status/envelope/method/tags/sort filters', async () => {
+        let url = '';
         let params: unknown;
         const ax = {
             ...mockAxios,
-            get: async (_u: string, cfg: { params: unknown }) => {
+            get: async (u: string, cfg: { params: unknown }) => {
+                url = u;
                 params = cfg.params;
                 return { status: 200, data: { status: 200, data: [] }, headers: {} };
             },
         } as unknown as AxiosInstance;
-        await new DocumentResource(ax, 'acc').list({ status: 'pending_signature', method: 'virtual', tags: 'a,b' });
-        expect(params).toEqual({ status: 'pending_signature', method: 'virtual', tags: 'a,b' });
+        await new DocumentResource(ax, 'acc').list({
+            status: 'pending_signature',
+            envelope_id: 'env-1',
+            method: 'virtual',
+            tags: 'a,b',
+            sort: '-name',
+        });
+        expect(url).toBe('/accounts/acc/documents');
+        expect(params).toEqual({
+            status: 'pending_signature',
+            envelope_id: 'env-1',
+            method: 'virtual',
+            tags: 'a,b',
+            sort: '-name',
+        });
     });
 
     test('listTags hits the account-scoped document tags endpoint', async () => {
@@ -175,17 +205,62 @@ describe('DocumentResource', () => {
             decline_reason: null,
             declined_by: null,
         };
+        const posts: Array<{ url: string; body: unknown; config: unknown }> = [];
         const ax = {
             ...mockAxios,
-            post: async () => ({ status: 200, data: { status: 200, data: uploaded } }),
+            post: async (url: string, body: unknown, config: unknown) => {
+                posts.push({ url, body, config });
+                return { status: 200, data: { status: 200, data: uploaded } };
+            },
         } as unknown as AxiosInstance;
         const doc = await new DocumentResource(ax, 'acc').upload({
             buffer: Buffer.from('%PDF-1.4 minimal'),
             fileName: 'doc.pdf',
         });
+        expect(posts).toHaveLength(1);
+        expect(posts[0]?.url).toBe('/accounts/acc/documents');
+        expect(posts[0]?.config).toEqual({ headers: { 'Content-Type': 'multipart/form-data' } });
+        expect(posts[0]?.body).toBeInstanceOf(FormData);
+        const file = (posts[0]?.body as FormData).get('file') as File;
+        expect([file.name, file.type]).toEqual(['doc.pdf', 'application/pdf']);
         expect(doc.id).toBe('d1');
         expect(doc.assignment).toBeUndefined();
         expect(doc.pages).toEqual([]);
+    });
+
+    test('upload keeps a Word file’s extension on the file part and its display name', async () => {
+        const posts: unknown[] = [];
+        const ax = {
+            post: async (url: string, body: FormData) => {
+                const file = body.get('file') as File;
+                posts.push({ url, name: file.name, type: file.type });
+                return { status: 200, data: { status: 200, data: { id: 'd1' } } };
+            },
+        } as unknown as AxiosInstance;
+        const resource = new DocumentResource(ax, 'acc');
+        const buffer = Buffer.from('504b030414', 'hex');
+        await resource.upload({ buffer, fileName: 'proposal.docx' });
+        await resource.upload({ buffer, fileName: 'proposal.docx' }, { name: 'Service agreement' });
+        const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        expect(posts).toEqual([
+            { url: '/accounts/acc/documents', name: 'proposal.docx', type },
+            { url: '/accounts/acc/documents', name: 'Service agreement.docx', type },
+        ]);
+    });
+
+    test('upload rejects unsupported or mismatched files before requesting', async () => {
+        const { http, calls } = recordingHttp({ id: 'd1' });
+        const resource = new DocumentResource(http, 'acc');
+        const sources = [
+            { buffer: Buffer.from('%PDF-1.4'), fileName: 'notes.txt' },
+            { buffer: Buffer.from('%PDF-1.4'), fileName: 'proposal.docx' },
+            { buffer: Buffer.from('d0cf11e0a1b11ae1', 'hex'), fileName: 'contract.pdf' },
+            { buffer: Buffer.from('504b0304', 'hex'), fileName: 'legacy.doc' },
+        ];
+        for (const source of sources) {
+            await expect(resource.upload(source)).rejects.toBeInstanceOf(ValidationError);
+        }
+        expect(calls).toHaveLength(0);
     });
 });
 
@@ -582,8 +657,10 @@ describe('DocumentResource.createFromTemplate', () => {
             [{ role_id: 'role1', id: '' }],
             [{ role_id: 'role1' }],
             [{ role_id: 'role1', email: 'invalid' }],
+            [{ role_id: 'role1', email: 'signer@example.com' }],
             [{ role_id: 'role1', email: 'signer@example.com', name: '' }],
-            [{ role_id: 'role1', email: 'signer@example.com', whatsapp_phone_number: '555' }],
+            [{ role_id: 'role1', email: 'signer@example.com', name: '  ' }],
+            [{ role_id: 'role1', email: 'signer@example.com', name: 'Example Signer', whatsapp_phone_number: '555' }],
         ];
         for (const signers of invalid) {
             await expect(

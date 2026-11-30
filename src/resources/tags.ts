@@ -19,12 +19,17 @@ export class TagResource extends BaseResource {
     /**
      * List the workspace's tags (`GET /accounts/{accountId}/tags`).
      *
-     * Tags come back ordered alphabetically by name. Pass an optional
-     * case-insensitive `search` substring to filter by name.
+     * Tags come back ordered alphabetically by name, 20 per page by default
+     * (at most 50 with `per-page`). Pass an optional case-insensitive `search`
+     * substring to filter by name. Only the requested page is returned: ask
+     * for `page: 2`, `page: 3`, … until a page holds fewer tags than the page
+     * size.
      *
-     * @param params - Optional filters. `search` matches tag names
-     * case-insensitively (substring).
+     * @param params - Optional filters and paging.
      * @param params.search - Optional case-insensitive tag-name substring.
+     * @param params.page - Page number, starting at 1.
+     * @param params.per-page - Tags per page (default 20; a larger value than
+     * 50 answers 50).
      * @param accountId - Override the client's default account ID.
      * @returns The matching tags (list items carry no `resource` field):
      * ```jsonc
@@ -50,11 +55,21 @@ export class TagResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const all = await client.tags.list();
+     * const firstPage = await client.tags.list();
      * const contracts = await client.tags.list({ search: 'contract' });
+     *
+     * const all: ITag[] = [];
+     * for (let page = 1; ; page++) {
+     *   const tags = await client.tags.list({ page, 'per-page': 50 });
+     *   all.push(...tags);
+     *   if (tags.length < 50) break;
+     * }
      * ```
      */
-    async list(params: { search?: string } = {}, accountId?: string): Promise<ITag[]> {
+    async list(
+        params: { search?: string; page?: number; 'per-page'?: number } = {},
+        accountId?: string,
+    ): Promise<ITag[]> {
         assertRecord(params, 'tag list parameters');
         if (params.search !== undefined && typeof params.search !== 'string') {
             throw new ValidationError('search must be a string');
@@ -62,7 +77,11 @@ export class TagResource extends BaseResource {
         const id = this.accountId(accountId);
         return this.call('Failed to list tags', () =>
             this.http.get(`/accounts/${this.pathSegment(id, 'Account ID')}/tags`, {
-                params: cleanListParams({ search: params.search }),
+                params: cleanListParams({
+                    search: params.search,
+                    page: params.page,
+                    'per-page': params['per-page'],
+                }),
             }),
         );
     }
@@ -192,9 +211,9 @@ export class TagResource extends BaseResource {
     /**
      * Delete a tag (`DELETE /accounts/{accountId}/tags/{tagId}`).
      *
-     * By default the API returns `409` if the tag is still attached to any
-     * document or template. Pass `{ force: true }` to detach it everywhere
-     * first — that adds a `?force=true` query param.
+     * By default the API returns `409` with `code` `TagInUse` if the tag is
+     * still attached to any document or template. Pass `{ force: true }` to
+     * detach it everywhere first — that adds a `?force=true` query param.
      *
      * @param tagId - The tag to delete.
      * @param options - `force` to detach-and-delete when the tag is still in
@@ -203,8 +222,9 @@ export class TagResource extends BaseResource {
      * @param options.accountId - Override the client's default workspace.
      * @returns `{ deleted: true }` when the tag was deleted.
      * @throws {ValidationError} If `tagId` is missing, or no account ID is available.
-     * @throws {ApiError} `404` if the tag does not exist; `409` if the tag is
-     * still in use and `force` was not set.
+     * @throws {ApiError} `404` if the tag does not exist; `409` with `code`
+     * `TagInUse` if the tag is still in use and `force` was not set (retry with
+     * `{ force: true }` to detach and delete).
      *
      * @example
      * ```ts

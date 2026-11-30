@@ -79,17 +79,24 @@ describe('FieldsResource', () => {
             include_inactive: true,
             internal_secret: 'do-not-send',
         } as never);
-        expect(calls[0]?.config).toEqual({ params: { include_inactive: true } });
+        expect(calls[0]).toEqual({
+            method: 'GET',
+            url: '/accounts/acc/fields',
+            config: { params: { include_inactive: true } },
+        });
     });
 
     test('validate adds signer-access-code when provided', async () => {
         const { http, calls } = mockHttp();
         const fields = new FieldsResource(http, 'acc');
         const result = await fields.validate('f1', 'value', { signerAccessCode: 'code-1' });
-        expect(calls[0]?.config).toEqual({ params: { 'signer-access-code': 'code-1' } });
-        expect(calls[0]?.body).toEqual({ value: 'value' });
+        expect(calls[0]).toEqual({
+            method: 'POST',
+            url: '/accounts/acc/fields/f1/validate',
+            body: { value: 'value' },
+            config: { params: { 'signer-access-code': 'code-1' } },
+        });
         expect(result).toEqual({ type: 'text', success: true, error_message: '' });
-        expect(result.field_id).toBeUndefined();
     });
 
     test('validateMultiple rejects empty arrays', async () => {

@@ -1,8 +1,8 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios';
-import packageJson from '../../package.json';
+import { version } from '../../package.json';
 import { readHeader } from './headers';
 
-export const SDK_USER_AGENT = `Assinafy-Typescript-SDK/v${packageJson.version}`;
+export const SDK_USER_AGENT = `Assinafy-Typescript-SDK/v${version}`;
 
 const SENSITIVE_QUERY_KEYS = new Set([
     'accesstoken',
@@ -34,7 +34,7 @@ const guardRedirect: NonNullable<AxiosRequestConfig['beforeRedirect']> = (
     }
 };
 
-export function applySdkUserAgent(http: AxiosInstance): AxiosInstance {
+function applySdkUserAgent(http: AxiosInstance): AxiosInstance {
     const defaults = http.defaults as unknown as {
         headers?: Record<string, unknown>;
     } | undefined;
@@ -42,32 +42,54 @@ export function applySdkUserAgent(http: AxiosInstance): AxiosInstance {
     return http;
 }
 
+/**
+ * Wrap a caller's redirect hook so the SDK's cross-origin check runs first and
+ * the hook can never retarget the request after credentials were stripped.
+ */
+function guardedHook(hook?: GuardedRedirect): GuardedRedirect {
+    if (hook?.[GUARDED_REDIRECT]) return hook;
+    const guarded: GuardedRedirect = (options, response, request) => {
+        guardRedirect(options, response, request);
+        if (
+            hook
+            && typeof options['href'] === 'string'
+            && new URL(request.url).origin === new URL(options['href']).origin
+        ) {
+            const destination = DESTINATION_KEYS.map((key) => options[key]);
+            const host = readHeader(options['headers'] as Record<string, unknown> | undefined, 'host');
+            hook(options, response, request);
+            if (DESTINATION_KEYS.some((key, index) => options[key] !== destination[index])
+                || readHeader(options['headers'] as Record<string, unknown> | undefined, 'host') !== host) {
+                throw new Error('Redirect hooks must not change the destination');
+            }
+            guardRedirect(options, response, request);
+        }
+    };
+    guarded[GUARDED_REDIRECT] = true;
+    return guarded;
+}
+
+// Everything follow-redirects uses to choose the next hop's socket.
+const DESTINATION_KEYS = [
+    'protocol', 'host', 'hostname', 'port', 'socketPath', 'servername', 'agent', 'agents', 'lookup',
+] as const;
+const REDIRECT_INTERCEPTED = new WeakSet<AxiosInstance>();
+
 export function applySdkTransportDefaults(http: AxiosInstance): AxiosInstance {
     applySdkUserAgent(http);
     if (!http.defaults) return http;
-    const current = http.defaults.beforeRedirect as GuardedRedirect | undefined;
-    if (!current?.[GUARDED_REDIRECT]) {
-        const guarded: GuardedRedirect = (options, response, request) => {
-            guardRedirect(options, response, request);
-            if (
-                current
-                && typeof options['href'] === 'string'
-                && new URL(request.url).origin === new URL(options['href']).origin
-            ) {
-                const destinationKeys = ['protocol', 'host', 'hostname', 'port', 'socketPath', 'servername'] as const;
-                const destination = destinationKeys.map((key) => options[key]);
-                const host = readHeader(options['headers'] as Record<string, unknown> | undefined, 'host');
-                current(options, response, request);
-                // Credential stripping already ran; a hook must not retarget the socket afterward.
-                if (destinationKeys.some((key, index) => options[key] !== destination[index])
-                    || readHeader(options['headers'] as Record<string, unknown> | undefined, 'host') !== host) {
-                    throw new Error('Redirect hooks must not change the destination');
-                }
-                guardRedirect(options, response, request);
+    http.defaults.beforeRedirect = guardedHook(http.defaults.beforeRedirect as GuardedRedirect | undefined);
+    // A per-request `beforeRedirect` replaces the default one when axios merges
+    // configs, so wrap it too. (The fetch adapter follows redirects natively and
+    // never calls these hooks; the guarantee holds for the default adapter.)
+    if (http.interceptors?.request && !REDIRECT_INTERCEPTED.has(http)) {
+        REDIRECT_INTERCEPTED.add(http);
+        http.interceptors.request.use((config) => {
+            if (config.beforeRedirect) {
+                config.beforeRedirect = guardedHook(config.beforeRedirect as GuardedRedirect);
             }
-        };
-        guarded[GUARDED_REDIRECT] = true;
-        http.defaults.beforeRedirect = guarded;
+            return config;
+        });
     }
     const sensitiveHeaders = Array.isArray(http.defaults.sensitiveHeaders)
         ? http.defaults.sensitiveHeaders.filter((name): name is string => typeof name === 'string')

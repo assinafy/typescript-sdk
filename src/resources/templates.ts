@@ -19,20 +19,24 @@ import type { DocumentUploadSource } from './upload';
  */
 export class TemplateResource extends BaseResource {
     /**
-     * Create a template by uploading a PDF (`POST /accounts/{id}/templates`).
+     * Create a template by uploading a file (`POST /accounts/{id}/templates`).
      *
      * Compatibility endpoint; confirm availability on the configured host.
      *
-     * The template is created in `Uploaded` status and transitions to `Ready`
-     * once the platform finishes processing its pages (`pages` stays empty until
-     * then). Configure roles/fields afterwards in the Assinafy editor. As with
-     * document uploads, the API derives the display name from the file part's
-     * filename, so `options.name` is applied as the (`.pdf`-suffixed) filename
-     * rather than a separate form field.
+     * Accepts a PDF, or a Word or OpenDocument text file (`.doc`, `.docx`,
+     * `.odt`), which the API converts to PDF; the filename must carry one of
+     * those extensions. The template is created in `Uploaded` status and
+     * transitions to `Ready` once the platform finishes processing its pages
+     * (`pages` stays empty until then). Configure roles/fields afterwards in the
+     * Assinafy editor. As with document uploads, the API derives the display
+     * name from the file part's filename, so `options.name` is applied as the
+     * filename, with the source file's extension appended when absent, rather
+     * than a separate form field.
      *
-     * @param source - The PDF to upload, as a file path or an in-memory buffer.
+     * @param source - The file to upload, as a file path or an in-memory buffer.
      * @param options - `name` (display name) and an optional `accountId` override.
-     * @param options.name - Multipart filename override, with a `.pdf` extension.
+     * @param options.name - Multipart filename override; the source file's
+     * extension is appended when absent.
      * @param options.accountId - Override the client's default workspace.
      * @returns The created template (envelope unwrapped). Response shape:
      * ```jsonc
@@ -58,9 +62,13 @@ export class TemplateResource extends BaseResource {
      *   "updated_at": "2026-07-19T17:24:48Z"
      * }
      * ```
-     * @throws {ValidationError} If the file is empty, not a `.pdf`, exceeds
-     * 25 MB, no account ID is available, or the API returns no template ID.
-     * @throws {ApiError} If the API rejects the upload.
+     * @throws {ValidationError} If the file is empty, its name does not end in
+     * `.pdf`, `.doc`, `.docx` or `.odt`, its content does not start with that
+     * format's signature, it exceeds 25 MB, `name` is blank, no account ID is
+     * available, or the API returns no template ID.
+     * @throws {ApiError} `400` for a password-protected PDF or one over 2,000
+     * pages; `415` for content the API does not recognise as one of the
+     * accepted formats.
      *
      * @example
      * ```ts
@@ -76,12 +84,11 @@ export class TemplateResource extends BaseResource {
         options: { name?: string; accountId?: string } = {},
     ): Promise<ITemplateDetailsResponse> {
         assertRecord(options, 'template upload options');
-        if (options.name !== undefined) assertNonEmptyString(options.name, 'name');
         const id = this.accountId(options.accountId);
         const formOptions: { name?: string } = {};
         if (options.name !== undefined) formOptions.name = options.name;
 
-        const template = await this.uploadPdf<ITemplateDetailsResponse>(
+        const template = await this.uploadFile<ITemplateDetailsResponse>(
             `/accounts/${this.pathSegment(id, 'Account ID')}/templates`,
             source,
             formOptions,
@@ -103,7 +110,6 @@ export class TemplateResource extends BaseResource {
      * API-key-authenticated `download_url`), so there is no need to `get()` a
      * template again just to read its rendered pages. Prefer
      * {@link TemplateResource.downloadPage} to download the image bytes.
-     * Lifecycle values may be lowercase or title case (`ready` / `Ready`).
      *
      * @param params - `search`, `page`, and `per-page` (the SDK normalizes
      * `per_page` → `per-page`, the only spelling the API honors).
@@ -115,7 +121,7 @@ export class TemplateResource extends BaseResource {
      *   "name": "NDA template.pdf",
      *   "document_name": "nda.pdf",
      *   "message": null,
-     *   "status": "ready",
+     *   "status": "Ready",
      *   "pages": [
      *     {
      *       "id": "103ad217673e1f978cb86179e8f8",
@@ -305,7 +311,9 @@ export class TemplateResource extends BaseResource {
      * @param accountId - Override the client's default account ID.
      * @returns Nothing (`Promise<void>`) on success.
      * @throws {ValidationError} If `templateId` is missing or no account ID is available.
-     * @throws {ApiError} `404` if the template does not exist.
+     * @throws {ApiError} `400` unless the template status is `Ready` or
+     * `Failed`; `403` when the member's role refuses it; `404` if the template
+     * does not exist.
      *
      * @example
      * ```ts

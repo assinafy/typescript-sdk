@@ -12,9 +12,6 @@ class TestResource extends BaseResource {
     call$<T>(fn: () => Promise<{ status: number; data: unknown; headers?: unknown }>) {
         return this.call<T>('call failed', fn as never);
     }
-    optional$<T>(fn: () => Promise<unknown>) {
-        return this.callOptional<T>('optional failed', fn as never);
-    }
     void$(fn: () => Promise<{ status: number; data?: unknown }>) {
         return this.callVoid('void failed', fn as never);
     }
@@ -25,7 +22,7 @@ class TestResource extends BaseResource {
         return this.callList<T>('list failed', fn as never);
     }
     upload$(source: DocumentUploadSource) {
-        return this.uploadPdf('/upload', source, {}, {
+        return this.uploadFile('/upload', source, {}, {
             errorLabel: 'upload failed',
             missingId: 'missing upload id',
         });
@@ -51,18 +48,6 @@ describe('BaseResource helpers', () => {
         for (const id of ['.', '..']) {
             expect(() => res().segment$(id)).toThrow('ID contains invalid URL characters');
         }
-    });
-
-    test('callOptional returns null on a 404 ApiError but rethrows others', async () => {
-        const nullResult = await res().optional$(async () => {
-            throw ApiError.fromResponse(404, { message: 'gone' });
-        });
-        expect(nullResult).toBeNull();
-        await expect(
-            res().optional$(async () => {
-                throw ApiError.fromResponse(500, { message: 'boom' });
-            }),
-        ).rejects.toBeInstanceOf(ApiError);
     });
 
     test('every response helper maps a non-2xx response to ApiError', async () => {
@@ -101,7 +86,6 @@ describe('BaseResource helpers', () => {
         };
         const helpers = [
             () => res().call$(async () => response),
-            () => res().optional$(async () => response),
             () => res().void$(async () => response),
             () => res().binary$(async () => response as never),
             () => res().list$(async () => response),
@@ -135,7 +119,7 @@ describe('BaseResource helpers', () => {
         expect(nested.data).toEqual(['nested'] as never);
     });
 
-    test('uploadPdf rejects a successful response without an id', async () => {
+    test('uploadFile rejects a successful response without an id', async () => {
         const http = {
             post: async () => ({ status: 200, data: { status: 200, data: {} } }),
         } as unknown as AxiosInstance;

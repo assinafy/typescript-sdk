@@ -33,7 +33,7 @@ export type SignatureImageType = 'signature' | 'initial' | AnyString;
  * suggested while staying assignable from any string, so a value the API adds
  * later still type-checks.
  *
- * This deliberately does **not** reject unknown strings — these fields mirror
+ * This deliberately does **not** reject unknown strings — these fields carry
  * server-controlled vocabularies, so forward-compatibility is worth more than
  * rejecting a typo at compile time.
  */
@@ -48,7 +48,7 @@ export type AssignmentMethod = 'virtual' | 'collect';
  * | Value | How the signer is verified | Requirements | Cost per signer |
  * | --- | --- | --- | --- |
  * | `Email` | One-time code sent by e-mail (the default). | An `email`. | 0 credits |
- * | `Whatsapp` | One-time code sent over WhatsApp. | A `whatsapp_phone_number`; paid plan. | 0.45 credits |
+ * | `Whatsapp` | One-time code sent over WhatsApp. | A `whatsapp_phone_number`; paid plan. | Use the current cost estimate |
  * | `DigitalCertificate` | The signer signs with their own ICP-Brasil certificate — **A1** (software, a file on the machine) or **A3** (hardware, a token or smartcard) — through the Web PKI browser extension, producing a qualified PAdES signature. | `method: 'virtual'`; Digital Certificate feature (Standard/Pro); `government_id`; the signer must be alone in their signing step. | Use the current cost estimate |
  * | `IdDocumentFaceMatchBasic` | Hosted identity-document and face verification, with explicit biometric consent. | ID Document + Face Match feature; valid CPF in `government_id`; account approval for any `InReview` result before certification. | Use cost estimation for current pricing. |
  * | `Bypass` | No verification code. Enabled per account by Assinafy (`signing_features.VerificationBypass`); typically for `embedded` signers your app has already authenticated. | The Verification Bypass feature (`403 PlanRestricted` otherwise). | Notification only. |
@@ -148,7 +148,7 @@ export interface ISignerIdentityReview {
  * | Value | Requirements | Cost per signer |
  * | --- | --- | --- |
  * | `Email` | An `email`. | 0 credits |
- * | `Whatsapp` | A `whatsapp_phone_number`; paid plan. | 0.45 credits |
+ * | `Whatsapp` | A `whatsapp_phone_number`; paid plan. | Use the current cost estimate |
  * | `Bypass` | Sends nothing; with `Bypass`, `DigitalCertificate` or `IdDocumentFaceMatchBasic` verification. Your app delivers the link, e.g. an embed session. | — |
  *
  * Notifications are charged when the assignment is created and again on every
@@ -220,8 +220,6 @@ export interface ICreateSignerPayload {
      * the API strips formatting and returns the normalized value.
      */
     government_id?: string;
-    /** Compatibility extension retained for existing integrations. */
-    metadata?: Record<string, unknown>;
 }
 
 /** Payload for updating a signer. */
@@ -265,18 +263,17 @@ export interface ISigner {
     has_initial?: boolean;
     /** Only returned by `GET /signers/self`. */
     is_signature_reusable?: boolean;
-    metadata?: Record<string, unknown>;
 }
 
 /** Signer profile returned by the signer-code-authenticated `GET /signers/self`. */
 export interface ISignerSelf extends ISigner {
     /** Available before verification so the signing UI can select OTP, certificate or identity capture. */
     verification_method?: AssignmentVerificationMethod | AnyString;
-    /** Optional for compatibility with deployments that omit this field. */
+    /** Optional for compatibility with API versions that omit this field. */
     has_signature?: boolean;
-    /** Optional for compatibility with deployments that omit this field. */
+    /** Optional for compatibility with API versions that omit this field. */
     has_initial?: boolean;
-    /** Optional for compatibility with deployments that omit this field. */
+    /** Optional for compatibility with API versions that omit this field. */
     is_signature_reusable?: boolean;
 }
 
@@ -297,31 +294,23 @@ export interface IConfirmSignerDataPayload {
      * DigitalCertificate assignment unless `acceptTerms()` was called.
      */
     has_accepted_terms?: boolean;
-    /** @deprecated Ignored by production; read only by older deployments. */
+    /** @deprecated Ignored by production; read only by older API versions. */
     full_name?: string;
-    /** @deprecated Ignored by production; read only by older deployments. */
+    /** @deprecated Ignored by production; read only by older API versions. */
     government_id?: string;
 }
 
-/** @deprecated Identical to {@link IConfirmSignerDataPayload}; kept for existing imports. */
-export type ILegacyConfirmSignerDataPayload = IConfirmSignerDataPayload;
-
-/** Options for uploading a signature image; staging also supports JPEG. */
+/** Options for uploading a signature image (PNG or JPEG). */
 export interface IUploadSignatureOptions {
     imageType?: SignatureImageType;
     /** Raw image media type; defaults to image/png. */
     contentType?: 'image/png' | 'image/jpeg';
-    /** Persist this image so it is reused on future documents. */
-    reuse?: boolean;
-}
-
-/** Source-compatible options for older deployments that accepted other media types. */
-export interface ILegacyUploadSignatureOptions extends Omit<IUploadSignatureOptions, 'contentType'> {
     /**
-     * @deprecated Use IUploadSignatureOptions for PNG/JPEG. Other media types
-     * remain a compatibility escape hatch for older deployments.
+     * Mark the signer's stored image reusable on future documents. The upload
+     * always replaces the stored image of that type; omitting `reuse` leaves
+     * the flag as it was.
      */
-    contentType?: string;
+    reuse?: boolean;
 }
 
 /** Signer returned after create or update. */
@@ -341,13 +330,11 @@ export interface PaginatedResult<T> {
     meta?: PaginationMeta;
 }
 
-/** @deprecated use {@link PaginatedResult} — retained for existing type imports. */
-export type IPaginatedResponse<T> = PaginatedResult<T>;
 
 /** Paginated signer-list response. */
 export type ISignerListResponse = PaginatedResult<ISigner>;
 
-/** Sender-stated capacity printed on the certificate page; available on staging. */
+/** Sender-stated capacity printed on the certificate page; it does not change verification. */
 export type SignerCapacity =
     | 'Sign' | 'Approve' | 'Acknowledge' | 'Party' | 'Witness' | 'Intervening' | 'Receipt'
     | 'IssuerEndorserGuarantor' | 'IssuerEndorserGuarantorSurety' | 'Surety' | 'PartySurety'
@@ -406,11 +393,9 @@ export interface ICreateAssignmentPayload {
     message?: string;
     expires_at?: string;
     /**
-     * Existing signer IDs to CC on the signature request (not email addresses).
-     *
-     * This can be plan-dependent. Confirm that returned assignment data retains
-     * the IDs before treating a copy as delivered; unsupported plans may accept
-     * the field but return an empty array.
+     * Existing signer IDs that receive a copy of the signed document (not
+     * email addresses). Sent on the wire as `copy_receiver_ids`, the field the
+     * API reads; the response lists them as `copy_receivers`.
      */
     copy_receivers?: string[];
     /** Field placement entries used when `method` is `collect`. */
@@ -492,7 +477,7 @@ export interface IAssignmentSigner extends ISigner {
     identity_verification_status?: IdentityVerificationStatus | AnyString | null;
     /** Only present in account-owner contexts; omitted from signer-code responses. */
     completed?: boolean | null;
-    /** Optional because some deployments omit notification history. */
+    /** Optional because some API versions omit notification history. */
     notification_history?: INotificationHistoryEntry[] | null;
     /** Server-controlled response value; request payloads use the strict request enum. */
     verification_method: AssignmentVerificationMethod | AnyString | null;
@@ -543,9 +528,16 @@ export interface IScheduledSend {
     type: 'assignment' | 'envelope';
     document_ids: string[];
     status: 'pending' | 'processing' | 'sent' | 'cancelled' | 'failed';
+    /** The scheduled time; it stays as scheduled when the send is postponed. */
     send_at: string;
+    /**
+     * When a `pending` send postponed by the free plan's daily signer e-mail
+     * limit is tried again; `null` for a send never held back.
+     */
+    next_attempt_at: string | null;
     assignment_id: string | null;
     envelope_id: string | null;
+    /** Why it was not sent, once `failed` (Portuguese text, not a code). */
     failure_reason: string | null;
     created_at: string;
     processed_at: string | null;
@@ -668,10 +660,11 @@ export interface ICostEstimate {
 }
 
 /**
- * Resend-cost payload (`ResendCostEstimate`): `total`, not `total_credits`.
- * The name is historical; this is the shape production documents.
+ * Reminder cost returned by `assignments.estimateResendCost()` and
+ * `envelopes.estimateResendCost()` (`ResendCostEstimate`): `total`, not
+ * `total_credits`.
  */
-export interface ILegacyResendCostEstimate {
+export interface IResendCostEstimate {
     total: number;
     breakdown: Array<{ code: string; name: string; cost: number }>;
     /** `null` when the account's credits are not limited. */
@@ -679,27 +672,26 @@ export interface ILegacyResendCostEstimate {
     has_sufficient_credits: boolean;
 }
 
-/**
- * Cost estimate returned by `assignments.estimateResendCost`: the compact
- * {@link ILegacyResendCostEstimate}, or {@link ICostEstimate} on older deployments.
- */
-export type IResendCostEstimate = ILegacyResendCostEstimate | ICostEstimate;
-
 /** Webhook payload envelope. */
 export interface IWebhookPayload {
     /** Activity ID. To deduplicate retries prefer the `webhook-id` header, unique per endpoint. */
     id?: number;
     event?: WebhookDeliveryEventType | AnyString;
+    /** @deprecated Part of a legacy envelope the API never sends; read `event`. */
     type?: string;
     message?: string | null;
     payload?: Record<string, unknown> | null;
     origin?: Record<string, unknown> | null;
-    /** Unix timestamp in seconds. */
+    /**
+     * Unix timestamp in seconds on a delivery. The delivery-history
+     * endpoints return the stored payload with every `*_at` as an ISO string.
+     */
     created_at?: number;
+    /** Who acted: a `User`, `Signer`, `Account` or, for events nobody triggered, the `Document`. */
     subject?: Record<string, unknown>;
     object?: Record<string, unknown>;
     account_id?: string;
-    /** Legacy envelope accepted by the verifier for backwards compatibility. */
+    /** @deprecated Part of a legacy envelope the API never sends; read `object`. */
     data?: {
         document_uuid?: string;
         document_id?: string;
@@ -722,6 +714,8 @@ export type WebhookEventType =
     | 'assignment_created'
     | 'document_ready'
     | 'signature_requested'
+    | 'signature_reminder_sent'
+    | 'signature_request_delivery_failed'
     | 'signer_created'
     | 'signer_email_verified'
     | 'signer_whatsapp_verified'
@@ -735,6 +729,8 @@ export type WebhookEventType =
     | 'signer_signed_document'
     | 'signer_rejected_document'
     | 'user_rejected_document'
+    | 'document_expiring'
+    | 'document_expired'
     | 'document_processing_failed'
     | 'template_created'
     | 'template_processed'
@@ -980,6 +976,10 @@ export interface IDocumentUploadResponse {
     };
     /** Public signing-portal URL for the document (always returned by the upload endpoint). */
     signing_url?: string;
+    /** Code printed on the certificate page; `null` until `certificated`. */
+    verification_code?: string | null;
+    /** Public verification page; `null` until `certificated`. */
+    verification_url?: string | null;
     /** Empty (`[]`) on fresh upload (status `uploaded`); populated once `metadata_ready`. */
     pages: Array<{
         id: string;
@@ -1067,7 +1067,7 @@ export interface IListParams {
     search?: string;
     /** Compatibility sort expression retained for existing integrations. */
     sort?: string;
-    /** Deployment-specific list filters retained for backwards compatibility. */
+    /** Additional list filters retained for backwards compatibility. */
     [key: string]: string | number | boolean | undefined;
 }
 
@@ -1168,7 +1168,8 @@ export interface IDocumentStatsParams {
 /**
  * One zero-filled document-funnel KPI period. Notification counters are not
  * mutually exclusive; verification counters are and sum to
- * `signature_requests`.
+ * `signature_requests` minus the `IdDocumentFaceMatchBasic` requests, which
+ * have no counter.
  */
 export interface IDocumentStatsRow {
     /** `YYYY-MM` for monthly results or `YYYY-MM-DD` for daily results. */
@@ -1186,9 +1187,9 @@ export interface IDocumentStatsRow {
     signature_requests_viewed: number;
     signature_requests_completed: number;
     documents_certified: number;
-    /** @deprecated Older deployment field; use `signature_requests_notification_email`. */
+    /** @deprecated Older API field; use `signature_requests_notification_email`. */
     signature_requests_email?: number;
-    /** @deprecated Older deployment field; use `signature_requests_notification_whatsapp`. */
+    /** @deprecated Older API field; use `signature_requests_notification_whatsapp`. */
     signature_requests_whatsapp?: number;
 }
 
@@ -1231,8 +1232,10 @@ export interface IWebhookEndpointCreatePayload extends IWebhookRegisterPayload {
     signing_enabled?: boolean;
 }
 
-/** Body for `webhooks.updateEndpoint()`; only the fields sent are changed. */
-export type IWebhookEndpointUpdatePayload = Partial<IWebhookEndpointCreatePayload>;
+/** Body for `webhooks.updateEndpoint()`; only the fields sent are changed. `name: null` clears the label. */
+export type IWebhookEndpointUpdatePayload = Partial<Omit<IWebhookEndpointCreatePayload, 'name'>> & {
+    name?: string | null;
+};
 
 /**
  * One of the account's webhook endpoints. Accounts have 1 endpoint, or up to
@@ -1242,8 +1245,12 @@ export interface IWebhookEndpoint {
     resource?: string;
     id: string;
     name: string | null;
-    url: string;
-    email: string;
+    /**
+     * Delivery URL; `null` (as `email`) only on an endpoint the legacy
+     * `register()`/`inactivate()` routes created without a valid URL.
+     */
+    url: string | null;
+    email: string | null;
     events: (WebhookEventType | AnyString)[];
     is_active: boolean;
     /** Whether delivery is paused after repeated failures. */
@@ -1347,7 +1354,6 @@ export interface IUploadAndRequestSignaturesSigner {
     phone?: string;
     /** Brazilian tax ID (CPF). Non-digits are stripped before sending. */
     cpf?: string;
-    metadata?: Record<string, unknown>;
 }
 
 /** Template role definition. */
@@ -1370,7 +1376,7 @@ export interface IUpdateTemplatePayload {
 
 /** Template list item (paginated). */
 export interface ITemplateListItem {
-    /** Always `template`. */
+    /** `template` on a single read; absent on list rows. */
     resource?: string;
     id: string;
     name: string;
@@ -1467,9 +1473,12 @@ export interface ITemplateSigner {
     id?: string;
     /** Reuses the matching signer or creates one when `id` is omitted. */
     email?: string;
-    /** Full name used when the email does not match an existing signer. */
+    /**
+     * Full name; required with `email` (the API answers `400 "Name is
+     * required."` without it, even when the e-mail matches an existing signer).
+     */
     name?: string;
-    /** E.164 number used when the email does not match an existing signer. */
+    /** E.164 number, or a Brazilian one without `+`, used when the email does not match an existing signer. */
     whatsapp_phone_number?: string;
     verification_method?: AssignmentVerificationMethod;
     notification_methods?: AssignmentNotificationMethod[];
@@ -1514,12 +1523,12 @@ export interface ICreateDocumentFromTemplateOptions {
 /**
  * Item returned by `GET /documents/statuses`.
  *
- * The API uses `code` (the status name); we mirror that field. `description`
- * is optional because responses can omit it.
+ * The API uses `code` (the status name), and so does this type.
  */
 export interface IDocumentStatusInfo {
     code: DocumentStatus | AnyString;
     deletable: boolean;
+    /** @deprecated Not returned by the API. */
     description?: string;
 }
 
@@ -1542,7 +1551,7 @@ export interface IDocumentVerification {
     id: string | null;
     /**
      * Agreement code printed on the document certificate; `null` when the hash
-     * does not verify. Absent from deployments that predate the field.
+     * does not verify. Absent from API versions that predate the field.
      */
     agreement_code?: string | null;
     status: DocumentStatus | AnyString | null;
@@ -1586,7 +1595,7 @@ export interface ISendTokenResult {
     recipient: string;
 }
 
-/** Authenticated user profile returned by login and `users.getCurrent()`. */
+/** Authenticated user profile returned by `users.getCurrent()`. */
 export interface IAuthenticatedUser {
     id: string;
     name: string;
@@ -1595,7 +1604,9 @@ export interface IAuthenticatedUser {
     government_id: string | null;
     is_email_verified: boolean;
     has_accepted_terms: boolean;
-    /** Compatibility field. */
+    /** Whether two-factor authentication is enabled (managed in the Assinafy app). */
+    is_mfa_enabled?: boolean;
+    /** `false` for an account created through Google sign-in that never set a password. */
     is_password_set?: boolean;
     created_at: string;
     to_be_deleted_at: string | null;
@@ -1624,86 +1635,6 @@ export interface INotificationPreferences {
 
 /** Partial preference map accepted by `PUT /users/self/notification-preferences`. */
 export type IUpdateNotificationPreferences = Partial<INotificationPreferences>;
-
-/** Login/social-login response containing the bearer token, user, and accounts. */
-export interface ILoginResponse {
-    access_token: string;
-    /**
-     * Returned by `auth.login()` when the user has two-factor authentication
-     * enabled: exchange it with `auth.verifyMfa()` within 5 minutes.
-     */
-    mfa_token?: string;
-    user: IAuthenticatedUser;
-    accounts: Array<{
-        id: string;
-        name: string;
-        roles: string[];
-        is_delete_allowed: boolean;
-        created_at: string;
-    }>;
-}
-
-/** An enrolled two-factor method. */
-export interface IMfaMethod {
-    id: string;
-    /** `'Totp'` for authenticator apps. */
-    type: 'Totp' | AnyString;
-    label: string | null;
-    /** ISO-8601 UTC timestamp. */
-    confirmed_at: string | null;
-    /** ISO-8601 UTC timestamp. */
-    last_used_at: string | null;
-}
-
-/** Result of `users.getMfa()`. */
-export interface IMfaStatus {
-    methods: IMfaMethod[];
-    recovery_codes_remaining: number;
-}
-
-/** Unconfirmed authenticator enrollment from `users.startTotpEnrollment()`. */
-export interface ITotpEnrollment {
-    id: string;
-    /** Base32 shared secret; returned only by this call. */
-    secret: string;
-    /** `otpauth://` URI to render as a QR code. */
-    provisioning_uri: string;
-}
-
-/** Recovery codes; shown only once. */
-export interface IMfaRecoveryCodes {
-    recovery_codes: string[];
-}
-
-/**
- * Re-authentication proof for sensitive two-factor changes: the current
- * `password`, or `code` — a live authenticator code or an unused recovery
- * code (which is then consumed).
- */
-export interface IMfaReauth {
-    password?: string;
-    code?: string;
-}
-
-/** Body for `users.confirmTotpEnrollment()`. */
-export interface IConfirmTotpPayload {
-    /** Enrollment ID from `startTotpEnrollment()`. */
-    id: string;
-    /** Live code from the new device. */
-    code: string;
-    /** Current password; needed (or `reauth_code`) only when replacing a confirmed method. */
-    password?: string;
-    /** Alternative to `password`: a code from the current device, or a recovery code. */
-    reauth_code?: string;
-}
-
-/** Authentication: API key payload returned by `POST /users/api-keys`. */
-export interface IApiKeyResponse {
-    api_key: string | null;
-}
-
-/** Authentication: masked API key returned by `GET /users/api-keys`. */
-export type IMaskedApiKeyResponse = { api_key: string | null } | null;
 
 /** Field definition object. */
 export interface IFieldDefinition {
@@ -1747,28 +1678,15 @@ export interface IFieldType {
     name: string;
 }
 
-/**
- * @deprecated Compatibility shape previously shared by both field-validation
- * endpoints. Prefer {@link IFieldValidationResponse} for a single value or
- * {@link IFieldValidationMultipleResult} for one item in a batch response.
- */
-export interface IFieldValidationResult {
-    type?: string;
-    field_id?: string;
+/** Result returned by `POST /accounts/{id}/fields/{id}/validate`. */
+export interface IFieldValidationResponse {
+    type: string;
     success: boolean;
     error_message: string;
 }
 
-/** Result returned by `POST /accounts/{id}/fields/{id}/validate`. */
-export interface IFieldValidationResponse extends IFieldValidationResult {
-    type: string;
-    /** The single-value endpoint does not return a field ID. */
-    field_id?: never;
-}
-
 /** One item returned by `POST /accounts/{id}/fields/validate-multiple`. */
-export interface IFieldValidationMultipleResult extends IFieldValidationResult {
-    type: string;
+export interface IFieldValidationMultipleResult extends IFieldValidationResponse {
     field_id: string;
 }
 
@@ -1784,7 +1702,7 @@ export interface IWhatsAppNotification {
     sent_at: string;
     header: string;
     body: string;
-    /** Production strips button URLs; sandbox includes them, and they carry access codes. */
+    /** `url` is usually omitted; when present it carries the signer access code: treat it as a credential. */
     buttons: Array<{ text: string; url?: string }>;
     phone_number: string;
     signer_id: string;
@@ -1942,7 +1860,7 @@ export interface IOAuthAuthorizationCallback {
     /** The `state` value, already checked against the stored one. */
     state: string;
     /** The `iss` value, already checked against the expected issuer. */
-    issuer?: string;
+    issuer: string;
 }
 
 /**
@@ -2165,8 +2083,11 @@ export interface IEnvelopeDocumentInput {
     entries?: IAssignmentEntry[];
     /** This document's signers, each listed once in the envelope's `signers`. */
     signer_ids: string[];
-    /** At least one hour ahead; date-only means 23:59 UTC, no offset means UTC. `null` for none. */
-    expires_at?: string | null;
+    /**
+     * At least one hour ahead: ISO date (23:59 UTC), date-time (no offset
+     * means UTC) or Unix seconds. `null` for none.
+     */
+    expires_at?: string | number | null;
     /** Signer IDs that only receive a copy of this document. */
     copy_receiver_ids?: string[];
 }

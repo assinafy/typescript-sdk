@@ -2,22 +2,21 @@
 
 ## Supported releases
 
-Security fixes are developed on the canonical default branch and released on
+Security fixes are developed on the default branch and released on
 the current supported major. Unless a separate support agreement states
 otherwise, users should run the latest published patch. Older majors and
 superseded minor releases may not receive fixes.
 
 ## Reporting a vulnerability
 
-Do not disclose a suspected vulnerability in a public issue, discussion, merge
+Do not disclose a suspected vulnerability in a public issue, discussion, pull
 request, commit message, or CI log.
 
-Use the canonical GitLab project's confidential vulnerability-reporting
-channel, or the GitHub mirror's private **Security → Report a vulnerability**
-flow when it is enabled. Verify that the report is private before adding
-sensitive details. If neither private channel is available, open a public issue
-that asks maintainers for a private contact method and include no vulnerability
-details.
+Report it through the repository's private vulnerability reporting: on GitHub,
+**Security → Report a vulnerability**. Verify that the report is private before
+adding sensitive details. If private reporting is not available, open a public
+issue that asks maintainers for a private contact method and include no
+vulnerability details.
 
 Provide:
 
@@ -76,7 +75,8 @@ opportunity to upgrade.
 - Dependency changes must keep `bun.lock` synchronized and pass `bun run audit`.
   GitHub Actions are pinned to immutable commit SHAs and updated through
   Dependabot review.
-- Sandbox credentials and fixtures must never be reused in production. Live
-  mutation tests belong only in dedicated, disposable sandbox accounts.
+- Test credentials and fixtures must never be reused for a customer workspace.
+  Live mutation tests belong only in a dedicated, disposable test workspace and
+  never use real customer data.
 
 For general defects without a security impact, use the normal issue tracker.

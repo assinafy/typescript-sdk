@@ -5,14 +5,13 @@ import type {
     IScheduledSendListParams,
     PaginatedResult,
 } from '../types';
-import { ValidationError } from '../errors';
-import { assertExpirationDate, assertNonEmptyString, assertRecord, cleanListParams } from '../utils';
+import { assertNonEmptyString, assertRecord, assertTimestamp, cleanListParams } from '../utils';
 import { BaseResource } from './base';
 import { buildAssignmentPayload } from './assignments';
 import { buildEnvelopePayload } from './envelopes';
 
 /**
- * Deferred assignment/envelope requests, available on staging. All routes,
+ * Deferred assignment/envelope requests. All routes,
  * including listing, need `documents:write` for OAuth applications. Requests
  * are checked when scheduled, and checked and charged again when sent. The
  * server checks due sends every five minutes. No mutation is automatically
@@ -34,19 +33,24 @@ export class ScheduledSendResource extends BaseResource {
      * @param payload.signerIds - Compatibility alias for signer IDs.
      * @param payload.entries - Required field placements for `collect`.
      * @param payload.message - Invitation text.
-     * @param payload.copy_receivers - Contacts receiving copies.
+     * @param payload.copy_receivers - Signer IDs receiving copies, sent as `copy_receiver_ids`.
      * @param payload.expires_at - Absolute deadline at least two hours after send_at, or null for none.
      * @param payload.max_total_credits - Credit ceiling enforced when sending.
-     * @returns The saved request's state:
+     * @returns The saved request's state. `next_attempt_at` is set while a
+     * pending send is postponed by the free plan's daily signer e-mail limit
+     * (`send_at` keeps the original time); held 7 days past `send_at`, the send
+     * fails with a `failure_reason`:
      * ```jsonc
      * { "resource": "scheduled_send", "id": "send-1", "type": "assignment",
      *   "document_ids": ["doc-1"], "status": "pending", "send_at": "2026-12-01T12:00:00Z",
-     *   "assignment_id": null, "envelope_id": null, "failure_reason": null,
-     *   "created_at": "2026-11-24T12:00:00Z", "processed_at": null }
+     *   "next_attempt_at": null, "assignment_id": null, "envelope_id": null,
+     *   "failure_reason": null, "created_at": "2026-11-24T12:00:00Z", "processed_at": null }
      * ```
      * @throws {ValidationError} If the ID, time or signing request is malformed.
      * @throws {ApiError} `400` for timing, assignment or pending-send conflicts;
-     * `401`, `403` for plan/scope restrictions, `404` for document/contact/deployment availability.
+     * `401`; `403` (`PlanRestricted`, `FreePlanSignerLimit` for a free workspace
+     * above three signers, `InsufficientScope`); `404` for an unknown document
+     * or contact.
      * @example
      * ```ts
      * const scheduled = await client.scheduledSends.createAssignment(document.id, {
@@ -58,12 +62,12 @@ export class ScheduledSendResource extends BaseResource {
      */
     async createAssignment(documentId: string, payload: IScheduleAssignmentPayload): Promise<IScheduledSend> {
         assertRecord(payload, 'scheduled assignment');
-        validateTimestamp(payload.send_at, 'send_at');
+        assertTimestamp(payload.send_at, 'send_at');
         const { expires_at, ...assignment } = payload;
         const body = buildAssignmentPayload(assignment);
         body['send_at'] = payload.send_at;
         if (expires_at !== undefined) {
-            if (expires_at !== null) validateTimestamp(expires_at, 'expires_at');
+            if (expires_at !== null) assertTimestamp(expires_at, 'expires_at');
             body['expires_at'] = expires_at;
         }
         return this.call('Failed to schedule assignment', () =>
@@ -89,12 +93,13 @@ export class ScheduledSendResource extends BaseResource {
      * ```jsonc
      * { "resource": "scheduled_send", "id": "send-2", "type": "envelope",
      *   "document_ids": ["doc-1", "doc-2"], "status": "pending", "send_at": "2026-12-01T12:00:00Z",
-     *   "assignment_id": null, "envelope_id": null, "failure_reason": null,
-     *   "created_at": "2026-11-24T12:00:00Z", "processed_at": null }
+     *   "next_attempt_at": null, "assignment_id": null, "envelope_id": null,
+     *   "failure_reason": null, "created_at": "2026-11-24T12:00:00Z", "processed_at": null }
      * ```
      * @throws {ValidationError} If the time or envelope request is malformed.
      * @throws {ApiError} `400` for timing or envelope/pending-send conflicts;
-     * `401`, `403` (`PlanRestricted`, `InsufficientScope`), `404`.
+     * `401`; `403` (`PlanRestricted`, `FreePlanSignerLimit` for a free workspace
+     * above three signers, `InsufficientScope`); `404`.
      * @example
      * ```ts
      * const scheduled = await client.scheduledSends.createEnvelope({
@@ -106,7 +111,7 @@ export class ScheduledSendResource extends BaseResource {
      */
     async createEnvelope(payload: IScheduleEnvelopePayload, accountId?: string): Promise<IScheduledSend> {
         assertRecord(payload, 'scheduled envelope');
-        validateTimestamp(payload.send_at, 'send_at');
+        assertTimestamp(payload.send_at, 'send_at');
         const body = buildEnvelopePayload(payload);
         body['send_at'] = payload.send_at;
         return this.call('Failed to schedule envelope', () => this.http.post(this.path(accountId), body));
@@ -126,9 +131,9 @@ export class ScheduledSendResource extends BaseResource {
      * @returns Requests and header-derived pagination:
      * ```jsonc
      * { "data": [{ "id": "send-1", "type": "assignment", "document_ids": ["doc-1"],
-     *   "status": "sent", "send_at": "2026-12-01T12:00:00Z", "assignment_id": "assignment-1",
-     *   "envelope_id": null, "failure_reason": null, "created_at": "2026-11-24T12:00:00Z",
-     *   "processed_at": "2026-12-01T12:00:03Z" }],
+     *   "status": "sent", "send_at": "2026-12-01T12:00:00Z", "next_attempt_at": null,
+     *   "assignment_id": "assignment-1", "envelope_id": null, "failure_reason": null,
+     *   "created_at": "2026-11-24T12:00:00Z", "processed_at": "2026-12-01T12:00:03Z" }],
      *   "meta": { "current_page": 1, "per_page": 20, "total": 1, "last_page": 1 } }
      * ```
      * @throws {ValidationError} If the workspace/filter is invalid.
@@ -155,9 +160,9 @@ export class ScheduledSendResource extends BaseResource {
      * @returns The cancelled state:
      * ```jsonc
      * { "id": "send-1", "type": "assignment", "document_ids": ["doc-1"],
-     *   "status": "cancelled", "send_at": "2026-12-01T12:00:00Z", "assignment_id": null,
-     *   "envelope_id": null, "failure_reason": null, "created_at": "2026-11-24T12:00:00Z",
-     *   "processed_at": "2026-11-24T12:05:00Z" }
+     *   "status": "cancelled", "send_at": "2026-12-01T12:00:00Z", "next_attempt_at": null,
+     *   "assignment_id": null, "envelope_id": null, "failure_reason": null,
+     *   "created_at": "2026-11-24T12:00:00Z", "processed_at": "2026-11-24T12:05:00Z" }
      * ```
      * @throws {ValidationError} If an ID is invalid.
      * @throws {ApiError} `401`, `403`, `404`, `409` if no longer pending.
@@ -182,13 +187,20 @@ export class ScheduledSendResource extends BaseResource {
      * @returns The sent state and created assignment or envelope ID:
      * ```jsonc
      * { "id": "send-1", "type": "assignment", "document_ids": ["doc-1"],
-     *   "status": "sent", "send_at": "2026-12-01T12:00:00Z", "assignment_id": "assignment-1",
-     *   "envelope_id": null, "failure_reason": null, "created_at": "2026-11-24T12:00:00Z",
-     *   "processed_at": "2026-11-24T13:00:00Z" }
+     *   "status": "sent", "send_at": "2026-12-01T12:00:00Z", "next_attempt_at": null,
+     *   "assignment_id": "assignment-1", "envelope_id": null, "failure_reason": null,
+     *   "created_at": "2026-11-24T12:00:00Z", "processed_at": "2026-11-24T13:00:00Z" }
      * ```
      * @throws {ValidationError} If an ID is invalid.
-     * @throws {ApiError} `400` for invalid requests/balances or departed members;
-     * `401`, `403`, `404`, `409` if no longer pending or `CreditCeilingExceeded`.
+     * @throws {ApiError} `400` for invalid requests/balances or a departed
+     * scheduling member; `401`; `403` (`PlanRestricted`, `FreePlanSignerLimit`
+     * for a free workspace above three signers, `InsufficientScope`, or the
+     * workspace's deletion pending); `404` for an unknown send, or when the
+     * document an assignment sends no longer exists (the send stays pending);
+     * `409` if no longer pending or `CreditCeilingExceeded`; `429`
+     * (`FreePlanEmailLimit`) when the free plan's daily signer e-mail limit has
+     * no room for the invitations now: `Retry-After` gives the seconds until it
+     * has (often hours), and nothing is charged.
      * @example
      * ```ts
      * const sent = await client.scheduledSends.sendNow(scheduled.id);
@@ -202,15 +214,5 @@ export class ScheduledSendResource extends BaseResource {
 
     private path(accountId?: string): string {
         return `/accounts/${this.pathSegment(this.accountId(accountId), 'Account ID')}/scheduled-sends`;
-    }
-}
-
-function validateTimestamp(value: unknown, label: string): void {
-    if (typeof value === 'number') {
-        if (!Number.isSafeInteger(value) || value < 0) {
-            throw new ValidationError(`${label} must be a non-negative Unix time in seconds`);
-        }
-    } else {
-        assertExpirationDate(value, label);
     }
 }

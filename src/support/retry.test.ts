@@ -1,44 +1,37 @@
 import { describe, test, expect } from 'bun:test';
-import { retryDelayFromHeaders, backoffMs, nextRetryDelayMs } from './retry';
+import { nextRetryDelayMs } from './retry';
 
-describe('retry helpers', () => {
-    test('retryDelayFromHeaders reads Retry-After seconds (case-insensitive)', () => {
-        expect(retryDelayFromHeaders({ 'Retry-After': '5' })).toBe(5000);
-        expect(retryDelayFromHeaders({ 'retry-after': '0' })).toBe(0);
+describe('nextRetryDelayMs', () => {
+    test('honours Retry-After seconds, case-insensitively', () => {
+        expect(nextRetryDelayMs({ 'Retry-After': '5' }, 1)).toBe(5000);
+        expect(nextRetryDelayMs({ 'retry-after': '0' }, 1)).toBe(0);
     });
 
-    test('retryDelayFromHeaders falls back to X-Rate-Limit-Reset', () => {
-        expect(retryDelayFromHeaders({ 'x-rate-limit-reset': '60' })).toBe(60_000);
+    test('falls back to X-Rate-Limit-Reset', () => {
+        expect(nextRetryDelayMs({ 'x-rate-limit-reset': '20' }, 1)).toBe(20_000);
     });
 
-    test('retryDelayFromHeaders returns undefined with no usable hint', () => {
-        expect(retryDelayFromHeaders(undefined)).toBeUndefined();
-        expect(retryDelayFromHeaders({ 'x-other': 'value' })).toBeUndefined();
-        expect(retryDelayFromHeaders({ 'retry-after': '' })).toBeUndefined();
-        expect(retryDelayFromHeaders({ 'retry-after': '-1' })).toBeUndefined();
-        expect(retryDelayFromHeaders({ 'retry-after': '1.5' })).toBeUndefined();
-        expect(retryDelayFromHeaders({ 'x-rate-limit-reset': ' ' })).toBeUndefined();
-        expect(retryDelayFromHeaders({ 'x-rate-limit-reset': '-1' })).toBeUndefined();
-    });
-
-    test('retryDelayFromHeaders accepts a future HTTP-date', () => {
+    test('accepts a future HTTP-date', () => {
         const future = new Date(Date.now() + 5_000).toUTCString();
-        const delay = retryDelayFromHeaders({ 'retry-after': future });
+        const delay = nextRetryDelayMs({ 'retry-after': future }, 1);
         expect(delay).toBeGreaterThanOrEqual(3_500);
         expect(delay).toBeLessThanOrEqual(5_000);
     });
 
-    test('backoffMs grows exponentially and caps at 8s', () => {
-        expect(backoffMs(1)).toBe(1000);
-        expect(backoffMs(2)).toBe(2000);
-        expect(backoffMs(3)).toBe(4000);
-        expect(backoffMs(10)).toBe(8000);
+    test('uses exponential backoff, capped at 8 s, without a usable hint', () => {
+        for (const headers of [
+            undefined, {}, { 'x-other': 'value' }, { 'retry-after': '' }, { 'retry-after': '-1' },
+            { 'retry-after': '1.5' }, { 'x-rate-limit-reset': ' ' }, { 'x-rate-limit-reset': '-1' },
+        ]) {
+            expect(nextRetryDelayMs(headers, 1)).toBe(1000);
+        }
+        expect([2, 3, 10].map((attempt) => nextRetryDelayMs({}, attempt))).toEqual([2000, 4000, 8000]);
     });
 
-    test('nextRetryDelayMs prefers the server hint, capped by maxDelayMs', () => {
-        expect(nextRetryDelayMs({ 'retry-after': '3' }, 1)).toBe(3000);
-        expect(nextRetryDelayMs({ 'retry-after': '999' }, 1, 30_000)).toBe(30_000);
-        // no hint → backoff
-        expect(nextRetryDelayMs({}, 2)).toBe(2000);
+    test('gives up when the server hint exceeds maxDelayMs', () => {
+        expect(nextRetryDelayMs({ 'retry-after': '30' }, 1, 30_000)).toBe(30_000);
+        expect(nextRetryDelayMs({ 'retry-after': '31' }, 1, 30_000)).toBeUndefined();
+        expect(nextRetryDelayMs({ 'retry-after': '86400' }, 1)).toBeUndefined();
+        expect(nextRetryDelayMs({ 'x-rate-limit-reset': '60' }, 1, 120_000)).toBe(60_000);
     });
 });

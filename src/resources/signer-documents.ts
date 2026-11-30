@@ -6,7 +6,6 @@ import type {
     IDocumentListItem,
     IDocumentListResponse,
     IConfirmSignerDataPayload,
-    ILegacyUploadSignatureOptions,
     ISignerDocumentListParams,
     ISigningDocument,
     ISigningReadOptions,
@@ -26,8 +25,9 @@ import {
     cleanListParams,
     cleanParams,
     expandParam,
-    isE164PhoneNumber,
     isEmail,
+    isPhoneNumber,
+    requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
 import { withoutCredentials } from '../support/transport';
@@ -112,7 +112,8 @@ export class SignerDocumentsResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `signerId` or `signerAccessCode` is missing.
      * @throws {ApiError} `400` while the signer's step has not started, `401` for an
-     * invalid code, `404` for an unknown signer.
+     * invalid code, `404` when the signer is not the code's, the request has no
+     * assignment, or the workspace deleted the document while the code is open.
      *
      * @example
      * ```ts
@@ -172,8 +173,13 @@ export class SignerDocumentsResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If `signerId` or `signerAccessCode` is missing.
-     * @throws {ApiError} `400` for a non-text `envelope_id` or a pending step,
-     * `403` for another signer's code, `410` once the code is closed.
+     * @throws {ApiError} `400` for a non-text `envelope_id`, while the signer's
+     * step has not started, with `code` `EmailVerificationRequired`,
+     * `WhatsappVerificationRequired` or `IdentityVerificationRequired` until the
+     * signer's code or identity check is done, or `SignerDataUnconfirmed` /
+     * `TermsNotAccepted` until a digital-certificate signer confirms their data
+     * and accepts the terms; `401` for an invalid code; `403` for another
+     * signer's code; `410` once the code is closed.
      *
      * @example
      * ```ts
@@ -234,7 +240,8 @@ export class SignerDocumentsResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If `signerId` or `signerAccessCode` is missing.
-     * @throws {ApiError} `400`, `403` or `410`, as for {@link SignerDocumentsResource.list}.
+     * @throws {ApiError} `400` (with the same `code` values), `401`, `403` or
+     * `410`, as for {@link SignerDocumentsResource.list}.
      *
      * @example
      * ```ts
@@ -340,9 +347,9 @@ export class SignerDocumentsResource extends BaseResource {
      *
      * Only `original` is available with an access code; the certified copy is
      * sent to the signer instead (see {@link SignerDocumentsResource.resendCertifiedCopy}).
-     * The API redirects a request it cannot serve to its expired-link page, so
-     * the SDK does not follow redirects here: that case throws instead of
-     * returning the page's HTML.
+     * The API redirects a request without a code to its expired-link page. The
+     * SDK always sends the code and does not follow redirects here, so a
+     * redirect throws instead of returning the page's HTML.
      *
      * @param signerId - The signer requesting the download.
      * @param documentId - The document to download.
@@ -350,9 +357,13 @@ export class SignerDocumentsResource extends BaseResource {
      * @param signerAccessCode - The signer's access code, from their signing link.
      * @returns The PDF bytes as a Node `Buffer`.
      * @throws {ValidationError} If an ID or the code is missing, or the artifact is not `original`.
-     * @throws {ApiError} `302` when the code is missing or closed, `400` while the
-     * signer's step has not started, `403` for another artifact, `404` for a
-     * document the code does not reach, `410` once the code is closed.
+     * @throws {ApiError} `400` while the signer's step has not started, with
+     * `code` `SignerDataUnconfirmed` or `TermsNotAccepted` until a
+     * `DigitalCertificate` signer confirms their data and accepts the terms, or
+     * `IdentityVerificationRequired` until an `IdDocumentFaceMatchBasic`
+     * signer's check passes; `401` for an invalid code; `404` when the signer or
+     * document is not the code's; `410` once the code is closed (the signer
+     * finished more than 30 minutes ago).
      *
      * @example
      * ```ts
@@ -392,7 +403,8 @@ export class SignerDocumentsResource extends BaseResource {
      * Batch shortcut for a signer who has multiple pending documents under the
      * same access code — it signs each with their stored signature/initials
      * rather than field-by-field (contrast {@link SignerDocumentsResource.sign}).
-     * Every document must use the `virtual` assignment method.
+     * Every document must use the `virtual` assignment method. A listed document
+     * the signer already signed is left as it is.
      * The `document_ids` array goes in the request body; the access code
      * authenticates via the `signer-access-code` query param.
      *
@@ -411,8 +423,15 @@ export class SignerDocumentsResource extends BaseResource {
      *   empty-array response data is intentionally discarded.
      * @throws {ValidationError} If `documentIds` is empty/not an array, or
      *   `signerAccessCode` is missing.
-     * @throws {ApiError} If the access code is invalid/expired or a document is
-     *   not in a signable state.
+     * @throws {ApiError} `400` when a listed document is not a virtual document
+     *   of this signer, is not pending signature, waits for an earlier step or
+     *   is outside the code's envelope, or with `code` `SignerDataUnconfirmed`
+     *   (confirm the data first), `EmailVerificationRequired`,
+     *   `WhatsappVerificationRequired`, `IdentityVerificationRequired`,
+     *   `TermsNotAccepted` (a digital-certificate signer) or
+     *   `DigitalCertificateRequired` (the signer signs with a certificate);
+     *   `401` for an invalid code; `404` naming listed IDs that do not exist;
+     *   `410` once the code is closed.
      *
      * @example
      * ```ts
@@ -460,8 +479,15 @@ export class SignerDocumentsResource extends BaseResource {
      * @returns Resolves when the API acknowledges the operation. The documented
      *   empty-array response data is intentionally discarded.
      * @throws {ValidationError} If `documentIds` is empty/not an array,
-     *   `declineReason` is empty, or `signerAccessCode` is missing.
-     * @throws {ApiError} If the access code is invalid or expired.
+     *   `declineReason` is empty or longer than 2000 characters, or
+     *   `signerAccessCode` is missing.
+     * @throws {ApiError} `400` when a listed document is not this signer's, is
+     *   not pending signature, waits for an earlier step or is outside the
+     *   code's envelope, or with `code` `EmailVerificationRequired`,
+     *   `WhatsappVerificationRequired`, `IdentityVerificationRequired`, or
+     *   `SignerDataUnconfirmed` / `TermsNotAccepted` (a digital-certificate
+     *   signer); nothing is declined then. `401` for an invalid code; `404`
+     *   naming listed IDs that do not exist; `410` once the code is closed.
      *
      * @example
      * ```ts
@@ -516,7 +542,8 @@ export class SignerDocumentsResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If `signerAccessCode` is missing.
-     * @throws {ApiError} If the access code is invalid or expired.
+     * @throws {ApiError} `400` while the signer's step has not started, `401` for
+     * an invalid code, `410` once the code is closed.
      *
      * @example
      * ```ts
@@ -555,7 +582,8 @@ export class SignerDocumentsResource extends BaseResource {
      * `url` exists only while Pending. It is a bearer link: open it intact,
      * including its fragment, and keep it out of logs and browser storage.
      * @throws {ValidationError} If the access code is blank.
-     * @throws {ApiError} `401` for an invalid/expired code; `500` for a server failure.
+     * @throws {ApiError} `400` while the signer's step has not started; `401` for
+     * an invalid code; `410` once the code is closed; `500` for a server failure.
      * @example
      * ```ts
      * const state = await client.signerDocuments.getIdentityVerification(accessCode);
@@ -597,8 +625,11 @@ export class SignerDocumentsResource extends BaseResource {
      * and its fragment must survive navigation. Do not log or persist it in
      * browser storage. No workspace credential is attached to this call.
      * @throws {ValidationError} If the code is blank or consent is not `true`.
-     * @throws {ApiError} `400` when a non-expired session already exists;
-     * `401` for an invalid/expired code; `500` for a provider/server failure.
+     * @throws {ApiError} `400` when a non-expired session already exists, the
+     * signer can no longer verify, another start of their envelope check is
+     * still running, the signer has no full name, or their step has not
+     * started; `401` for an invalid code; `410` once the code is closed; `500`
+     * for a provider/server failure.
      * @example
      * ```ts
      * // Inside the handler for the signer's explicit consent action:
@@ -634,15 +665,18 @@ export class SignerDocumentsResource extends BaseResource {
      * flag.
      *
      * @param signerAccessCode - The signer's access code, from their signing link.
-     * @returns The signer's acceptance state, or `null` from deployments that
+     * @returns The signer's acceptance state, or `null` from API versions that
      * acknowledge without data:
      * ```jsonc
      * { "full_name": "Example Signer", "email": "signer@example.com", "has_accepted_terms": true }
      * ```
      * @throws {ValidationError} If `signerAccessCode` is missing.
-     * @throws {ApiError} `400` while the signer's verification is not done (e.g.
-     * the e-mail code) or their step has not started, `401` for an invalid code,
-     * `410` once the code is closed.
+     * @throws {ApiError} `400` while the signer's step has not started, with
+     * `code` `EmailVerificationRequired`, `WhatsappVerificationRequired` or
+     * `IdentityVerificationRequired` until the signer's code or identity check
+     * is done, or `SignerDataUnconfirmed` until a digital-certificate signer
+     * confirms their data; `401` for an invalid code; `410` once the code is
+     * closed.
      *
      * @example
      * ```ts
@@ -652,15 +686,12 @@ export class SignerDocumentsResource extends BaseResource {
      */
     async acceptTerms(signerAccessCode: string): Promise<IAcceptTermsResult | null> {
         const code = this.requireId(signerAccessCode, 'signer-access-code');
-        // The access code authenticates via the `signer-access-code` QUERY param
-        // (the API's `signerAccessCode` security scheme is `in: query`). Sending
-        // it in the body leaves the request unauthenticated → 401.
         const data = await this.call<IAcceptTermsResult | undefined>('Failed to accept terms', () =>
             this.http.put('/signers/accept-terms', undefined, {
                 params: { 'signer-access-code': code },
             }),
         );
-        // Older deployments acknowledge without `data`.
+        // Older API versions acknowledge without `data`.
         return data ?? null;
     }
 
@@ -688,8 +719,10 @@ export class SignerDocumentsResource extends BaseResource {
      *   envelope has no `data` field and is intentionally discarded.
      * @throws {ValidationError} If `signerAccessCode` or `verificationCode` is
      *   missing.
-     * @throws {ApiError} `400`/`401` if the OTP is wrong or the access code is
-     *   invalid or expired.
+     * @throws {ApiError} `400` for a wrong OTP or while the signer's step has not
+     *   started; `401` for an invalid access code; `410` once the code is
+     *   closed; `429` once 5 wrong codes arrive within 15 minutes of the first,
+     *   until those 15 minutes end (the right code is refused meanwhile too).
      *
      * @example
      * ```ts
@@ -707,9 +740,6 @@ export class SignerDocumentsResource extends BaseResource {
         assertRecord(payload, 'email verification payload');
         const code = this.requireId(payload.signerAccessCode, 'signer-access-code');
         const otp = this.requireId(payload.verificationCode, 'verification-code');
-        // `signer-access-code` authenticates via the QUERY param; the body carries
-        // only `verification-code` (per the spec's request schema). Putting the
-        // access code in the body leaves the request unauthenticated → 401.
         return this.callVoid('Failed to verify signer email', () =>
             this.http.post(
                 '/verify',
@@ -742,8 +772,8 @@ export class SignerDocumentsResource extends BaseResource {
      * @param documentId - The document the signer is confirming data for.
      * @param signerAccessCode - The signer's access code, from their signing link.
      * @param payload - `email`, `whatsapp_phone_number` and `has_accepted_terms`.
-     * `full_name`/`government_id` are forwarded only for older deployments.
-     * @returns `null` on production, which answers `data: []`; older deployments
+     * `full_name`/`government_id` are forwarded only for older API versions.
+     * @returns `null` on production, which answers `data: []`; older API versions
      * return the signer:
      * ```jsonc
      * { "resource": "signer", "id": "19e6b92e7895332ed9708535d8c", "full_name": "Example Signer",
@@ -752,8 +782,10 @@ export class SignerDocumentsResource extends BaseResource {
      * @throws {ValidationError} If `documentId` or `signerAccessCode` is missing,
      * or a supplied value is malformed.
      * @throws {ApiError} `400` when a contact the signer's methods need is missing,
-     * invalid or not theirs, or their step has not started; `404` for a document
-     * the code does not reach; `410` once the code is closed.
+     * invalid or not theirs (`code` `InvalidEmail` for a newly supplied
+     * undeliverable e-mail), or their step has not started; `401` for an invalid
+     * code; `404` for a document the code does not reach; `410` once the code is
+     * closed.
      *
      * @example
      * ```ts
@@ -795,21 +827,31 @@ export class SignerDocumentsResource extends BaseResource {
      * The image bytes are sent as the raw request body (default
      * `Content-Type: image/png`); `type` (`signature` or `initial`) and the
      * optional `reuse` flag are query params, alongside the authenticating
-     * `signer-access-code`. Set `reuse: true` to persist the image so it is
-     * applied automatically to the signer's future documents.
+     * `signer-access-code`. The image is always stored on the signer, replacing
+     * their previous image of that type; `reuse` only marks it reusable on
+     * future documents, and omitting it leaves that flag unchanged. The API
+     * checks the bytes, not the `Content-Type` header.
      *
      * @param signerAccessCode - The signer's access code, from their signing link.
      * @param image - The image bytes as a non-empty `Buffer`.
      * @param options - `imageType` (`'signature'` default, or `'initial'`) and
-     *   `reuse` (persist for reuse). PNG is the default; staging also accepts JPEG.
+     *   `reuse`. PNG is the default; JPEG is also accepted.
      * @param options.contentType - Raw media type: `image/png` (default) or `image/jpeg`.
      * @param options.imageType - Signature image category; defaults to `signature`.
-     * @param options.reuse - Persist the image for future signing requests.
+     * @param options.reuse - Mark the stored image reusable (or not) on future
+     *   documents; omitted, the flag is left unchanged.
      * @returns Resolves when the API acknowledges the upload. The response
      *   envelope has no `data` field and is intentionally discarded.
      * @throws {ValidationError} If `signerAccessCode` is missing or `image` is not
      *   a non-empty buffer.
-     * @throws {ApiError} If the access code is invalid or expired.
+     * @throws {ApiError} `400` with `code` `SignatureImageInvalid` when the bytes
+     *   are not a PNG or JPEG image or `SignatureImageBlank` when it is blank,
+     *   with `EmailVerificationRequired`, `WhatsappVerificationRequired` or
+     *   `IdentityVerificationRequired` until the signer's code or identity check
+     *   is done, `SignerDataUnconfirmed` / `TermsNotAccepted` until a
+     *   digital-certificate signer confirms their data and accepts the terms, or
+     *   while their step has not started; `401` for an invalid code; `410` once
+     *   the code is closed.
      *
      * @example
      * ```ts
@@ -824,38 +866,7 @@ export class SignerDocumentsResource extends BaseResource {
     async uploadSignature(
         signerAccessCode: string,
         image: Buffer,
-        options?: IUploadSignatureOptions,
-    ): Promise<void>;
-    /**
-     * Upload a signature image using a compatibility content type
-     * (`POST /signature?signer-access-code=…&type=…`).
-     * @deprecated Compatibility overload for media types other than PNG/JPEG.
-     * Their acceptance depends on the deployment.
-     * @param signerAccessCode - Access code sent in the query string.
-     * @param image - Non-empty raw image bytes, without a JSON envelope.
-     * @param options - Image type, reuse preference and compatibility content type.
-     * @param options.imageType - Signature image category; defaults to `signature`.
-     * @param options.reuse - Persist the image for future signing requests.
-     * @param options.contentType - Compatibility media type; prefer `image/png` or `image/jpeg`.
-     * @returns Nothing; the acknowledgement body is discarded.
-     * @throws {ValidationError} If the code, image or options are invalid.
-     * @throws {ApiError} If the API rejects the upload.
-     * @example
-     * ```ts
-     * await client.signerDocuments.uploadSignature(accessCode, image, {
-     *   imageType: 'signature', reuse: false, contentType: 'image/jpeg',
-     * });
-     * ```
-     */
-    async uploadSignature(
-        signerAccessCode: string,
-        image: Buffer,
-        options: ILegacyUploadSignatureOptions,
-    ): Promise<void>;
-    async uploadSignature(
-        signerAccessCode: string,
-        image: Buffer,
-        options: ILegacyUploadSignatureOptions = {},
+        options: IUploadSignatureOptions = {},
     ): Promise<void> {
         const code = this.requireId(signerAccessCode, 'signer-access-code');
         if (!Buffer.isBuffer(image) || image.byteLength === 0) {
@@ -871,11 +882,8 @@ export class SignerDocumentsResource extends BaseResource {
         if (options.reuse !== undefined && typeof options.reuse !== 'boolean') {
             throw new ValidationError('reuse must be a boolean');
         }
-        if (
-            options.contentType !== undefined
-            && (typeof options.contentType !== 'string' || !options.contentType.trim())
-        ) {
-            throw new ValidationError('contentType must be a non-empty string');
+        if (options.contentType !== undefined && !SIGNATURE_CONTENT_TYPES.has(options.contentType)) {
+            throw new ValidationError('contentType must be image/png or image/jpeg');
         }
         return this.callVoid('Failed to upload signer signature', () =>
             this.http.post('/signature', image, {
@@ -902,8 +910,13 @@ export class SignerDocumentsResource extends BaseResource {
      *   `'signature'` (default) and `'initial'`.
      * @returns The image bytes as a Node `Buffer` (PNG by default).
      * @throws {ValidationError} If `signerAccessCode` is missing.
-     * @throws {ApiError} `404` if the signer has no such image stored; `401`/`403`
-     *   if the access code is invalid or expired.
+     * @throws {ApiError} `400` while the signer's step has not started, with
+     *   `code` `EmailVerificationRequired`, `WhatsappVerificationRequired` or
+     *   `IdentityVerificationRequired` until the signer's code or identity check
+     *   is done, or `SignerDataUnconfirmed` / `TermsNotAccepted` until a
+     *   digital-certificate signer confirms their data and accepts the terms;
+     *   `401` for an invalid code; `404` if the signer has no such image stored;
+     *   `410` once the code is closed.
      *
      * @example
      * ```ts
@@ -933,8 +946,10 @@ export class SignerDocumentsResource extends BaseResource {
      *
      * The entry point for a custom signing UI: resolves the access code to the
      * document, its pages, and the {@link ISignFieldEntry}-addressable items the
-     * signer must fill. The server answers `409` while the document is still
-     * being prepared; retry that response with backoff. For ordinary signers,
+     * signer must fill. The server answers `409` with `code` `DocumentNotReady`
+     * while the document is still being prepared (retry with backoff) and
+     * `DocumentClosed` once it was declined, cancelled, expired or failed (do
+     * not retry). For ordinary signers,
      * `hasAcceptedTerms: true` records terms acceptance on this request.
      * Digital-certificate signers must confirm their data and accept terms
      * before this request; otherwise it returns `400`. The query flag is too
@@ -1000,11 +1015,17 @@ export class SignerDocumentsResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If `signerAccessCode` is missing or an option is malformed.
-     * @throws {ApiError} `400` when a DigitalCertificate signer has not confirmed
-     *   data and terms, the signer's step has not started, or `documentId` is
-     *   not an ID; `401` for an invalid code; `404` when `documentId` is outside
-     *   the code's envelope; `409` (`DocumentNotReady`) while the document is
-     *   still being prepared.
+     * @throws {ApiError} `400` with `code` `SignerDataUnconfirmed` or
+     *   `TermsNotAccepted` until a DigitalCertificate signer confirms their data
+     *   and accepts the terms, `EmailVerificationRequired`,
+     *   `WhatsappVerificationRequired` or `IdentityVerificationRequired` until
+     *   the signer's code or identity check is done, while the signer's step
+     *   has not started, or when `documentId` is not an ID; `401` for an invalid
+     *   code; `404` when `documentId` is outside the code's envelope or names a
+     *   document the signer is not on, the request has no assignment, or the
+     *   workspace deleted the document while the code is open; `409`
+     *   `DocumentNotReady` while the document is being prepared (retry with
+     *   backoff) or `DocumentClosed` once it closed (do not retry).
      *
      * @example
      * ```ts
@@ -1114,10 +1135,16 @@ export class SignerDocumentsResource extends BaseResource {
      * { "available": true, "notification_method": "Email", "resends_left": null, "sent_to": "j***@example.com" }
      * ```
      * @throws {ValidationError} If the code or `documentId` is blank.
-     * @throws {ApiError} `400` while the signer's step has not started, `404` for a
-     * document outside the envelope, `409` when the signer has not signed or the
-     * document is not certified, `429` within the resend limits, `500` when the
-     * message could not be sent (nothing used up; ask again).
+     * @throws {ApiError} `400` while the signer's step has not started, with
+     * `code` `EmailVerificationRequired`, `WhatsappVerificationRequired` or
+     * `IdentityVerificationRequired` until the signer's code or identity check
+     * is done, `SignerDataUnconfirmed` / `TermsNotAccepted` until a
+     * digital-certificate signer confirms their data and accepts the terms, or
+     * when `documentId` is not an ID; `401` for an invalid code; `404` for a
+     * document outside the envelope; `409` when the signer has not signed, the
+     * document is not certified, or there is no contact to send to; `429` within
+     * the resend limits; `500` when the message could not be sent (nothing used
+     * up; ask again).
      *
      * @example
      * ```ts
@@ -1143,7 +1170,9 @@ export class SignerDocumentsResource extends BaseResource {
      * The token is the last path segment of the link in the completion and
      * re-send messages; it is a credential. Links last 7 days (completion) or
      * 30 minutes (re-send). An expired or unknown link redirects to the
-     * expired-link page; the SDK does not follow it and throws instead.
+     * expired-link page; the SDK does not follow it and throws instead. The
+     * route matches only a 64-character lowercase hex token: any other token
+     * gets the generic `404`.
      *
      * @param token - Link token.
      * @param artifact - `pades` for the PAdES version, when the document has one.
@@ -1151,7 +1180,8 @@ export class SignerDocumentsResource extends BaseResource {
      * @throws {ValidationError} If `token` is blank or `artifact` is not `pades`.
      * @throws {ApiError} `302` for an expired or unknown link (ask for a new one
      * with {@link SignerDocumentsResource.resendCertifiedCopyFromLink}), `404`
-     * for `pades` on a document without it.
+     * for `pades` on a document without it or a token that is not 64 lowercase
+     * hex characters.
      *
      * @example
      * ```ts
@@ -1204,7 +1234,9 @@ export class SignerDocumentsResource extends BaseResource {
      * authenticates via the `signer-access-code` query param.
      * Virtual signers must call {@link SignerDocumentsResource.confirmData}
      * first. Digital Certificate signers cannot use this endpoint; use the
-     * certificate start/complete API flow instead.
+     * certificate start/complete API flow instead. Signing again after success
+     * returns `200` with the current assignment, even after that signature
+     * closed the document.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -1221,14 +1253,71 @@ export class SignerDocumentsResource extends BaseResource {
      * @param documentId - The document being signed.
      * @param assignmentId - The assignment within that document.
      * @param signerAccessCode - The signer's access code, from their signing link.
-     * @param entries - Non-empty array of {@link ISignFieldEntry}
-     *   (`itemId`, `fieldId`, `pageId`, `value`) — the body sent to the API.
-     * @returns The API's signing result object. Its keys are operation-specific,
-     *   so the SDK preserves them as a {@link Record} without inventing fields.
+     * @param entries - Array of {@link ISignFieldEntry} (`itemId`, `fieldId`,
+     *   `pageId`, `value`) — the body sent to the API; `[]` for a virtual
+     *   assignment, whose body the API ignores.
+     * @returns The assignment as the signer reads it in their document list:
+     *   no `signing_urls`, only this signer's `items`, and the other parties'
+     *   contact details and ID number `null`. The SDK keeps it as a
+     *   {@link Record}:
+     * ```jsonc
+     * {
+     *   "id": "1032c55c58bb00a8dc35db916751",
+     *   "document_id": "103acccd24234c07858ffddf6d84",
+     *   "created_at": "2026-07-19T14:56:56Z",
+     *   "sender_email": "sender@example.com",
+     *   "method": "collect",
+     *   "expires_at": null,
+     *   "message": null,
+     *   "signers": [
+     *     { "id": "19e6b92e7895332ed9708535d8c", "full_name": "Example Signer",
+     *       "email": "signer@example.com", "whatsapp_phone_number": null, "government_id": null,
+     *       "has_accepted_terms": true, "verification_method": "Email",
+     *       "notification_methods": ["Email"], "step": 1, "notified": true },
+     *     // another party: name kept, contact details and ID number null
+     *     { "id": "19e6b92e78a1c4d2e3f4a5b6c7d", "full_name": "Other Signer",
+     *       "email": null, "whatsapp_phone_number": null, "government_id": null,
+     *       "has_accepted_terms": false, "verification_method": "Email",
+     *       "notification_methods": ["Email"], "step": 1, "notified": true }
+     *   ],
+     *   "copy_receivers": [],
+     *   "items": [   // this signer's only
+     *     { "id": "item-1",
+     *       "page": { "id": "page-1", "number": 1, "height": 1651, "width": 1275, "download_url": "https://..." },
+     *       "signer": { "id": "19e6b92e7895332ed9708535d8c", "full_name": "Example Signer",
+     *         "email": "signer@example.com", "whatsapp_phone_number": null, "government_id": null,
+     *         "has_accepted_terms": true },
+     *       "field": { "id": "field-1", "name": "Nome", "type": "personName", "is_active": true },
+     *       "display_settings": { "left": 100, "top": 200, "width": 300, "height": 40, "fontSize": 12 },
+     *       "value": "Example Signer", "completed": true }
+     *   ],
+     *   "summary": {
+     *     "signer_count": 2,
+     *     "completed_count": 1,
+     *     "signers": [
+     *       { "id": "19e6b92e7895332ed9708535d8c", "full_name": "Example Signer",
+     *         "email": "signer@example.com", "whatsapp_phone_number": null, "government_id": null,
+     *         "has_accepted_terms": true, "completed": true },
+     *       { "id": "19e6b92e78a1c4d2e3f4a5b6c7d", "full_name": "Other Signer",
+     *         "email": null, "whatsapp_phone_number": null, "government_id": null,
+     *         "has_accepted_terms": false, "completed": false }
+     *     ]
+     *   }
+     * }
+     * ```
      * @throws {ValidationError} If any of `documentId`, `assignmentId`, or
-     *   `signerAccessCode` is missing, or `entries` is empty.
-     * @throws {ApiError} `400`/`409` if a value fails validation or the assignment
-     *   is no longer signable; `401`/`403` if the access code is invalid/expired.
+     *   `signerAccessCode` is missing, or an entry is malformed.
+     * @throws {ApiError} `400` with `code` `SignerDataUnconfirmed` (a virtual
+     *   signer has not confirmed their data), `DigitalCertificateRequired`,
+     *   `EmailVerificationRequired`, `WhatsappVerificationRequired`,
+     *   `IdentityVerificationRequired` or `TermsNotAccepted`, when a `collect`
+     *   signer has no stored signature or initial image, an entry names a page,
+     *   field or item that is not this signer's, a required field is left out,
+     *   or the signer's step has not started (nothing is signed then); `401`
+     *   for an invalid code; `404` when the assignment or document is not the
+     *   code's; `409` `DocumentNotReady` while the document cannot be signed yet
+     *   (retry with backoff) or `DocumentClosed` once it closed (do not retry);
+     *   `410` once the code is closed.
      *
      * @example
      * ```ts
@@ -1249,7 +1338,6 @@ export class SignerDocumentsResource extends BaseResource {
         const code = this.requireId(signerAccessCode, 'signer-access-code');
         if (
             !Array.isArray(entries)
-            || entries.length === 0
             || entries.some(
                 (entry) =>
                     !entry
@@ -1265,7 +1353,7 @@ export class SignerDocumentsResource extends BaseResource {
             )
         ) {
             throw new ValidationError(
-                'entries must contain itemId, fieldId, pageId, and string value',
+                'entries must be an array of itemId, fieldId, pageId, and string value',
             );
         }
         const body = entries.map((entry) => ({
@@ -1290,9 +1378,8 @@ export class SignerDocumentsResource extends BaseResource {
      * The single-document counterpart of
      * {@link SignerDocumentsResource.declineMultiple}. The `decline_reason` is
      * sent in the request body; the access code authenticates via the
-     * `signer-access-code` query param. (The workspace-side equivalent is to
-     * delete the document via `documents.delete`; there is no workspace "cancel"
-     * endpoint.)
+     * `signer-access-code` query param. The workspace-side equivalent is
+     * `client.documents.cancel(documentId)`.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -1308,8 +1395,17 @@ export class SignerDocumentsResource extends BaseResource {
      * @returns Resolves when the API acknowledges the operation. The documented
      *   empty-array response data is intentionally discarded.
      * @throws {ValidationError} If any of `documentId`, `assignmentId`, or
-     *   `signerAccessCode` is missing, or `declineReason` is empty.
-     * @throws {ApiError} If the access code is invalid or expired.
+     *   `signerAccessCode` is missing, or `declineReason` is empty or longer than
+     *   2000 characters.
+     * @throws {ApiError} `400` when `decline_reason` is missing or longer than
+     *   2000 characters, the assignment or document is no longer pending, with
+     *   `code` `EmailVerificationRequired`, `WhatsappVerificationRequired` or
+     *   `IdentityVerificationRequired` until the signer's code or identity check
+     *   is done, `SignerDataUnconfirmed` / `TermsNotAccepted` until a
+     *   digital-certificate signer confirms their data and accepts the terms, or
+     *   while their step has not started; `401` for an invalid code; `404` when
+     *   the assignment is not the code's or the document is outside its
+     *   envelope; `410` once the code is closed.
      *
      * @example
      * ```ts
@@ -1342,13 +1438,11 @@ export class SignerDocumentsResource extends BaseResource {
     }
 }
 
+const SIGNATURE_CONTENT_TYPES = new Set<unknown>(['image/png', 'image/jpeg']);
+
 function assertDocumentIds(documentIds: string[]): void {
-    if (
-        !Array.isArray(documentIds)
-        || documentIds.length === 0
-        || documentIds.some((id) => typeof id !== 'string' || !id.trim())
-    ) {
-        throw new ValidationError('documentIds must be a non-empty array of non-empty IDs');
+    if (requireIdList(documentIds, 'documentIds').length === 0) {
+        throw new ValidationError('documentIds must not be empty');
     }
 }
 
@@ -1397,9 +1491,9 @@ function validateConfirmDataPayload(payload: IConfirmSignerDataPayload): void {
     }
     if (
         payload.whatsapp_phone_number !== undefined
-        && !isE164PhoneNumber(payload.whatsapp_phone_number)
+        && !isPhoneNumber(payload.whatsapp_phone_number)
     ) {
-        throw new ValidationError('whatsapp_phone_number must use E.164 format');
+        throw new ValidationError('whatsapp_phone_number must be a phone number');
     }
     if (
         payload.has_accepted_terms !== undefined

@@ -58,11 +58,23 @@ export class ApiError extends AssinafyError {
     public readonly responseData: unknown;
     /**
      * Machine-readable refusal code from the error body, on the refusals a
-     * client can act on: `PlanRestricted` (offer the upgrade, don't retry),
-     * `InsufficientScope`, `DocumentNotReady`, `CreditCeilingExceeded`,
-     * `IdempotencyKeyInUse`, `EnvelopeOpen`, `EnvelopeClosed`, `DocumentClosed`,
-     * `ContractChanged`, `NoContractTerms`, `TagInUse`, `embed_origins_missing`, ….
-     * `undefined` when the body has none.
+     * client can act on. `undefined` when the body has none. Among them:
+     *
+     * - `400`: `SignerDataUnconfirmed`, `TermsNotAccepted`,
+     *   `EmailVerificationRequired`, `WhatsappVerificationRequired`,
+     *   `IdentityVerificationRequired`, `DigitalCertificateRequired` (the signer
+     *   still has a step to complete), `SignatureImageInvalid`,
+     *   `SignatureImageBlank`, `InvalidEmail`.
+     * - `403`: `PlanRestricted` (offer the upgrade, don't retry),
+     *   `FreePlanSignerLimit` (a free workspace above three signers),
+     *   `FreeWorkspaceLimit`, `InsufficientScope`.
+     * - `409`: `DocumentNotReady` (retry with backoff), `DocumentClosed` (it
+     *   won't reopen: don't retry), `CreditCeilingExceeded`,
+     *   `IdempotencyKeyInUse`, `EnvelopeOpen`, `EnvelopeClosed`,
+     *   `ContractChanged`, `NoContractTerms`, `SubscriptionChanged`, `TagInUse`.
+     * - `429`: `FreePlanEmailLimit` (the free plan's daily signer e-mail limit;
+     *   `rateLimit.retryAfter` can be hours).
+     * - `embed_origins_missing` and other lowercase codes on embed refusals.
      *
      * @example
      * ```ts
@@ -101,14 +113,19 @@ export class ApiError extends AssinafyError {
      * Rate-limit headers carried by the failed response: `X-Rate-Limit-Limit`,
      * `X-Rate-Limit-Remaining`, `X-Rate-Limit-Reset` and, on `429`,
      * `Retry-After` (all in requests or seconds). `undefined` when the response
-     * carried none of them. The client already retries a `429` up to
-     * `maxRetries` times; this is what remains once those retries are spent.
+     * carried none of them. The client retries a `429` up to `maxRetries`
+     * times only on `GET`, `HEAD`, `OPTIONS`, `DELETE` and a `POST` with an
+     * `Idempotency-Key`, and only when the server's wait fits the retry cap;
+     * this is what remains otherwise.
      *
      * @example
      * ```ts
      * try {
      *   await client.documents.list();
      * } catch (error) {
+     *   if (error instanceof ApiError && error.code === 'FreePlanEmailLimit') {
+     *     return scheduleLater(error.rateLimit?.retryAfter); // can be hours away
+     *   }
      *   if (error instanceof ApiError && error.statusCode === 429) {
      *     await sleep((error.rateLimit?.retryAfter ?? 60) * 1000);
      *   }

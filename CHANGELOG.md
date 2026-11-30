@@ -7,14 +7,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-11-30
+
+### Breaking changes
+
+- `client.auth` (`AuthenticationResource`) is removed: login, two-factor
+  login, social login, password change and reset, and API key reading,
+  creation and deletion belong to the Assinafy app. So are the two-factor
+  methods of `client.users` (`getMfa()`, `startTotpEnrollment()`,
+  `confirmTotpEnrollment()`, `regenerateRecoveryCodes()`, `deleteMfaMethod()`)
+  and their types (`ILoginResponse`, `IApiKeyResponse`,
+  `IMaskedApiKeyResponse`, `IMfaStatus`, `IMfaMethod`, `ITotpEnrollment`,
+  `IMfaRecoveryCodes`, `IMfaReauth`, `IConfirmTotpPayload`). Authenticate with
+  an API key, which the user creates in the app, or an OAuth access token from
+  `client.oauth`.
+- `webhooks.get()` returns `IWebhookSubscription` and never `null`: a workspace
+  without an endpoint answers a blank subscription with `url: null`, and a
+  `404` (an unknown workspace) is thrown as an `ApiError`.
+- `IWebhookEndpoint.url` and `email` are `string | null`.
+- The `metadata` option of `documents.upload()` and
+  `uploadAndRequestSignatures()`, and signer `metadata` on `signers.create()`,
+  `ICreateSignerPayload`, `ISigner` and `IUploadAndRequestSignaturesSigner`, are
+  removed: the API never stored them.
+- `signerDocuments.uploadSignature()` accepts only `contentType: 'image/png'` or
+  `'image/jpeg'`; the free-form overload and `ILegacyUploadSignatureOptions` are
+  removed (the API refuses any other image with `400 SignatureImageInvalid`).
+- `IResendCostEstimate` is the compact `{ total, breakdown, credit_balance,
+  has_sufficient_credits }` the API returns; `ILegacyResendCostEstimate` is
+  removed.
+- The aliases `ILegacyConfirmSignerDataPayload` (use
+  `IConfirmSignerDataPayload`), `IPaginatedResponse` (use `PaginatedResult`)
+  and the `IFieldValidationResult` base (use `IFieldValidationResponse` /
+  `IFieldValidationMultipleResult`) are removed.
+- `IScheduledSend.next_attempt_at` and `IOAuthAuthorizationCallback.issuer` are
+  required, as the API always returns them.
+- `signers.create()` recovers a concurrent duplicate only from the API's `400`
+  (it never answers `409` for one).
+- `workspaces.uploadLogo()` labels only PNG, JPEG and WebP files with their
+  media type; the API detects the format from the bytes.
+- Several `ValidationError` messages changed wording.
+- Only a `POST` opts into `429` replay with an `Idempotency-Key`; a `PUT` or
+  `PATCH` never is, and a
+  `429` whose `Retry-After` exceeds the 30-second retry cap is thrown at once
+  instead of retried early.
+- `documents.createFromTemplate()` requires a non-blank `name` with each
+  `email` signer entry, and `documents.setWatchers()` counts duplicate entries
+  toward its limit of 10, as the API does.
+
+### Added
+
+- `documents.cancel()` (`PUT /v1/documents/{documentId}/cancel`) cancels a
+  document out for signature and keeps it, its files and its history.
+- Document and template uploads accept DOC, DOCX and ODT besides PDF, checked
+  by extension and leading bytes; the file keeps its real extension.
+- Webhook events `signature_reminder_sent`, `signature_request_delivery_failed`,
+  `document_expiring` and `document_expired`.
+- `IScheduledSend.next_attempt_at`, set while the free plan's daily signer
+  e-mail limit postpones a pending send.
+- `IAuthenticatedUser.is_mfa_enabled` and
+  `IDocumentUploadResponse.verification_code` / `verification_url`.
+- `tags.list()` forwards `page` and `per-page`.
+- Envelope and scheduled-envelope document `expires_at` accepts Unix seconds.
+- `webhooks.updateEndpoint()` accepts `name: null` to clear the label.
+- JSDoc lists the refusal codes `FreePlanSignerLimit`, `FreePlanEmailLimit`,
+  `FreeWorkspaceLimit`, `DocumentClosed`, `EmailVerificationRequired`,
+  `WhatsappVerificationRequired`, `IdentityVerificationRequired`,
+  `TermsNotAccepted`, `SignatureImageInvalid`, `SignatureImageBlank` and
+  `InvalidEmail` on the methods that return them.
+
+### Fixed
+
+- Assignment copy receivers (`copy_receivers`, `uploadAndRequestSignatures()`'s
+  `copyReceivers` and scheduled assignments) are sent as `copy_receiver_ids`,
+  the field the API reads, so they are no longer dropped.
+- `signerDocuments.sign()` accepts `[]` for a virtual assignment.
+- WhatsApp numbers accept the Brazilian forms the API normalizes, such as
+  `(48) 99999-0000`, besides E.164.
+- `users.updateNotificationPreferences()` leaves unknown keys to the API, so
+  keys the API adds later can be set.
+- OAuth authorization requests refuse a `state` over 2048 or a `nonce` over 255
+  characters before the authorization server would strand the user.
+- Scheduled sends, watchers, signer capacities, notification history and
+  envelope reminder estimates are documented as part of the published API.
+- The build embeds only the package version for the `User-Agent`.
+
+### Changed
+
+- `@types/bun` 1.4.5, `@types/node` 22.20.7 and ESLint 10.16; the ESLint
+  config uses `defineConfig`.
+
 ## [3.1.0] - 2026-11-24
 
 ### Added
 
 - Scheduled assignments and envelopes through `client.scheduledSends`, including
-  listing, cancellation and immediate dispatch on supported staging deployments.
+  listing, cancellation and immediate dispatch.
 - Document watchers, signer capacities, notification delivery/open history and
-  envelope reminder cost estimates on staging.
+  envelope reminder cost estimates.
 - Typed PNG/JPEG signature-image upload options.
 
 ### Fixed
@@ -72,7 +161,7 @@ These follow what the API now accepts and returns; code that compiled against
   `assignment` has no `signers`, `signing_urls`, `copy_receivers` or `summary`,
   which signer reads never return.
 - `signerDocuments.acceptTerms()` returns `IAcceptTermsResult | null` instead of
-  `void` (`null` from deployments that acknowledge without data).
+  `void` (`null` from API versions that acknowledge without data).
 - `ISigningUrl.url` is `string | null`: `null` for embedded and WhatsApp-only
   signers.
 - `IWhatsAppNotification.sent_at` is an ISO-8601 string instead of a number.
@@ -180,14 +269,14 @@ These follow what the API now accepts and returns; code that compiled against
 
 - `documents.listActivities(documentId, params?)` returns activity entries
   with pagination metadata from the response headers. Use it to read the full
-  production history; sandbox responses omit metadata while still unpaged.
+  history; an unpaged response has no metadata.
 
 ### Fixed
 
 - `documents.activities(documentId, params?)` accepts `page`, `per-page`
-  (or `per_page`), and `sort`, allowing callers to fetch beyond production's
-  default 20 activity entries. Existing calls still return an array; sandbox
-  responses remain compatible with its unpaged activity log.
+  (or `per_page`), and `sort`, allowing callers to fetch beyond the
+  default 20 activity entries. Existing calls still return an array, and an
+  unpaged activity log remains compatible.
 
 ## [2.9.1] - 2026-10-28
 
@@ -372,8 +461,8 @@ These follow what the API now accepts and returns; code that compiled against
 - API errors preserve authentication challenges and decoded binary error bodies
   when a custom transport resolves a non-success response. OAuth errors retain
   the authentication challenge when converted to `OAuthError`.
-- Sandbox OAuth setup uses discovery and keeps client registration, issuer and
-  API requests in the same environment.
+- OAuth setup uses discovery and keeps client registration, issuer and API
+  requests in the same environment.
 - Resource reference documentation includes JSON request payloads alongside
   response examples; upload examples describe filename handling accurately.
 
@@ -392,14 +481,14 @@ These follow what the API now accepts and returns; code that compiled against
   and stale `@throws` clauses corrected on `documents.details()` and
   `signerDocuments.getCurrent()`. No behavior changes.
 - `README.en.md` reaches parity with the pt-BR README: the Environments
-  section (sandbox base URL and explicit `issuer`/`authorizationEndpoint`
+  section (base URL and explicit `issuer`/`authorizationEndpoint`
   configuration), the verification/notification channel table with per-signer
   costs, and the A1/A3 certificate-media note.
 - The two browser URL helpers (`auth.getSocialLoginUrl()`,
   `auth.getSocialLoginCallbackUrl()`) are listed in the coverage ledger's
   compatibility extensions.
 - OAuth callback examples use reserved example domains, and the CONTRIBUTING
-  live-test examples point at the sandbox API.
+  live-test examples point at a dedicated test workspace.
 
 ## [2.5.0] - 2026-09-25
 
@@ -417,7 +506,7 @@ These follow what the API now accepts and returns; code that compiled against
 - `oauth.readAuthorizationCallback()` always checks `iss`. When the stored
   request carries no `issuer`, the callback must come from
   `https://auth.assinafy.com.br`; pass the stored request for any other
-  authorization server, such as the sandbox's.
+  authorization server.
 
 ### Security
 
@@ -441,7 +530,7 @@ These follow what the API now accepts and returns; code that compiled against
 ### Changed
 
 - The manual live suite requires `--confirm-production` for `--all` on every configured host.
-- Public examples use production URLs while retaining sandbox setup guidance.
+- Public examples use production URLs.
 
 ## [2.4.1] - 2026-09-23
 
@@ -591,9 +680,9 @@ These follow what the API now accepts and returns; code that compiled against
 - `decodeBinaryErrorBody()` returns a non-JSON binary body as a string instead
   of wrapping it in `{ message }`, so both unstructured-body paths converge on
   the single rule in `ApiError.fromResponse()`.
-- GitLab CI reads the Bun version from `package.json`'s `packageManager` field
-  instead of repeating the literal, matching how GitHub Actions' `setup-bun`
-  resolves it. Both CIs now move together when that field is bumped.
+- CI reads the Bun version from `package.json`'s `packageManager` field
+  instead of repeating the literal, so every CI workflow moves together when
+  that field is bumped.
 - README gained a contents map linking the setup, end-to-end workflow, and
   per-resource sections; list examples use the `per-page` spelling the API
   reads and document the page-size clamp.
@@ -607,7 +696,7 @@ These follow what the API now accepts and returns; code that compiled against
 - `scripts/node-consumer-smoke.mjs`, exercised by CI and the release workflow:
   it installs the packed tarball into an isolated consumer and drives the real
   Node HTTP, auth, and multipart paths through both CJS and ESM entrypoints.
-- A manual **Sandbox integration** workflow with `read-only` and
+- A manual integration workflow with `read-only` and
   `disposable-full` modes, gated on a protected environment.
 
 ### Security
@@ -670,9 +759,9 @@ type, or API surface changed.
 - Strict test-source typechecking and enforced Bun coverage floors. The suite
   now executes every public HTTP wrapper and covers the production source at
   more than 95% of functions and 98% of lines.
-- Canonical GitLab CI plus SHA-pinned GitHub mirror workflows. Tag mirrors now
-  build one immutable tarball, verify its checksum, and publish that same file
-  to npm (OIDC trusted publishing) and GitHub Packages.
+- SHA-pinned CI workflows. Release tags now build one immutable tarball,
+  verify its checksum, and publish that same file to npm (OIDC trusted
+  publishing) and GitHub Packages.
 
 ### Fixed
 
@@ -695,9 +784,7 @@ type, or API surface changed.
   request credentials or user payloads.
 - Restored the official name-only signer request and account
   `notification_sender_type` field. Both are now represented exactly as the
-  OpenAPI defines them; the sandbox's lagging rejection of
-  `notification_sender_type` is recorded as a known deployment divergence
-  without blocking unrelated endpoint tests.
+  OpenAPI defines them.
 - Restored the official public, code-free signer artifact download while
   retaining an optional access-code argument for legacy deployments, and made
   owner-only assignment-signer fields optional in signer-context responses.
@@ -761,9 +848,8 @@ type, or API surface changed.
 
 #### Compatibility notes
 
-- The sandbox still rejects `notification_sender_type` during account creation
-  but accepts it during update. The SDK exposes the official field and records
-  that sandbox lag explicitly instead of deleting documented functionality.
+- The SDK exposes the official `notification_sender_type` account field on
+  both creation and update.
 - The live list API clamps `per-page` to **50**. `sendToken` uses the current
   official `{ email }` body first and retains the older `{ recipient, channel }`
   form as an explicit, narrowly scoped compatibility path.
@@ -886,7 +972,7 @@ type, or API surface changed.
   not return either field, so the old type promised a required `pages` array
   that was `undefined` at runtime.
 - **`ICreateAssignmentPayload.copy_receivers` is documented as unreliable.** On
-  the sandbox plan the API accepts it and persists nothing — `[]` from
+  some plans the API accepts it and persists nothing — `[]` from
   `create`, `list` and `details().assignment`, for both emails and signer IDs.
   Kept (it may be plan-gated) but do not assume a CC was delivered.
 
@@ -945,8 +1031,8 @@ Adds template management, aligns types with response payloads, and updates the t
 - Multipart upload helpers (`loadSource` / `validateUpload` / `buildUploadForm`)
   were extracted into `src/resources/upload.ts` and shared by document and
   template uploads (DRY).
-- `scripts/live-smoke.ts` honors `ASSINAFY_BASE_URL` (so it can target the
-  sandbox) and now exercises the template lifecycle in `--upload` mode.
+- `scripts/live-smoke.ts` honors `ASSINAFY_BASE_URL` (so it can target a
+  configured API URL) and now exercises the template lifecycle in `--upload` mode.
 
 ### Tooling
 
@@ -1062,7 +1148,8 @@ signer fields with `cpf` and `whatsapp_phone_number`.
 - High-level `uploadAndRequestSignatures` helper on `AssinafyClient`.
 - `PaginatedResult<T>` with parsed `X-Pagination-*` header meta.
 
-[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.0.0
 [3.1.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v3.1.0
 [3.0.2]: https://github.com/assinafy/typescript-sdk/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/assinafy/typescript-sdk/compare/v3.0.0...v3.0.1

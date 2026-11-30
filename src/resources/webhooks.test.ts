@@ -298,32 +298,33 @@ describe('WebhookResource', () => {
         expect(result).toEqual(SUBSCRIPTION);
     });
 
-    test('get returns null only when the API responds 404', async () => {
-        let capturedUrl = '';
-        const http = {
-            get: async (url: string) => {
-                capturedUrl = url;
-                throw ApiError.fromResponse(404, { message: 'No subscription found' });
-            },
-        } as unknown as AxiosInstance;
-        const resource = new WebhookResource(http, 'account-1');
+    test('get returns the blank subscription of a workspace without an endpoint', async () => {
+        const blank = {
+            events: [],
+            is_active: true,
+            url: null,
+            email: null,
+            is_held: false,
+            held_since: null,
+            updated_at: null,
+        };
+        const http = { get: async () => response(blank) } as unknown as AxiosInstance;
 
-        const result = await resource.get();
-
-        expect(capturedUrl).toBe('/accounts/account-1/webhooks/subscriptions');
-        expect(result).toBeNull();
+        expect(await new WebhookResource(http, 'account-1').get()).toEqual(blank);
     });
 
-    test('get propagates non-404 API errors', async () => {
-        const error = ApiError.fromResponse(500, { message: 'Server error' });
-        const http = {
-            get: async () => {
-                throw error;
-            },
-        } as unknown as AxiosInstance;
-        const resource = new WebhookResource(http, 'account-1');
+    test('get propagates API errors, 404 included', async () => {
+        for (const status of [404, 500]) {
+            const error = ApiError.fromResponse(status, { message: 'Account not found.' });
+            const http = {
+                get: async () => {
+                    throw error;
+                },
+            } as unknown as AxiosInstance;
+            const resource = new WebhookResource(http, 'account-1');
 
-        await expect(resource.get()).rejects.toBe(error);
+            await expect(resource.get()).rejects.toMatchObject({ statusCode: status });
+        }
     });
 
     test('inactivate PUTs and returns the inactive subscription', async () => {
@@ -477,6 +478,7 @@ describe('WebhookResource', () => {
             ...ENDPOINT,
             ...SECRET,
         });
+        await resource.updateEndpoint('endpoint-1', { name: null, is_active: true });
         await expect(resource.deleteEndpoint('endpoint-1')).resolves.toBeUndefined();
         expect(await resource.getEndpointSecret('endpoint-1')).toEqual(SECRET);
         expect(await resource.rotateEndpointSecret('endpoint-1', 'account-2')).toEqual(SECRET);
@@ -496,6 +498,7 @@ describe('WebhookResource', () => {
             },
             { method: 'GET', url: `${base}/endpoint-1` },
             { method: 'PUT', url: `${base}/endpoint-1`, body: { signing_enabled: true } },
+            { method: 'PUT', url: `${base}/endpoint-1`, body: { name: null, is_active: true } },
             { method: 'DELETE', url: `${base}/endpoint-1` },
             { method: 'GET', url: `${base}/endpoint-1/secret` },
             {
@@ -516,7 +519,9 @@ describe('WebhookResource', () => {
             () => resource.createEndpoint({ ...valid, email: 'nope' }),
             () => resource.createEndpoint({ ...valid, signing_enabled: 'yes' as never }),
             () => resource.createEndpoint({ ...valid, name: 3 as never }),
+            () => resource.createEndpoint({ ...valid, name: null as never }),
             () => resource.createEndpoint(undefined as never),
+            () => resource.updateEndpoint('endpoint-1', { name: 3 as never }),
             () => resource.updateEndpoint('endpoint-1', {}),
             () => resource.updateEndpoint('endpoint-1', { url: undefined } as never),
             () => resource.updateEndpoint('endpoint-1', { url: 'not a url' }),

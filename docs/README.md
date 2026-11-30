@@ -5,16 +5,17 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs) — plataforma
 brasileira de assinatura eletrônica de documentos.
 
-Mapeia as 147 operações do documento OpenAPI oficial (146 com métodos no SDK; a troca da sessão
-incorporada é reservada à página de embed da Assinafy): contas, autenticação, aplicações OAuth 2.1,
+Mapeia as 158 operações do documento OpenAPI oficial (142 com métodos no SDK; a troca da sessão
+incorporada e as rotas de login, senha, dois fatores e chave de API pertencem ao app da Assinafy):
+contas, aplicações OAuth 2.1,
 usuários, documentos, assignments, envelopes, assinatura incorporada, signatários, fluxos do lado
 do signatário, gestão do ciclo de vida de contratos (CLM), templates, tags,
 campos, webhooks, identidade visual, uso do plano, política de notificações, estatísticas e o fluxo de alto nível
 `uploadAndRequestSignatures`. Cinco rotas adicionais de gestão de templates usadas por integrações
 existentes e dois helpers de URL de navegador são mantidos por compatibilidade.
 
-O mapa operação a operação está em [API_COVERAGE.md](API_COVERAGE.md); as variações por
-deploy, em [COMPATIBILITY.md](COMPATIBILITY.md).
+O mapa operação a operação está em [API_COVERAGE.md](API_COVERAGE.md); as variações de
+requisição e resposta aceitas pelo SDK, em [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## Sumário
 
@@ -40,13 +41,12 @@ recurso. Leia na ordem na primeira vez; use como referência depois.
 [ramos pagos de assinatura](#ramos-pagos-de-assinatura) · [envelopes](#envelopes) ·
 [assinatura incorporada](#assinatura-incorporada) · [templates](#templates) · [tags](#tags) ·
 [workspaces](#workspaces) · [definições de campo](#definições-de-campo) ·
-[autenticação e chaves de API](#autenticação--gestão-de-chaves-de-api) ·
 [usuário autenticado](#usuário-autenticado) · [webhooks](#webhooks)
 ([verificação](#verificação-de-webhooks)) ·
 [endpoints do signatário](#endpoints-do-signatário)
 
 **O restante** — [Helper de alto nível](#helper-de-alto-nível) · [Erros](#erros) ·
-[Ambientes](#ambientes) · [Desenvolvimento](#desenvolvimento) · [Licença](#licença)
+[Host da API](#host-da-api) · [Desenvolvimento](#desenvolvimento) · [Licença](#licença)
 
 ## Requisitos
 
@@ -104,13 +104,15 @@ certificado digital ICP-Brasil têm pré-requisitos e custos próprios — veja
 
 ## Autenticação
 
-A API aceita três credenciais. A escolha depende de **em qual workspace** você está agindo.
+O SDK se autentica com uma chave de API ou um token de acesso OAuth. A escolha depende de **em qual
+workspace** você está agindo.
 
 | Credencial | Age sobre | Use quando |
 | --- | --- | --- |
-| `apiKey` (`X-Api-Key`) | **Seu próprio** workspace | Você automatiza a sua conta. Recomendada para serviços de back-end. |
-| `token` (`Authorization: Bearer`) | O usuário autenticado | Você obteve uma sessão com `auth.login()`. |
-| Token de acesso OAuth (`Authorization: Bearer`) | O workspace **de outra pessoa**, com autorização dela | Você constrói um app que outras pessoas conectam. Veja [Aplicações OAuth](#aplicações-oauth). |
+| `apiKey` (`X-Api-Key`) | **Seu próprio** workspace | Você automatiza a sua conta. Recomendada para serviços de back-end. O usuário cria a chave logado no app da Assinafy. |
+| `token` (`Authorization: Bearer`) | O workspace **de outra pessoa**, com autorização dela | Você constrói um app que outras pessoas conectam: um token de acesso OAuth. Veja [Aplicações OAuth](#aplicações-oauth). |
+
+Login, senha, dois fatores e gestão de chaves de API pertencem ao app da Assinafy; o SDK não os expõe.
 
 Prefira `apiKey` para integração servidor a servidor — corresponde ao header `X-Api-Key`
 recomendado pela Assinafy.
@@ -119,12 +121,12 @@ recomendado pela Assinafy.
 // Preferido: header X-Api-Key
 new AssinafyClient({ apiKey: 'k_xxx', accountId: 'acc_xxx' });
 
-// Token de acesso: Authorization: Bearer <token>
-new AssinafyClient({ token: 'jwt_xxx', accountId: 'acc_xxx' });
+// Token de acesso OAuth: Authorization: Bearer <token>
+new AssinafyClient({ token: tokenDeAcessoOauth, accountId: 'acc_xxx' });
 ```
 
 As credenciais são opcionais na construção. Um cliente sem credenciais usa um transporte separado,
-sem autenticação, para as operações públicas e as que usam código de acesso do signatário — assim
+sem autenticação, para as operações públicas, OAuth e as que usam código de acesso do signatário — assim
 uma chave de API ou token Bearer nunca é anexada por acidente:
 
 ```ts
@@ -132,7 +134,6 @@ const clientePublico = new AssinafyClient({
   baseUrl: 'https://api.assinafy.com.br/v1',
 });
 
-await clientePublico.auth.login('eu@exemplo.com.br', 'senha');
 await clientePublico.documents.getPublic(documentId);
 await clientePublico.signerDocuments.self(signerAccessCode);
 ```
@@ -307,7 +308,10 @@ Em um HTTP `429` o cliente retenta até `maxRetries` vezes, aguardando o `Retry-
 `X-Rate-Limit-Reset`) devolvido pelo servidor antes de cada tentativa. A repetição automática vale
 apenas para `GET`, `HEAD`, `OPTIONS` e `DELETE`, que são seguros de repetir. `GET /sign` fica de
 fora porque registra que o signatário visualizou o assignment. Escritas não são repetidas por
-padrão. Um `Idempotency-Key` não vazio inscreve a requisição na repetição do SDK. A criação de
+padrão, e `PUT` e `PATCH` nunca são. Um `Idempotency-Key` não vazio inscreve um `POST` na repetição do SDK.
+Quando o servidor pede uma espera maior que o teto de repetição (30 s) — o limite diário de e-mails
+a signatários do plano gratuito responde `429 FreePlanEmailLimit` com uma espera de horas —, o
+`ApiError` é lançado na hora. A criação de
 envelope e a criação de documento por template deduplicam a chave no servidor, então
 `envelopes.create(…, { idempotencyKey })` e `documents.createFromTemplate(…, { idempotencyKey })`
 podem ser repetidas com segurança; as demais rotas ignoram o header. Nenhum outro status é retentado.
@@ -327,10 +331,7 @@ const client = AssinafyClient.fromConfig({
 
 O objeto aceito por `fromConfig` tem o tipo exportado `ClientConfigInput`.
 
-## Agendamentos e notificações de documentos (staging)
-
-Essas operações precisam estar disponíveis no ambiente configurado em
-`baseUrl`. O SDK não muda de ambiente quando recebe uma recusa.
+## Agendamentos e notificações de documentos
 
 ```ts
 const agendamento = await client.scheduledSends.createAssignment(document.id, {
@@ -349,8 +350,8 @@ O corpo é o mesmo de criação do assignment, acrescido de `send_at`. Resposta:
 {
   "resource": "scheduled_send", "id": "send-1", "type": "assignment",
   "document_ids": ["doc-1"], "status": "pending",
-  "send_at": "2026-12-01T12:00:00Z", "assignment_id": null,
-  "envelope_id": null, "failure_reason": null,
+  "send_at": "2026-12-01T12:00:00Z", "next_attempt_at": null,
+  "assignment_id": null, "envelope_id": null, "failure_reason": null,
   "created_at": "2026-11-30T12:00:00Z", "processed_at": null
 }
 ```
@@ -361,6 +362,11 @@ do envio. Agendar não envia nem cobra; a execução valida novamente a solicita
 o plano e o saldo. O servidor verifica agendamentos a cada cinco minutos.
 `sign_as` indica a qualificação declarada pelo remetente apenas na página do
 certificado; ausente ou `null` significa `Sign`. Não altera a verificação.
+
+`next_attempt_at` (data/hora ISO ou `null`) é preenchido enquanto um envio
+`pending` é adiado pelo limite diário de e-mails a signatários do plano
+gratuito; `send_at` mantém o horário original. Um envio retido por 7 dias além
+de `send_at` falha com `failure_reason`.
 
 ```ts
 const pagina = await client.scheduledSends.list({ document_id: document.id });
@@ -378,7 +384,10 @@ Os cinco métodos, inclusive a listagem, exigem OAuth `documents:write`.
 `list()` retorna `{ data: IScheduledSend[], meta }`. Cancelamento e envio imediato
 retornam o mesmo objeto de estado, com `processed_at` e `assignment_id` ou
 `envelope_id` após o envio. Se o envio imediato for recusado, o agendamento
-continua pendente: cancele-o para impedir a tentativa futura. Falhas na execução
+continua pendente: cancele-o para impedir a tentativa futura. No plano gratuito,
+`sendNow()` responde `429` com `ApiError.code` `FreePlanEmailLimit` e
+`Retry-After` quando o limite diário de e-mails a signatários se esgota: nada é
+cobrado e o agendamento continua pendente. Falhas na execução
 agendada registram `failure_reason`. Não há repetição automática nem chave de
 idempotência; após perder uma resposta, leia o estado antes de agir novamente.
 
@@ -392,7 +401,8 @@ const lembrete = await client.envelopes.estimateResendCost(envelope.id, signer.i
 ```
 
 A escrita de observadores envia `{ "watcher_ids": ["contact-1"] }`; leitura e
-escrita retornam `ISigner[]`. Até dez contatos distintos do workspace, com email,
+escrita retornam `ISigner[]`. No máximo dez entradas (repetidas contam no limite e são guardadas
+uma vez) de contatos do workspace, com email,
 recebem avisos de encerramento sem link ou anexo. Configure antes do envio ou
 enquanto o documento estiver aberto. Essas rotas exigem API key ou token de
 usuário; tokens de aplicações OAuth não podem gerenciar observadores.
@@ -406,26 +416,27 @@ pessoas. Ambas as leituras exigem `documents:read` e retornam `[]` antes do envi
 Estimativas de lembrete exigem `documents:write` e retornam
 `{ total, breakdown, credit_balance, has_sufficient_credits }`, sem envio nem
 verificação do intervalo entre lembretes. O JSDoc de cada método inclui exemplos
-tipados e erros HTTP. Staging também aceita assinaturas JPEG em
-`uploadSignature(code, bytes, { contentType: 'image/jpeg' })`; PNG é o padrão.
+tipados e erros HTTP. Imagens de assinatura podem ser PNG ou JPEG: envie bytes
+JPEG com `uploadSignature(code, bytes, { contentType: 'image/jpeg' })`; PNG é o padrão.
 
 Recusas de assinatura expõem `ApiError.code`: `SignerDataUnconfirmed`,
 `EmailVerificationRequired`, `WhatsappVerificationRequired`,
-`DigitalCertificateRequired` e `IdentityVerificationRequired` indicam a etapa
-pendente. Complete-a pelo fluxo correspondente. Solicitações de token por email
+`DigitalCertificateRequired`, `IdentityVerificationRequired` e
+`TermsNotAccepted` indicam a etapa pendente. Complete-a pelo fluxo correspondente. Solicitações de token por email
 podem retornar `429` durante dois minutos; consulte `error.rateLimit.retryAfter`
 e não repita o envio em um laço.
 
 ## Cobertura de endpoints
 
-As 147 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 146 têm métodos
-no SDK, e a troca da sessão incorporada é reservada à página de embed da Assinafy. A tabela abaixo
+As 158 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 142 têm métodos
+no SDK; a troca da sessão incorporada e as rotas de login, senha, dois fatores e chave de API
+pertencem ao app da Assinafy. A tabela abaixo
 é o resumo por recurso; o mapa detalhado por operação está em
 [API_COVERAGE.md](API_COVERAGE.md).
 
 | Recurso | Endpoints |
 | --- | --- |
-| `client.documents` | list, search, upload, details, get, rename, activities, listActivities, waitUntilReady, download, thumbnail, downloadPage, statuses, delete, verify, createFromTemplate, estimateCostFromTemplate, getPublic, sendToken, listTags, replaceTags, addTags, detachTag, isFullySigned, getSigningProgress, listWatchers, setWatchers |
+| `client.documents` | list, search, upload, details, get, rename, activities, listActivities, waitUntilReady, download, thumbnail, downloadPage, statuses, cancel, delete, verify, createFromTemplate, estimateCostFromTemplate, getPublic, sendToken, listTags, replaceTags, addTags, detachTag, isFullySigned, getSigningProgress, listWatchers, setWatchers |
 | `client.signers` | create, get, list, update, delete, findByEmail |
 | `client.assignments` | list, create, estimateCost, resetExpiration, resendNotification, estimateResendCost, listWhatsAppNotifications, getIdentityVerification, downloadIdentityVerificationImage, reviewIdentityVerification, getSignerCapacities, getNotificationHistory |
 | `client.scheduledSends` | createAssignment, createEnvelope, list, cancel, sendNow |
@@ -438,8 +449,7 @@ no SDK, e a troca da sessão incorporada é reservada à página de embed da Ass
 | `client.webhooks` | listEndpoints, createEndpoint, getEndpoint, updateEndpoint, deleteEndpoint, deleteEndpointByUrl, getEndpointSecret, rotateEndpointSecret, testEndpoint, register, get, inactivate, listEventTypes, listDispatches, retryDispatch |
 | `client.fields` | create, list, get, update, delete, validate, validateMultiple, listTypes |
 | `client.oauth` | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
-| `client.auth` | getSocialLoginUrl, getSocialLoginCallbackUrl, login, verifyMfa, socialLogin, linkSocialLogin, createApiKey, getApiKey, deleteApiKey, changePassword, requestPasswordReset, resetPassword |
-| `client.users` | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences, getMfa, startTotpEnrollment, confirmTotpEnrollment, regenerateRecoveryCodes, deleteMfaMethod |
+| `client.users` | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences |
 | `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
 | `client.webhookVerifier` | verifySignature, extractEvent, getEventType, getEventData |
 
@@ -474,8 +484,7 @@ const enviado = await client.documents.upload({ filePath: './contrato.pdf' });
 ```
 
 O corpo multipart oficial contém a parte `file`. O SDK também aceita um nome de exibição (usado como
-nome de arquivo dessa parte) e uma parte JSON `metadata` opcional, para deploys que a aceitem. A
-resposta de sucesso é `IDocumentUploadResponse`:
+nome de arquivo dessa parte). A resposta de sucesso é `IDocumentUploadResponse`:
 
 ```ts
 type DocumentUploadShape = {
@@ -509,9 +518,9 @@ type DocumentUploadShape = {
 `pending_signature`, `pending_identity_review`, `expired`, `certificating`, `certificated`, `rejected_by_signer`,
 `rejected_by_user` e `failed`.
 
-O envio precisa ser um PDF de no máximo 25 MB e 2.000 páginas (o limite em bytes está exportado
-como `MAX_UPLOAD_BYTES`). O SDK confere extensão, tamanho e o
-cabeçalho `%PDF-` antes de enviar. Um upload novo pode ter `pages` vazio até o processamento de
+O envio pode ser PDF, DOC, DOCX ou ODT, de no máximo 25 MB e 2.000 páginas (o limite em bytes está
+exportado como `MAX_UPLOAD_BYTES`); a API converte Word e ODT em PDF. O SDK confere extensão,
+tamanho e os bytes iniciais do formato antes de enviar, e mantém a extensão real no nome da parte. Um upload novo pode ter `pages` vazio até o processamento de
 metadados terminar. Espere antes de criar um assignment `collect`, porque seus campos referenciam
 IDs de páginas renderizadas; um assignment `virtual` pode ser criado imediatamente.
 
@@ -654,7 +663,7 @@ await clienteSignatario.signerDocuments.confirmData(
   enviado.id,
   accessCode,
   { ...(self.email === null ? {} : { email: self.email }), has_accepted_terms: true },
-); // null em produção (data: [])
+); // null (a API responde data: [])
 
 const assinavel = await clienteSignatario.signerDocuments.getAssignment(accessCode, {
   hasAcceptedTerms: true,
@@ -672,8 +681,8 @@ Repita esta fase separadamente para cada signatário, com o código de acesso e 
 dele. Os dois signatários deste exemplo compartilham o passo padrão e podem assinar em paralelo.
 
 `signMultiple` serve apenas a assignments `virtual`. Para `collect`, leia `assinavel.assignment.items`
-e chame `sign(documentId, assignmentId, accessCode, entries)` com um array não vazio de
-`{ itemId, fieldId, pageId, value }`. Um signatário virtual precisa confirmar os dados antes de
+e chame `sign(documentId, assignmentId, accessCode, entries)` com um array de
+`{ itemId, fieldId, pageId, value }` (`[]` para um assignment virtual, cujas entradas a API ignora). Um signatário virtual precisa confirmar os dados antes de
 assinar. Um signatário `DigitalCertificate` não pode usar `sign`; esse ramo passa pelo fluxo de
 certificado da Assinafy, descrito em
 [Certificado digital ICP-Brasil](#certificado-digital-icp-brasil).
@@ -789,10 +798,10 @@ const { data, meta } = await client.documents.list({ page: 1, 'per-page': 20, so
 const achados = await client.documents.search({ search: 'contrato', status: 'pending_signature', 'per-page': 20 });
 
 await client.documents.details(doc.id);
-// Produção: página 2 de atividades, mais antigas primeiro; retorna um array.
-await client.documents.activities(doc.id, { page: 2, 'per-page': 100, sort: 'id' });
+// Página 2 de atividades, mais antigas primeiro; retorna um array.
+await client.documents.activities(doc.id, { page: 2, 'per-page': 50, sort: 'id' });
 // Use listActivities para { data, meta }, incluindo total e last_page.
-await client.documents.listActivities(doc.id, { page: 2, 'per-page': 100, sort: 'id' });
+await client.documents.listActivities(doc.id, { page: 2, 'per-page': 50, sort: 'id' });
 await client.documents.waitUntilReady(doc.id, { maxWaitMs: 30_000 });
 
 // Renomear. A API responde 400 enquanto o documento está em
@@ -811,6 +820,8 @@ await client.documents.downloadPage(doc.id, pageId);
 await client.documents.statuses();                          // todos os códigos de status + flag deletable
 await client.documents.isFullySigned(doc.id);
 await client.documents.getSigningProgress(doc.id);
+// Cancela um documento pendente e o mantém → o documento, agora `rejected_by_user`
+await client.documents.cancel(doc.id);
 await client.documents.delete(doc.id);
 
 // Verifique um documento assinado pelo hash de assinatura Assinafy
@@ -831,8 +842,17 @@ await client.documents.addTags(doc.id, [tagUrgente.id]);                        
 await client.documents.detachTag(doc.id, tagUrgente.id); // → { detached: true }
 ```
 
-Os uploads são validados localmente: só arquivos `.pdf` de até 25 MB cujos bytes começam com o
-cabeçalho mágico (`%PDF-`) são aceitos. A API também limita o documento a 2.000 páginas.
+Os uploads são validados localmente: arquivos `.pdf`, `.doc`, `.docx` e `.odt` de até 25 MB cujos
+bytes começam com a assinatura do formato (`%PDF-`, o cabeçalho ZIP de DOCX/ODT, o cabeçalho OLE de
+DOC) são aceitos. A API também limita o documento a 2.000 páginas.
+
+`documents.cancel(documentId)` (`PUT /v1/documents/{documentId}/cancel`) cancela um documento
+`pending_signature` ou `pending_identity_review` e o mantém: ele passa a `rejected_by_user`,
+signatários e dono são avisados, o cancelamento fica registrado, e arquivos e histórico
+permanecem. Retorna o documento. Um documento que não está pendente responde `400`; um de envelope
+aberto responde `409` com `ApiError.code` `EnvelopeOpen` (cancele o envelope ou tire o documento
+dele); depois que todos os signatários assinaram, responde `409` `DocumentClosed`.
+`documents.delete()` executa o mesmo cancelamento antes de apagar um documento pendente.
 
 As URLs de página e de artefato embutidas nas respostas JSON continuam exigindo a mesma autenticação
 de conta das operações de download. Prefira `documents.downloadPage()` e `documents.download()`,
@@ -845,27 +865,25 @@ As listagens devolvem `{ data, meta }`, com `meta` preenchido a partir dos heade
 - Só o `per-page` com hífen é lido. `per_page` é aceito e ignorado, caindo para 20 linhas — por isso
   o SDK reescreve `per_page` como `per-page` em toda listagem, e um `per-page` explícito vence
   quando os dois são enviados.
-- Nas listagens de documentos e signatários, observou-se um limite de **50** para `per-page`.
-  Nesses ambientes, pedir 100 devolve 50 linhas com `200`. A constante exportada
-  `MAX_LIST_PAGE_SIZE` é esse teto observado; pagine com `page` em vez de pedir páginas maiores, e confie no
+- As listagens limitam `per-page` a **50**: pedir 100 devolve 50 linhas com `200`. A constante
+  exportada `MAX_LIST_PAGE_SIZE` é esse teto; pagine com `page` em vez de pedir páginas maiores, e confie no
   `meta.per_page` mais do que no valor pedido.
 
 `documents.activities(documentId, params?)` mantém o retorno como array; use
 `documents.listActivities()` para obter `{ data, meta }` com os metadados de paginação.
-Em produção, esses métodos retornam **20 entradas por página** por padrão, com
-máximo documentado de **100** para `per-page`. Use `page` para buscar as próximas entradas;
+Esses métodos retornam **20 entradas por página** por padrão, com
+máximo de **50** para `per-page`. Use `page` para buscar as próximas entradas;
 um array vazio indica o fim. `sort: 'id'` retorna as mais antigas primeiro, e `sort: '-id'`
-(padrão), as mais recentes. O sandbox ainda retorna o histórico completo, sem paginação,
-e pode ignorar esses parâmetros; por isso, não percorra páginas em loop nesse ambiente.
+(padrão), as mais recentes.
 Integrações que liam o histórico completo em uma requisição precisam agora buscar
 as páginas seguintes. Veja o [exemplo de migração](COMPATIBILITY.md#document-activities).
 
 ### Gestão do ciclo de vida de contratos (CLM)
 
 A gestão do ciclo de vida de contratos (CLM) acompanha os termos comerciais ligados a um documento
-existente sem mudar como ele é enviado ou assinado. A API de produção suporta o fluxo completo
-abaixo; o sandbox pode demorar a disponibilizar uma rota nova de CLM ou o recurso do plano (veja as
-[notas de compatibilidade](COMPATIBILITY.md#contract-lifecycle-management-clm)).
+existente sem mudar como ele é enviado ou assinado. O fluxo completo está abaixo; os requisitos de
+plano e de escopo OAuth estão nas
+[notas de compatibilidade](COMPATIBILITY.md#contract-lifecycle-management-clm).
 
 ```ts
 // 1. Envie ou selecione o documento do contrato e registre seus termos.
@@ -1055,8 +1073,7 @@ await client.assignments.resendNotification(documentId, assignmentId, signerId);
 // → { is_sent: true, document_id: '…', signer_id: '…' }
 
 const custoReenvio = await client.assignments.estimateResendCost(documentId, assignmentId, signerId);
-// Produção: { total, breakdown, credit_balance, has_sufficient_credits }. Deploys antigos
-// devolvem um ICostEstimate completo; estreite com `'total_credits' in custoReenvio`.
+// → { total, breakdown, credit_balance, has_sufficient_credits }
 ```
 
 A resposta de `create` é um `IAssignment`: `{ id, method, signers: [...],
@@ -1065,12 +1082,12 @@ items: [{ display_settings, ... }], signing_urls: [{ signer_id, url, embedded }]
 Por compatibilidade, o SDK também aceita os payloads antigos `signer_ids` e `signerIds` e os
 reescreve no formato atual `signers: [{ id }]` esperado pela API.
 
-**Cancelar um pedido de assinatura.** A Assinafy não tem endpoint de cancelamento do lado do
-workspace. Para interromper um pedido pendente, apague o documento (quando o status permitir) ou
-peça que o signatário recuse:
+**Cancelar um pedido de assinatura.** Cancele o documento para interromper um pedido pendente e
+mantê-lo, apague-o para também removê-lo, ou peça que o signatário recuse:
 
 ```ts
-await client.documents.delete(documentId);                                       // lado do workspace (envelope: envelopes.cancel)
+await client.documents.cancel(documentId);                                       // lado do workspace, mantém o documento (envelope: envelopes.cancel)
+await client.documents.delete(documentId);                                       // cancela um documento pendente e depois o apaga
 await client.signerDocuments.decline(documentId, assignmentId, accessCode, 'Não é mais necessário'); // lado do signatário
 ```
 
@@ -1141,7 +1158,7 @@ nem encaminhe fora do fluxo de assinatura.
 `DigitalCertificate` exige `method: 'virtual'`, o recurso **Certificado Digital** na conta (planos
 Standard e Pro), CPF ou CNPJ em `government_id` do signatário, e exatamente **um signatário por
 certificado naquele passo de assinatura**. A estimativa recebe o mesmo `step` da criação: com dois
-ou mais signatários com certificado, dê a cada um o seu passo nas duas chamadas. O preço depende do workspace e do ambiente; consulte `estimateCost()` e envie
+ou mais signatários com certificado, dê a cada um o seu passo nas duas chamadas. O preço depende do workspace; consulte `estimateCost()` e envie
 o `total_credits` retornado como `max_total_credits` ao criar a solicitação. O fluxo por certificado conclui o item virtual do signatário; ele não consegue
 enviar campos posicionados pelo endpoint comum de assinatura `collect`.
 
@@ -1191,8 +1208,7 @@ POST /v1/signers/certificate/start     → data.token   (token da operação Web
 POST /v1/signers/certificate/complete  → data.signerName
 ```
 
-> Essas duas rotas são extensões implantadas **somente em produção**: o sandbox não as expõe e elas
-> não constam do documento OpenAPI publicado.
+> Essas duas rotas não constam do documento OpenAPI publicado.
 
 Concluído o fluxo, `documents.download(documentId, 'pades')` devolve o artefato PAdES qualificado.
 
@@ -1278,7 +1294,7 @@ const { url, expires_at } = await client.embed.createSession(documentId, assignm
 cinco rotas de gestão de templates — `create`, `get`, `update`, `delete` e `downloadPage` — ausentes
 daquele documento; veja as
 [notas de compatibilidade](COMPATIBILITY.md#template-management-extensions). A caixa do status
-de template varia por deploy; normalize com `template.status.toLowerCase()` antes de comparar.
+de template pode variar; normalize com `template.status.toLowerCase()` antes de comparar.
 
 ```ts
 // Cria um template enviando um PDF (multipart). O template começa enviado e
@@ -1361,15 +1377,13 @@ await client.tags.delete(tag.id, { force: true });        // desanexa de tudo e 
 Anexe/desanexe tags em um documento específico com `client.documents.listTags / replaceTags /
 addTags / detachTag` (veja [Documentos](#documentos)).
 
-O contrato publicado usa IDs para anexar tags. Sandboxes antigos interpretam
-essas strings como nomes e criam tags com o ID como nome; nesses ambientes,
-envie nomes existentes intencionalmente. Veja a [compatibilidade de tags](COMPATIBILITY.md#document-tags).
+O contrato publicado usa IDs para anexar tags: crie ou liste a tag antes e envie o ID dela. Veja a
+[compatibilidade de tags](COMPATIBILITY.md#document-tags).
 
 ### Workspaces
 
-Os schemas oficiais de criação/atualização definem `name` e `notification_sender_type`. O sandbox
-também aceita os campos de cor abaixo; eles ficam mantidos como extensão de compatibilidade
-documentada.
+Os schemas oficiais de criação/atualização definem `name` e `notification_sender_type`. Os campos
+de cor abaixo ficam mantidos como extensão de compatibilidade documentada.
 
 ```ts
 // As cores são hex de 6 caracteres SEM '#' inicial (ao contrário das tags, que o removem).
@@ -1451,40 +1465,6 @@ await client.fields.validateMultiple(
 await client.fields.listTypes();
 ```
 
-### Autenticação / gestão de chaves de API
-
-A maioria das integrações de servidor deve usar `X-Api-Key` diretamente. Use estes endpoints quando
-precisar abrir uma sessão para uma pessoa. Para apps conectados por terceiros, use
-[Aplicações OAuth](#aplicações-oauth).
-
-```ts
-// OAuth de navegador (rota de compatibilidade): redirecione o usuário para esta URL.
-// O helper de callback devolve a URL de retorno da Assinafy para configurar o
-// provedor; nenhum dos dois segue o redirecionamento.
-const inicioOauth = client.auth.getSocialLoginUrl('google');
-const callbackOauth = client.auth.getSocialLoginCallbackUrl();
-
-let sessao = await client.auth.login('eu@exemplo.com.br', 'senha');
-// Com autenticação em dois fatores ativa, o login devolve `mfa_token`; troque-o
-// em até 5 minutos pelo código do app autenticador ou por um código de recuperação.
-if (sessao.mfa_token) {
-  sessao = await client.auth.verifyMfa(sessao.mfa_token, '123456');
-}
-const { access_token, user, accounts } = sessao;
-await client.auth.socialLogin({ provider: 'google', token: 'google-id-token', has_accepted_terms: true });
-await client.auth.linkSocialLogin({ provider: 'google', token: 'google-id-token' });
-
-// Chave de API pessoal
-await client.auth.createApiKey('senha-atual');
-await client.auth.getApiKey();                     // → { api_key: '****...nBNr' } ou null
-await client.auth.deleteApiKey();
-
-// Ciclo de vida da senha
-await client.auth.changePassword({ email, password: 'atual', new_password: 'nova' });
-await client.auth.requestPasswordReset('eu@exemplo.com.br');
-await client.auth.resetPassword({ email, token: 'tk', new_password: 'nova' });
-```
-
 ### Usuário autenticado
 
 ```ts
@@ -1515,27 +1495,6 @@ await client.users.updateNotificationPreferences({
 const push = await client.users.getPushPreferences(); // todas as chaves, padrão true
 await client.users.updatePushPreferences({ SignerViewed: false });
 ```
-
-#### Autenticação em dois fatores
-
-Disponível em produção. O segredo TOTP e os códigos de recuperação aparecem uma única vez.
-
-```ts
-const inscricao = await client.users.startTotpEnrollment('Meu celular');
-// → { id, secret, provisioning_uri } — mostre provisioning_uri como QR code
-const { recovery_codes } = await client.users.confirmTotpEnrollment({
-  id: inscricao.id,
-  code: '123456', // código atual do novo dispositivo
-});
-// A partir daqui todo login exige o segundo fator.
-
-const { methods, recovery_codes_remaining } = await client.users.getMfa();
-await client.users.regenerateRecoveryCodes({ password: 'senha-atual' }); // ou { code }
-await client.users.deleteMfaMethod(methods[0]!.id, { code: '123456' });   // → { is_mfa_enabled }
-```
-
-Trocar um autenticador já confirmado exige também `password` ou `reauth_code` em
-`confirmTotpEnrollment()`; a primeira inscrição não exige.
 
 ### Webhooks
 
@@ -1653,6 +1612,8 @@ Os valores por evento são:
 | `document_ready` | `Account` | `Document` | — |
 | `document_processing_failed` | `Account` | `Document` | `error_message` |
 | `signature_requested` | `User` | `Document` | `signer_email`, `signer_full_name` ou `signer_whatsapp_phone_number`, conforme o canal |
+| `signature_reminder_sent` | `Document` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` |
+| `signature_request_delivery_failed` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`whatsapp`) |
 | `signer_created` | `User` | `Signer` | `signer_full_name` |
 | `signer_email_verified` | `Signer` | `Document` | `signer_email` |
 | `signer_whatsapp_verified` | `Signer` | `Document` | `signer_whatsapp_phone_number` |
@@ -1666,6 +1627,8 @@ Os valores por evento são:
 | `signer_signed_document` | `Signer` | `Document` | `signer_full_name` |
 | `signer_rejected_document` | `Signer` | `Document` | `signer_full_name` |
 | `user_rejected_document` | `User` | `Document` | `user_name` |
+| `document_expiring` | `Document` | `Document` | — |
+| `document_expired` | `Document` | `Document` | — |
 | `template_created` | `User` | `Template` | — |
 | `template_processed` | `User` | `Template` | — |
 | `template_processing_failed` | `Account` | `Template` | `error_message` |
@@ -1675,6 +1638,13 @@ futura e só confirme o recebimento depois de um processamento durável e idempo
 não-`2xx`, timeouts e falhas de conexão contam como entregas falhas. `assignment_created` e
 `document_metadata_ready` não têm ordem garantida. Para entidades de conta, a Assinafy remove a
 propriedade `integration` antes de entregar.
+
+`signature_reminder_sent` acompanha `signature_requested` a cada lembrete enviado.
+`signature_request_delivery_failed` informa um convite ou lembrete por WhatsApp que não pôde ser
+entregue. `document_expiring` dispara uma vez por prazo, quando faltam menos de 24 horas e os
+signatários pendentes foram avisados; `document_expired` dispara quando o prazo passou e o status
+virou `expired`. Lembretes e os dois eventos de prazo trazem o próprio documento como `subject`.
+Assine esses eventos explicitamente; o conjunto padrão não os inclui.
 
 ### Verificação de webhooks
 
@@ -1739,7 +1709,7 @@ await client.signerDocuments.download(signerId, documentId, 'original', accessCo
 await client.signerDocuments.confirmData(documentId, accessCode, {
   email: 'eu@exemplo.com.br',
   has_accepted_terms: true,
-}); // null em produção
+}); // null (a API responde data: [])
 // Como alternativa, aceite os termos separadamente antes de getAssignment():
 // await client.signerDocuments.acceptTerms(accessCode); // { full_name, email, has_accepted_terms }
 
@@ -1774,6 +1744,8 @@ await client.signerDocuments.declineMultiple(['doc-1'], 'Condições desfavoráv
 `sign()` também exige que signatários virtuais já tenham confirmado os dados, mas assignments
 virtuais normalmente devem usar `signMultiple()`. Signatários por certificado não podem usar
 `sign()`; veja [Ramos pagos de assinatura](#ramos-pagos-de-assinatura).
+Um signatário que já assinou e chama `sign()` de novo recebe `200` com o assignment atual, mesmo
+depois que essa assinatura encerrou o documento; repetir após perder a resposta é seguro.
 
 ## Helper de alto nível
 
@@ -1803,11 +1775,11 @@ resultado.signer_ids; // string[]
 
 `waitForReady: false` pula a espera pós-assignment e devolve a resposta inicial do upload. Com o
 padrão `true`, o helper cria o assignment primeiro e só então espera os detalhes atuais do
-documento. Produção e sandbox permitem assignments virtuais em `uploaded` e `metadata_processing` e
-os promovem automaticamente; só assignments `collect` exigem páginas renderizadas. Todos os
+documento. A API permite assignments virtuais em `uploaded` e `metadata_processing` e
+os promove automaticamente; só assignments `collect` exigem páginas renderizadas. Todos os
 signatários acima usam o canal de e-mail padrão. Um signatário só com telefone seleciona o ramo pago
 de WhatsApp descrito antes. `copyReceivers` aceita IDs de signatários existentes, não endereços de
-e-mail; confira o assignment devolvido antes de considerar uma cópia registrada.
+e-mail; eles recebem uma cópia do documento assinado.
 
 O helper não é transacional. Um erro depois do assignment inclui `documentId`, `assignmentId` e
 `signerIds` criados no `context` do erro (e em `ValidationError.errors` para timeouts); inspecione
@@ -1816,7 +1788,7 @@ esses IDs antes de decidir se repete o fluxo.
 ## Erros
 
 Os métodos HTTP rejeitam com uma subclasse de `AssinafyError`. Helpers síncronos como
-`getSocialLoginUrl()` e `readAuthorizationCallback()` podem lançar antes de qualquer requisição.
+`oauth.readAuthorizationCallback()` podem lançar antes de qualquer requisição.
 
 | Classe | Quando | O que inspecionar |
 | --- | --- | --- |
@@ -1855,19 +1827,29 @@ try {
 exportado como `parseWwwAuthenticate()`, para quem precisa ler o cabeçalho `WWW-Authenticate` de
 respostas recebidas fora do SDK.
 
-## Ambientes
+Além dos códigos citados em cada seção, estas recusas trazem `ApiError.code`:
 
-| | |
-| --- | --- |
-| Produção | `https://api.assinafy.com.br/v1` |
-| Sandbox | `https://sandbox.assinafy.com.br/v1` |
+| `err.code` | Status | Quando |
+| --- | --- | --- |
+| `FreePlanSignerLimit` | `403` | Um workspace gratuito pede mais de três signatários ao criar ou orçar assignment, envelope, documento por template ou agendamento |
+| `DocumentClosed` | `409` | O documento foi encerrado e não reabre; não repita |
+| `EmailVerificationRequired`, `WhatsappVerificationRequired`, `IdentityVerificationRequired`, `TermsNotAccepted` | `400` | Uma rota do signatário exige essa etapa antes |
+| `SignatureImageInvalid`, `SignatureImageBlank` | `400` | Envio da assinatura: o arquivo não é PNG nem JPEG, ou a imagem está em branco |
+| `InvalidEmail` | `400` | Criação/atualização de signatário ou `confirmData()`: o endereço não pode receber mensagens |
+| `FreeWorkspaceLimit` | `403` | Criação de um workspace adicional sem plano pago |
+| `FreePlanEmailLimit` | `429` | `scheduledSends.sendNow()` atingiu o limite diário de e-mails a signatários do plano gratuito; leia `Retry-After`. Nada é cobrado, o agendamento continua pendente e o SDK nunca o repete automaticamente |
 
-O sandbox tem servidor de autorização próprio em `https://auth-sandbox.assinafy.com.br`, com a tela
-de consentimento em `/oauth/authorize`. A descoberta está disponível e seleciona esse servidor
-automaticamente a partir do `baseUrl`:
+## Host da API
+
+A API fica em `https://api.assinafy.com.br/v1`, o padrão de `baseUrl`. A descoberta OAuth parte do
+`baseUrl` configurado: o documento do recurso protegido
+(`https://api.assinafy.com.br/.well-known/oauth-protected-resource`) indica o emissor, cujos
+metadados ficam em `https://auth.assinafy.com.br/.well-known/oauth-authorization-server`, com a
+tela de consentimento em `/oauth/authorize`. Descubra o emissor a partir da origem da API em vez
+de fixá-lo no código:
 
 ```ts
-const client = new AssinafyClient({ baseUrl: 'https://sandbox.assinafy.com.br/v1' });
+const client = new AssinafyClient({ baseUrl: 'https://api.assinafy.com.br/v1' });
 const metadados = await client.oauth.getAuthorizationServerMetadata();
 const requisicao = await client.oauth.createAuthorizationUrl({
   clientId: process.env.ASSINAFY_CLIENT_ID!,
@@ -1876,8 +1858,7 @@ const requisicao = await client.oauth.createAuthorizationUrl({
 });
 ```
 
-Cadastre o aplicativo no ambiente correspondente. Produção e sandbox têm emissores, client IDs,
-credenciais e workspaces próprios: mantenha cada conexão inteira no mesmo ambiente. Token,
+Mantenha juntos o emissor, o client ID, as credenciais, o workspace e o `baseUrl` de cada conexão. Token,
 revogação e userinfo usam o `baseUrl` configurado. Para testar localmente, exponha somente o
 callback por um túnel HTTPS, registre a URL exata e revogue os tokens ao terminar. Veja
 [COMPATIBILITY.md](COMPATIBILITY.md).
@@ -1900,7 +1881,7 @@ bun run verify       # portão completo de release local
 
 - **[README.en.md](README.en.md)** — a mesma referência completa, em inglês
 - [API_COVERAGE.md](API_COVERAGE.md) — mapa de operações
-- [COMPATIBILITY.md](COMPATIBILITY.md) — variações de requisição e resposta por deploy
+- [COMPATIBILITY.md](COMPATIBILITY.md) — variações de requisição e resposta
 - [RELEASING.md](RELEASING.md) — processo de publicação
 - [Documentação da API](https://api.assinafy.com.br/v1/docs)
 

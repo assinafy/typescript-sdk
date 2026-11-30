@@ -58,6 +58,10 @@ type TokenEndpointAuthOptions = {
  * 1. {@link OAuthResource.createAuthorizationUrl} — mint PKCE + `state`, build
  *    the consent URL, store the returned request in the user's session.
  * 2. Redirect the browser there; the user picks **one** workspace and approves.
+ *    A user without an Assinafy account signs up in the Assinafy web app first
+ *    (signup is not an API call: a captcha protects it), then is sent to the
+ *    authorization URL again. Mobile apps open both in the system browser
+ *    (`ASWebAuthenticationSession`, Custom Tabs), never an embedded web view.
  * 3. {@link OAuthResource.readAuthorizationCallback} — check `state` and `iss`
  *    on your redirect URI, and surface a declined consent as an
  *    {@link OAuthError}.
@@ -255,15 +259,16 @@ export class OAuthResource extends BaseResource {
      * @param options.resource - RFC 8707 resource indicator. Defaults to this
      * API's origin; pass `null` to omit it. It must match the value sent to the
      * token endpoint, or the exchange fails with `invalid_target`.
-     * @param options.state - Supply your own CSRF value instead of a generated
-     * one. Must be unique per attempt.
+     * @param options.state - Supply your own CSRF value (at most 2048
+     * characters) instead of a generated one. Must be unique per attempt.
      * @param options.codeVerifier - Supply your own RFC 7636 verifier (43–128
      * characters from `A-Z a-z 0-9 - . _ ~`) instead of a generated one.
-     * @param options.nonce - OIDC nonce echoed in the `id_token`. Generated
-     * automatically when `openid` is requested; pass a string to set it or
-     * `null` to omit it.
-     * @param options.prompt - Forwarded as the OIDC `prompt` parameter, e.g.
-     * `'consent'` to force the approval screen again.
+     * @param options.nonce - OIDC nonce echoed in the `id_token`, at most 255
+     * characters. Generated automatically when `openid` is requested; pass a
+     * string to set it or `null` to omit it.
+     * @param options.prompt - Forwarded as the OIDC `prompt` parameter. The
+     * authorization server honours only `'login'`, and only from Assinafy's own
+     * applications; for any other client it is ignored.
      * @returns The request to store and redirect with:
      * ```jsonc
      * {
@@ -317,10 +322,13 @@ export class OAuthResource extends BaseResource {
         assertHttpsUrl(endpoint, 'authorizationEndpoint');
         assertHttpsUrl(issuer, 'issuer');
 
-        const codeVerifier = options.codeVerifier ?? createCodeVerifier();
+        // RFC 7636: 32 random bytes render as a 43-character verifier.
+        const codeVerifier = options.codeVerifier ?? createRandomValue(32);
         assertCodeVerifier(codeVerifier);
         const state = options.state ?? createRandomValue(16);
-        assertNonEmptyString(state, 'state');
+        // Longer values make the authorization server fail on its own page,
+        // stranding the user there instead of returning to the application.
+        assertBoundedString(state, 'state', 2048);
 
         const url = new URL(endpoint);
         url.searchParams.set('response_type', 'code');
@@ -341,7 +349,7 @@ export class OAuthResource extends BaseResource {
             : options.nonce !== null;
         const nonce = wantsNonce ? (options.nonce ?? createRandomValue(16)) : undefined;
         if (nonce !== undefined) {
-            assertNonEmptyString(nonce, 'nonce');
+            assertBoundedString(nonce, 'nonce', 255);
             url.searchParams.set('nonce', nonce);
         }
         if (options.prompt !== undefined) {
@@ -383,7 +391,7 @@ export class OAuthResource extends BaseResource {
      * @param expected - The stored {@link IOAuthAuthorizationRequest} (or any
      * object carrying its `state` and `issuer`). Without `issuer`, `iss` must
      * equal `https://auth.assinafy.com.br`; pass the stored one for any other
-     * authorization server, such as the sandbox's.
+     * authorization server.
      * @returns The validated response:
      * ```jsonc
      * {
@@ -589,8 +597,10 @@ export class OAuthResource extends BaseResource {
      * @throws {ValidationError} If an argument is missing, or a `2xx` response
      * carries no `access_token`.
      * @throws {OAuthError} `invalid_grant` when the refresh token was already
-     * used, expired, or the user reconnected with different permissions — ask
-     * the user to reconnect. `invalid_client` for bad client credentials.
+     * used or expired, the user revoked the application, reset their password
+     * (a reset revokes every connected application), reconnected with
+     * different permissions, or the grant no longer includes `offline_access`
+     * — ask the user to reconnect. `invalid_client` for bad client credentials.
      * @throws {ApiError} `429` when the caller's IP is rate limited (not retried
      * automatically: a replayed refresh token ends the connection).
      *
@@ -701,8 +711,9 @@ export class OAuthResource extends BaseResource {
      * `email`/`email_verified` require `email`. Per OIDC Core §5.3.2 the
      * response is a flat claims object, not this API's usual envelope.
      *
-     * @param accessToken - Token to introspect. Omit to use the credential the
-     * client was constructed with (`token` or `apiKey`).
+     * @param accessToken - Token to introspect. Omit only when the client's
+     * `token` is an OAuth access token with `openid`; an API key answers
+     * `403`.
      * @returns The claims the granted scopes allow:
      * ```jsonc
      * {
@@ -830,9 +841,9 @@ function formBody(fields: Record<string, string | undefined>): URLSearchParams {
     return new URLSearchParams(cleanParams(fields) as Record<string, string>);
 }
 
-/** RFC 7636 verifier: 32 random bytes rendered as 43 base64url characters. */
-function createCodeVerifier(): string {
-    return randomBytes(32).toString('base64url');
+function assertBoundedString(value: unknown, name: string, max: number): void {
+    assertNonEmptyString(value, name);
+    if ((value as string).length > max) throw new ValidationError(`${name} must be at most ${max} characters`);
 }
 
 /** Random base64url value used for `state` and `nonce`. */

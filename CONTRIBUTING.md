@@ -13,7 +13,7 @@ Use the versions exercised by automation:
 | --- | --- |
 | Bun 1.4.4 | Package manager, test runner, and primary development runtime |
 | Node.js 22 | Minimum supported Node.js major |
-| Node.js 24 | GitLab build runtime and maintenance LTS compatibility target |
+| Node.js 24 | CI build runtime and maintenance LTS compatibility target |
 | Node.js 26 | GitHub build and release runtime (active LTS) |
 
 Install from the committed Bun lockfile:
@@ -32,7 +32,7 @@ its `tsc` binary for the canonical typecheck gate.
 
 ## Required checks
 
-Run the complete local gate before opening a merge request:
+Run the complete local gate before opening a pull request:
 
 ```sh
 bun run verify
@@ -56,12 +56,10 @@ Run `bun run audit:api` when an API resource, request, response, or endpoint is
 changed. It reads the public specification and therefore requires network
 access.
 
-GitLab is the canonical repository. Its pipeline runs the verification gates
-before changes are mirrored to GitHub. The GitHub workflow repeats the gates
-and exercises the packed SDK with Node 22, 24, and 26 using both CJS and ESM.
-Treat GitHub pull requests, including Dependabot updates, as advisory: apply
-reviewed changes through a GitLab merge request and let the mirror synchronize
-them. Do not merge directly into the GitHub mirror.
+CI runs the verification gates on every pull request and exercises the packed
+SDK with Node 22, 24, and 26 using both CJS and ESM. Apply every change,
+including dependency updates, through a reviewed pull request; do not push
+directly to the default branch.
 
 ## Change guidelines
 
@@ -89,12 +87,13 @@ contributor's uncommitted work.
 Unit tests are the default. Live tests use local, gitignored `scripts/` utilities
 that maintainers supply separately; they are absent from a clean checkout.
 The required `scripts/node-consumer-smoke.mjs` CI runner remains tracked.
-Use a dedicated account with short-lived credentials:
+Use a dedicated, disposable test workspace with short-lived credentials and
+never real customer data:
 
 ```sh
 ASSINAFY_API_KEY='...' \
 ASSINAFY_ACCOUNT_ID='...' \
-ASSINAFY_BASE_URL='https://sandbox.assinafy.com.br/v1' \
+ASSINAFY_BASE_URL='<API URL of a dedicated test workspace>' \
 bun scripts/live-smoke.ts
 ```
 
@@ -104,7 +103,7 @@ PDF/PNG fixtures and two controlled notification recipients:
 ```sh
 ASSINAFY_API_KEY='...' \
 ASSINAFY_ACCOUNT_ID='...' \
-ASSINAFY_BASE_URL='https://sandbox.assinafy.com.br/v1' \
+ASSINAFY_BASE_URL='<API URL of a dedicated test workspace>' \
 ASSINAFY_TEST_EMAIL_PRIMARY='first@example.com' \
 ASSINAFY_TEST_EMAIL_SECONDARY='second@example.com' \
 bun scripts/live-smoke.ts --all --confirm-production
@@ -127,9 +126,9 @@ or commit API keys, access codes, account identifiers, documents, recipient
 addresses, or response payloads containing personal data. Rotate any test
 credential that is exposed.
 
-## Merge requests
+## Pull requests
 
 Describe the API operations affected, compatibility decisions, tests run, and
 whether live verification was performed. Include sanitized failure details
 when a live behavior differs from the published contract. Security reports must
-follow [SECURITY.md](SECURITY.md), not a public issue or merge request.
+follow [SECURITY.md](SECURITY.md), not a public issue or pull request.

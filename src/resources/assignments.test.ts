@@ -31,8 +31,9 @@ describe('assignment capacities and notification history', () => {
         const resource = new AssignmentResource(http);
         expect(await resource.getSignerCapacities('doc/1')).toEqual(response);
         expect(await resource.getNotificationHistory('doc/1')).toEqual(response);
-        expect(calls.map(({ url }) => url)).toEqual([
-            '/documents/doc%2F1/signer-capacities', '/documents/doc%2F1/notification-history',
+        expect(calls).toEqual([
+            { method: 'GET', url: '/documents/doc%2F1/signer-capacities', config: undefined },
+            { method: 'GET', url: '/documents/doc%2F1/notification-history', config: undefined },
         ]);
         await expect(resource.getSignerCapacities('')).rejects.toBeInstanceOf(ValidationError);
         await expect(resource.getNotificationHistory('..')).rejects.toBeInstanceOf(ValidationError);
@@ -369,9 +370,11 @@ describe('buildAssignmentPayload', () => {
                 signers: [{ id: 'a', notification_methods: ['SMS' as never] }],
             }),
         ).toThrow(ValidationError);
-        expect(() =>
-            buildAssignmentPayload({ signers: ['a'], copy_receivers: [''] }),
-        ).toThrow(ValidationError);
+        for (const copy_receivers of [[''], [' '], 'c', [1], null]) {
+            expect(() =>
+                buildAssignmentPayload({ signers: ['a'], copy_receivers: copy_receivers as never }),
+            ).toThrow(ValidationError);
+        }
         expect(() =>
             buildAssignmentPayload({ signers: ['a'], message: 42 as never }),
         ).toThrow(ValidationError);
@@ -445,7 +448,9 @@ describe('buildAssignmentPayload', () => {
         });
         expect(body['message']).toBe('hi');
         expect(body['expires_at']).toBe('2027-12-31');
-        expect(body['copy_receivers']).toEqual(['c']);
+        // The API reads only `copy_receiver_ids`; `copy_receivers` would be dropped.
+        expect(body['copy_receiver_ids']).toEqual(['c']);
+        expect('copy_receivers' in body).toBe(false);
     });
 
     test('omits undefined optional fields', () => {
@@ -485,12 +490,13 @@ describe('AssignmentResource', () => {
         };
 
         const resource = new AssignmentResource(axiosMock, 'acc', logger);
-        const result = await resource.create('doc-1', { signers: ['s1', 's2'] });
+        const result = await resource.create('doc-1', { signers: ['s1', 's2'], copy_receivers: ['c1'] });
 
         expect(capturedUrl).toBe('/documents/doc-1/assignments');
         expect(capturedBody).toEqual({
             method: 'virtual',
             signers: [{ id: 's1' }, { id: 's2' }],
+            copy_receiver_ids: ['c1'],
         });
         expect(result).toEqual({ id: 'assignment-1' } as never);
         expect(logContext).toEqual({ signerCount: 2 });
@@ -507,23 +513,18 @@ describe('AssignmentResource', () => {
     });
 
     test('estimateCost accepts signer descriptors without ids', async () => {
-        let capturedBody: unknown;
-        const axiosMock = {
-            post: async (_url: string, body: unknown) => {
-                capturedBody = body;
-                return { status: 200, data: { status: 200, data: { total_credits: 0.45 } } };
-            },
-        } as unknown as AxiosInstance;
-
-        const resource = new AssignmentResource(axiosMock, 'acc');
-        await resource.estimateCost('doc-1', {
+        const { http, calls } = recordingHttp({ total_credits: 0.45 });
+        const resource = new AssignmentResource(http, 'acc');
+        await resource.estimateCost('doc/1', {
             signers: [{ verification_method: 'Whatsapp' }],
         });
 
-        expect(capturedBody).toEqual({
-            method: 'virtual',
-            signers: [{ verification_method: 'Whatsapp' }],
-        });
+        expect(calls).toEqual([{
+            method: 'POST',
+            url: '/documents/doc%2F1/assignments/estimate-cost',
+            body: { method: 'virtual', signers: [{ verification_method: 'Whatsapp' }] },
+            config: undefined,
+        }]);
     });
 
     test('estimateCost sends signers alongside collect entries', async () => {
@@ -617,11 +618,15 @@ describe('AssignmentResource', () => {
             credit_balance: 0,
             has_sufficient_credits: true,
         };
-        const axiosMock = {
-            post: async () => ({ status: 200, data: { status: 200, data: estimate } }),
-        } as unknown as AxiosInstance;
-        const resource = new AssignmentResource(axiosMock, 'acc');
-        const result = await resource.estimateResendCost('doc-1', 'asg-1', 's1');
+        const { http, calls } = recordingHttp(estimate);
+        const resource = new AssignmentResource(http, 'acc');
+        const result = await resource.estimateResendCost('doc/1', 'asg?1', 's#1');
+        expect(calls).toEqual([{
+            method: 'POST',
+            url: '/documents/doc%2F1/assignments/asg%3F1/signers/s%231/estimate-resend-cost',
+            body: undefined,
+            config: undefined,
+        }]);
         expect('total' in result).toBe(true);
         if (!('total' in result)) throw new Error('Expected the legacy resend-cost shape');
         expect(result.total).toBe(0);

@@ -1,9 +1,8 @@
 # Releasing
 
-GitLab is the canonical repository and push-mirrors branches and tags to
-GitHub. Publishing is performed by `.github/workflows/release.yml` when GitHub
-receives a tag matching `v*`; a mirrored tag does not create a GitHub `release`
-event, so the workflow creates the GitHub Release page after both registries
+To release, push a `v*` tag matching `package.json` on `main`. The release
+workflow (`.github/workflows/release.yml`) verifies, packs once, publishes to
+npm and GitHub Packages, and creates the GitHub Release after both registries
 accept the package.
 
 ## Release support matrix
@@ -12,11 +11,11 @@ accept the package.
 | --- | --- |
 | Bun 1.4.4 | Locked install, tests, build, contract checks, and packaging |
 | Node.js 22 | Minimum supported consumer runtime |
-| Node.js 24 LTS | GitLab verification and consumer compatibility |
+| Node.js 24 LTS | CI verification and consumer compatibility |
 | Node.js 26 LTS | GitHub packaging, registry publishing and consumer compatibility |
 
-Keep this table, `package.json`, GitLab CI, and the GitHub workflows synchronized
-when changing runtime support.
+Keep this table, `package.json`, and the CI workflows synchronized when
+changing runtime support.
 
 ## One-time registry setup
 
@@ -48,19 +47,16 @@ The `publish-gh` job uses the workflow-scoped `GITHUB_TOKEN` with
 the `@assinafy` scope and that the package remains linked to this repository.
 No separate personal access token should be stored.
 
-### Mirror and tag protection
+### Tag protection
 
-The GitLab push mirror must include tags and be able to update the GitHub
-repository. Protect `v*` tags in GitLab so only release maintainers can create
-them, and add a GitHub tag ruleset that restricts creating, updating, and
-deleting the same pattern to the mirror/release maintainers. Protect the GitHub
-`release` environment with required reviewers and a deployment tag rule for
-`v*`. GitHub Actions must be enabled on the mirror.
+Add a GitHub tag ruleset that restricts creating, updating, and deleting `v*`
+tags to release maintainers. Protect the GitHub `release` environment with
+required reviewers and a deployment tag rule for `v*`. GitHub Actions must be
+enabled on the repository.
 
 ## Preparing a release
 
-1. Merge the complete change through GitLab and confirm both GitLab and mirrored
-   GitHub CI are green.
+1. Merge the complete change to `main` and confirm CI is green.
 2. Choose the semantic version and update `package.json`. Keep the tag exactly
    `v<package-version>`; the workflow rejects a mismatch.
 3. Update `CHANGELOG.md`, API coverage, compatibility notes, and public examples
@@ -74,7 +70,8 @@ deleting the same pattern to the mirror/release maintainers. Protect the GitHub
    bun run audit:api
    ```
 
-5. For API changes, run the local sandbox smoke utility against a dedicated account.
+5. For API changes, run the local live smoke utility against a dedicated,
+   disposable test workspace that holds no customer data.
    The gitignored live-test utilities are supplied separately by maintainers;
    the required `scripts/node-consumer-smoke.mjs` CI runner remains tracked.
    Start read-only:
@@ -82,7 +79,7 @@ deleting the same pattern to the mirror/release maintainers. Protect the GitHub
    ```sh
    ASSINAFY_API_KEY='...' \
    ASSINAFY_ACCOUNT_ID='...' \
-   ASSINAFY_BASE_URL='https://sandbox.assinafy.com.br/v1' \
+   ASSINAFY_BASE_URL='<API URL of a dedicated test workspace>' \
    bun scripts/live-smoke.ts
    ```
 
@@ -91,24 +88,24 @@ deleting the same pattern to the mirror/release maintainers. Protect the GitHub
    ```sh
    ASSINAFY_API_KEY='...' \
    ASSINAFY_ACCOUNT_ID='...' \
-   ASSINAFY_BASE_URL='https://sandbox.assinafy.com.br/v1' \
+   ASSINAFY_BASE_URL='<API URL of a dedicated test workspace>' \
    ASSINAFY_TEST_EMAIL_PRIMARY='first@example.com' \
    ASSINAFY_TEST_EMAIL_SECONDARY='second@example.com' \
    bun scripts/live-smoke.ts --all --confirm-production
    ```
 
    The suite creates and force-deletes a disposable workspace, but an
-   interrupted process can still leave fixtures behind; inspect the sandbox
-   before releasing. Treat every `FAIL` as a release blocker and review each
+   interrupted process can still leave fixtures behind; inspect the test
+   workspace before releasing. Treat every `FAIL` as a release blocker and review each
    `SKIP` to confirm its password, provider-token, signer-code/OTP, legal-action,
    final-artifact, or webhook-receiver prerequisite was intentionally absent.
-   Never use production credentials or uncontrolled recipients.
+   Never use a customer workspace's credentials, real customer data, or
+   uncontrolled recipients.
 
-6. Commit the version and release notes, merge them to the canonical default
-   branch, then create a signed or annotated `v<version>` tag on that exact
-   commit and push the tag to GitLab.
-7. Confirm that the tag reaches GitHub and starts the **Release** workflow. Do
-   not create or move a second tag to work around mirror delay.
+6. Commit the version and release notes, merge them to `main`, then create a
+   signed or annotated `v<version>` tag on that exact commit and push the tag.
+7. Confirm that the tag starts the **Release** workflow. Do not create or move
+   a second tag to work around a delay.
 
 ## What the workflow publishes
 

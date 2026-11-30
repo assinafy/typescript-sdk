@@ -36,6 +36,24 @@ describe('TagResource', () => {
         expect(params).toEqual({ search: 'contract' });
     });
 
+    test('list forwards page and per-page and keeps the array return', async () => {
+        const seen: Array<{ url: string; params: unknown }> = [];
+        const tag = { id: 't1', name: 'Contracts', color: null };
+        const ax = {
+            get: async (url: string, cfg: { params: unknown }) => {
+                seen.push({ url, params: cfg.params });
+                return { status: 200, data: { status: 200, data: [tag] }, headers: {} };
+            },
+        } as unknown as AxiosInstance;
+        const resource = new TagResource(ax, 'acc');
+        expect(await resource.list({ search: 'c', page: 2, 'per-page': 50 })).toEqual([tag] as never);
+        await resource.list();
+        expect(seen).toEqual([
+            { url: '/accounts/acc/tags', params: { search: 'c', page: 2, 'per-page': 50 } },
+            { url: '/accounts/acc/tags', params: {} },
+        ]);
+    });
+
     test('create requires a name', async () => {
         await expect(tags.create({ name: '' })).rejects.toThrow(ValidationError);
     });

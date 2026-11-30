@@ -172,9 +172,23 @@ export class ContractResource extends BaseResource {
      * `updated_at` previously read to reject concurrent changes with `409`.
      * OAuth tokens need `documents:write`; writes require a contract-tracking plan.
      *
+     * `status` follows the lifecycle. When the terms are created any status is
+     * accepted, so a contract that ended before it was tracked can be recorded:
+     * `expired` needs an `end_date` in the past, `terminated` needs an
+     * `end_date`. Afterwards the only change is `draft` to `active`; resending
+     * the current status is not a change. An active contract cannot return to
+     * `draft`, and an expired or terminated one is reopened with
+     * {@link ContractResource.renew}, not here.
+     *
+     * An amendment, renewal or termination link (a payload with
+     * `parent_document_id`, or a document already linked) carries only the
+     * terms it changes: `status`, `owner_id` and `external_references` are
+     * refused with `400` (`UnknownField`).
+     *
      * @param documentId - Document whose terms or amendment link will change.
      * @param payload - At least one contract attribute.
-     * @param payload.status - `draft`, `active`, `expired`, or `terminated`.
+     * @param payload.status - `draft` or `active`; `expired` or `terminated`
+     * only when the terms are created. Not accepted on an amendment link.
      * @param payload.counterparty_name - Counterparty name; null clears it.
      * @param payload.counterparty_taxpayer_id - CPF/CNPJ; null clears it.
      * @param payload.value - Non-negative contract value; null clears it.
@@ -213,7 +227,9 @@ export class ContractResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If the payload or an ID is malformed.
-     * @throws {ApiError} `400` for invalid terms (each in `fieldErrors`), `403`
+     * @throws {ApiError} `400` for invalid terms (each in `fieldErrors`, e.g.
+     * `StatusNotSettable`, `CannotReturnToDraft`, `ExpiredNeedsPastEndDate`,
+     * `TerminatedNeedsEndDate`, `UnknownField`), `403`
      * (`PlanRestricted`) when the plan does not include tracking, `404` for an
      * unknown document or a `parent_document_id` outside the workspace, `409`
      * (`ContractChanged`) after a concurrent change, or `500` on a server error.

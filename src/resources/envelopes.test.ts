@@ -200,6 +200,26 @@ describe('EnvelopeResource', () => {
         expect(calls).toHaveLength(0);
     });
 
+    test('forwards document expires_at as ISO text, Unix seconds or null, and refuses other values', async () => {
+        const { resource, calls } = mockHttp();
+        const accepted = ['2027-01-15', '2027-01-15T12:00:00', '2027-01-15T12:00:00-03:00', 1_800_000_000, 0, null];
+        for (const expires_at of accepted) {
+            await resource.addDocument('env-1', { id: 'd1', signer_ids: ['s1'], expires_at });
+        }
+        expect(calls.map((call) => call.body)).toEqual(accepted.map((expires_at) => ({
+            id: 'd1', method: 'virtual', signer_ids: ['s1'], expires_at,
+        })));
+        for (const expires_at of [-1, 1.5, NaN, Infinity, '', 'tomorrow', '2027-02-29', true, {}, []]) {
+            await expect(resource.addDocument('env-1', { id: 'd1', signer_ids: ['s1'], expires_at: expires_at as never }))
+                .rejects.toBeInstanceOf(ValidationError);
+            await expect(resource.create({
+                name: 'Kit', signers: [{ id: 's1' }],
+                documents: [{ id: 'd1', signer_ids: ['s1'], expires_at: expires_at as never }],
+            })).rejects.toBeInstanceOf(ValidationError);
+        }
+        expect(calls).toHaveLength(accepted.length);
+    });
+
     test('leaves envelope-structure rules to the API, forwarding step so the API refuses it', async () => {
         const { resource, calls } = mockHttp();
         await resource.estimateCost({

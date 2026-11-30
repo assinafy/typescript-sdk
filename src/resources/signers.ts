@@ -10,10 +10,9 @@ import { ApiError, ValidationError } from '../errors';
 import {
     cleanListParams,
     cleanParams,
-    isE164PhoneNumber,
+    isPhoneNumber,
     isEmail,
     MAX_LIST_PAGE_SIZE,
-    serializeJsonRecord,
 } from '../utils';
 import { BaseResource } from './base';
 
@@ -28,7 +27,7 @@ export class SignerResource extends BaseResource {
      * duplicate POST is answered by the API with `400 "Um signatário com este
      * e-mail já existe."`, which this method recovers from transparently).
      * A reused signer is returned unchanged; this method does not overwrite its
-     * existing name, phone, CPF, or metadata with the create payload.
+     * existing name, phone or CPF with the create payload.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -36,18 +35,16 @@ export class SignerResource extends BaseResource {
      *   "full_name": "Example Signer",
      *   "email": "signer@example.com",
      *   "whatsapp_phone_number": "+5548999990000",
-     *   "government_id": "390.533.447-05",
-     *   "metadata": {
-     *     "reference": "customer_example"
-     *   }
+     *   "government_id": "390.533.447-05"
      * }
      * ```
      *
      * @param payload - The signer to create. The official fields are required
-     * `full_name` plus optional `email`, E.164 `whatsapp_phone_number` and
+     * `full_name` plus optional `email`, `whatsapp_phone_number` (E.164, or Brazilian without `+`) and
      * `government_id` (CPF, or a CNPJ that may contain letters; the API strips
-     * formatting). `phone`, `cpf`, and `metadata` are compatibility extensions;
-     * the SDK normalizes the phone alias and strips non-digits from CPF.
+     * formatting). `phone` and `cpf` are compatibility extensions; the SDK
+     * normalizes the phone alias and strips non-digits from CPF. The deprecated
+     * `metadata` is not sent: the API neither stores nor returns it.
      * @param accountId - Override the client's default account ID.
      * @returns The created (or reused) signer. `government_id` comes back
      * normalized; `cpf` is **never echoed back**:
@@ -64,8 +61,9 @@ export class SignerResource extends BaseResource {
      * ```
      * @throws {ValidationError} If the name/contact values are malformed or no
      * account ID is available.
-     * @throws {ApiError} If the API rejects the request for a reason other than a
-     * recoverable duplicate email.
+     * @throws {ApiError} `400` with `code` `InvalidEmail` when the API finds the
+     * e-mail undeliverable, or `400` for another invalid field; a duplicate
+     * e-mail is not an error (the existing signer is returned).
      *
      * @example
      * ```ts
@@ -92,12 +90,12 @@ export class SignerResource extends BaseResource {
         if (payload.email) {
             const existing = await this.findByEmail(payload.email, id);
             if (existing) {
-                this.logger.info('Using existing signer', { email: payload.email });
+                this.logger.info('Using existing signer');
                 return existing;
             }
         }
 
-        this.logger.info('Creating signer', { email: payload.email });
+        this.logger.info('Creating signer');
         try {
             return await this.call('Failed to create signer', () =>
                 this.http.post(
@@ -106,22 +104,15 @@ export class SignerResource extends BaseResource {
                 ),
             );
         } catch (err) {
-            // Recover from the lost-race case: another caller created the same
-            // signer between the findByEmail above and this POST.
-            //
-            // This API answers a duplicate email with **400** ("Um signatário com
-            // este e-mail já existe."), not the 409 the status name would suggest,
-            // so 400 must be caught too — a 409-only guard never fires here. The
-            // lookup is what makes this safe: an unrelated 400 (malformed email,
-            // say) finds nothing and rethrows below.
-            const isDuplicateStatus =
-                err instanceof ApiError && (err.statusCode === 409 || err.statusCode === 400);
-            if (isDuplicateStatus && payload.email) {
+            // Lost race: another caller created the same signer between the
+            // lookup above and this POST. The API answers a duplicate e-mail with
+            // 400 ("Um signatário com este e-mail já existe."); the second lookup
+            // tells it apart from an unrelated 400, which finds nothing and is
+            // rethrown.
+            if (err instanceof ApiError && err.statusCode === 400 && payload.email) {
                 const duplicate = await this.findByEmail(payload.email, id);
                 if (duplicate) {
-                    this.logger.info('Signer already exists, using existing signer', {
-                        email: payload.email,
-                    });
+                    this.logger.info('Signer already exists, using existing signer');
                     return duplicate;
                 }
             }
@@ -235,9 +226,13 @@ export class SignerResource extends BaseResource {
      *   "has_accepted_terms": false
      * }
      * ```
-     * @throws {ValidationError} If `signerId` is missing or no account ID is available.
-     * @throws {ApiError} `400` if a verified contact channel is in use by an
-     * in-flight document; `404` if the signer does not exist.
+     * @throws {ValidationError} If `signerId` is missing, the payload changes no
+     * field or carries a malformed value, or no account ID is available.
+     * @throws {ApiError} `400` for an invalid field (`code` `InvalidEmail` for an
+     * undeliverable new e-mail) or when the change would replace an e-mail or
+     * WhatsApp number the signer verified on an in-flight document; `403` when a
+     * role, membership or OAuth scope refuses it; `404` if the signer does not
+     * exist.
      *
      * @example
      * ```ts
@@ -270,8 +265,8 @@ export class SignerResource extends BaseResource {
      * @param accountId - Override the client's default account ID.
      * @returns Nothing on success (resolves to `void`).
      * @throws {ValidationError} If `signerId` is missing or no account ID is available.
-     * @throws {ApiError} `404` if the signer does not exist; `400`/`409` if it
-     * still has active assignments.
+     * @throws {ApiError} `400` once the signer is on any document, whatever the
+     * document's status; `404` if the signer does not exist.
      *
      * @example
      * ```ts
@@ -368,13 +363,12 @@ export function validateCreateSignerPayload(payload: ICreateSignerPayload): void
         throw new ValidationError('Invalid email address', { email: payload.email });
     }
     validateOptionalPhone(phone);
-    if (payload.metadata !== undefined) serializeJsonRecord(payload.metadata, 'metadata');
     validateOptionalDigits(payload.cpf, 'cpf');
     validateOptionalDigits(payload.government_id, 'government_id');
 }
 
 /** Validate the fields supplied to a partial signer update. */
-export function validateUpdateSignerPayload(payload: IUpdateSignerPayload): void {
+function validateUpdateSignerPayload(payload: IUpdateSignerPayload): void {
     if (!payload || typeof payload !== 'object') {
         throw new ValidationError('Signer update payload is required');
     }
@@ -425,8 +419,8 @@ function validateOptionalDigits(value: string | undefined, field: 'cpf' | 'gover
 
 function validateOptionalPhone(value: string | undefined): void {
     if (value === undefined) return;
-    if (!isE164PhoneNumber(value)) {
-        throw new ValidationError('whatsapp_phone_number must use E.164 format');
+    if (!isPhoneNumber(value)) {
+        throw new ValidationError('whatsapp_phone_number must be a phone number');
     }
 }
 
@@ -446,10 +440,6 @@ function normaliseSignerPayload(
     // Sent as given: the API normalizes formatting itself, and a CNPJ may contain letters.
     if (payload.government_id) {
         normalised['government_id'] = payload.government_id.trim();
-    }
-
-    if ('metadata' in payload && payload.metadata !== undefined) {
-        normalised['metadata'] = payload.metadata;
     }
 
     return cleanParams(normalised);

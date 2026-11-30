@@ -176,10 +176,23 @@ describe('SignerDocumentsResource', () => {
         });
     });
 
-    test('sign requires entries', async () => {
-        const { http } = mockHttp();
+    test('sign POSTs an empty array for a virtual assignment', async () => {
+        const { http, calls } = mockHttp();
         const r = new SignerDocumentsResource(http);
-        await expect(r.sign('d', 'a', 'code', [])).rejects.toThrow(ValidationError);
+        await r.sign('d', 'a', 'code', []);
+        expect(calls).toEqual([{
+            method: 'POST',
+            url: '/documents/d/assignments/a',
+            body: [],
+            config: { params: { 'signer-access-code': 'code' } },
+        }]);
+    });
+
+    test('sign rejects a non-array entries value before requesting', async () => {
+        const { http, calls } = mockHttp();
+        const r = new SignerDocumentsResource(http);
+        await expect(r.sign('d', 'a', 'code', null as never)).rejects.toThrow(ValidationError);
+        expect(calls).toHaveLength(0);
     });
 
     test('decline requires reason', async () => {
@@ -241,7 +254,7 @@ describe('SignerDocumentsResource — signer-access-code query auth', () => {
 
     test('acceptTerms PUTs /signers/accept-terms with no body and the code as a query param', async () => {
         const { http, calls } = mockHttp();
-        // An acknowledgement without data (older deployments) resolves to null.
+        // An acknowledgement without data (older API versions) resolves to null.
         const result: IAcceptTermsResult | null = await new SignerDocumentsResource(http).acceptTerms('code-xyz');
         expect(calls[0]?.method).toBe('PUT');
         expect(calls[0]?.url).toBe('/signers/accept-terms');
@@ -286,7 +299,7 @@ describe('SignerDocumentsResource — signer-access-code query auth', () => {
         expect(result).toEqual(signerSelfResponse);
     });
 
-    test('self accepts the older sandbox response without signature-state flags', async () => {
+    test('self accepts the older response without signature-state flags', async () => {
         const http = {
             get: async () => ({ status: 200, data: { status: 200, data: signerResponse } }),
         } as unknown as AxiosInstance;
@@ -411,7 +424,7 @@ describe('SignerDocumentsResource — signer-access-code query auth', () => {
         const { http, calls } = mockHttp();
         const r = new SignerDocumentsResource(http);
         await expect(
-            r.uploadSignature('code-xyz', Buffer.from([1]), { contentType: ' ' }),
+            r.uploadSignature('code-xyz', Buffer.from([1]), { contentType: 'image/gif' } as never),
         ).rejects.toBeInstanceOf(ValidationError);
         await expect(
             r.uploadSignature('code-xyz', Buffer.from([1]), { contentType: 42 } as never),

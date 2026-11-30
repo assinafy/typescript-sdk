@@ -1,5 +1,5 @@
 import { AxiosError, type AxiosInstance, type AxiosResponse, type AxiosResponseHeaders } from 'axios';
-import { ApiError, AssinafyError, ValidationError } from '../errors';
+import { AssinafyError, ValidationError } from '../errors';
 import type { Logger, PaginatedResult, PaginationMeta } from '../types';
 import { createNoopLogger, createSafeLogger, handleAssinafyResponse, toSdkError } from '../utils';
 import { readHeader } from '../support/headers';
@@ -74,16 +74,6 @@ export abstract class BaseResource {
         }
     }
 
-    /** Like {@link call} but returns `null` when the API responds with 404. */
-    protected async callOptional<T>(label: string, request: RequestFn): Promise<T | null> {
-        try {
-            return await this.call<T>(label, request);
-        } catch (err) {
-            if (err instanceof ApiError && err.statusCode === 404) return null;
-            throw err;
-        }
-    }
-
     /** Execute an HTTP call that returns no body (DELETE / 204). */
     protected async callVoid(label: string, request: RequestFn): Promise<void> {
         try {
@@ -111,28 +101,29 @@ export abstract class BaseResource {
     }
 
     /**
-     * Upload a PDF as `multipart/form-data` and assert the API echoed an id.
+     * Upload a PDF, DOC, DOCX or ODT file as `multipart/form-data` and assert
+     * the API echoed an id.
      *
      * Shared by `documents.upload` and `templates.create`, which are the same
      * sequence over different paths: load → validate → build form → POST →
      * assert an id came back. Callers keep their own success logging.
      *
      * @param path - Account-scoped endpoint to POST to.
-     * @param source - The PDF, as a file path or in-memory buffer.
-     * @param formOptions - `name` (display name) and optional `metadata`.
+     * @param source - The file, as a file path or in-memory buffer.
+     * @param formOptions - `name` (display name).
      * @param labels - `errorLabel` for the request failure, `missingId` for a
      * `2xx` that returned no id.
      */
-    protected async uploadPdf<T extends { id?: string }>(
+    protected async uploadFile<T extends { id?: string }>(
         path: string,
         source: DocumentUploadSource,
-        formOptions: { name?: string; metadata?: Record<string, unknown> },
+        formOptions: { name?: string },
         labels: { errorLabel: string; missingId: string },
     ): Promise<T> {
         const { buffer, fileName } = await loadSource(source, { maxBytes: MAX_UPLOAD_BYTES });
         validateUpload(buffer, fileName);
 
-        this.logger.info('Uploading PDF', { path, fileName, size: buffer.byteLength });
+        this.logger.info('Uploading file', { path, fileName, size: buffer.byteLength });
 
         const form = buildUploadForm(buffer, fileName, formOptions);
         const result = await this.call<T>(labels.errorLabel, () =>

@@ -70,19 +70,6 @@ describe('SignerResource', () => {
         ).rejects.toThrow(ValidationError);
     });
 
-    test('rejects non-serializable metadata before requesting', async () => {
-        const circular: Record<string, unknown> = {};
-        circular['self'] = circular;
-
-        await expect(
-            signerResource.create({
-                full_name: 'Test',
-                email: 'test@example.com',
-                metadata: circular,
-            }),
-        ).rejects.toThrow(ValidationError);
-    });
-
     test('rejects a missing signer name before requesting', async () => {
         await expect(
             signerResource.create({ full_name: '   ', email: 'test@example.com' }),
@@ -204,17 +191,20 @@ describe('SignerResource', () => {
         expect(capturedUrl).toBe('/accounts/default-account/signers');
     });
 
-    test('list passes search via params', async () => {
+    test('list GETs the workspace signers with search in params', async () => {
+        let capturedUrl = '';
         let capturedParams: unknown;
         const trackingAxios = {
             ...mockAxios,
-            get: async (_url: string, config: { params: unknown }) => {
+            get: async (url: string, config: { params: unknown }) => {
+                capturedUrl = url;
                 capturedParams = config.params;
                 return { status: 200, data: { status: 200, data: [] }, headers: {} };
             },
         } as unknown as AxiosInstance;
         const resource = new SignerResource(trackingAxios, 'acc');
         await resource.list({ search: 'john@example.com' });
+        expect(capturedUrl).toBe('/accounts/acc/signers');
         expect(capturedParams).toEqual({ search: 'john@example.com' });
     });
 
@@ -339,7 +329,6 @@ describe('SignerResource', () => {
             full_name: 'Requested New Name',
             email: 'john@example.com',
             phone: '+5548999990000',
-            metadata: { source: 'new-request' },
         });
 
         expect(result.id).toBe('existing');
@@ -440,15 +429,6 @@ describe('SignerResource.create duplicate-email race recovery', () => {
         });
         expect(result.id).toBe('signer-existing');
         expect(h.lookups()).toBe(2);
-    });
-
-    test('still recovers from a 409, should the API ever use it', async () => {
-        const h = raceHarness(new ApiError('Conflict', 409, null));
-        const result = await new SignerResource(h.http, 'acc').create({
-            full_name: 'Ana Souza',
-            email: 'ana@example.com',
-        });
-        expect(result.id).toBe('signer-existing');
     });
 
     test('rethrows an unrelated 400 instead of swallowing it', async () => {
@@ -587,7 +567,7 @@ describe('SignerResource public request contracts', () => {
         expect(called).toBe(false);
     });
 
-    test('create preserves caller metadata in the wire payload', async () => {
+    test('create neither validates nor sends the deprecated metadata the API ignores', async () => {
         let body: unknown;
         const http = {
             post: async (_url: string, requestBody: unknown) => {
@@ -595,16 +575,17 @@ describe('SignerResource public request contracts', () => {
                 return { status: 200, data: { status: 200, data: { id: 'signer-1' } } };
             },
         } as unknown as AxiosInstance;
+        const circular: Record<string, unknown> = {};
+        circular['self'] = circular;
 
         await new SignerResource(http, 'acc').create({
             full_name: 'Metadata Signer',
             whatsapp_phone_number: '+5548999990000',
-            metadata: { customer_id: 'customer-1' },
-        });
+            metadata: circular,
+        } as never);
         expect(body).toEqual({
             full_name: 'Metadata Signer',
             whatsapp_phone_number: '+5548999990000',
-            metadata: { customer_id: 'customer-1' },
         });
     });
 });

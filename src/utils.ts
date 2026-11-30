@@ -235,18 +235,24 @@ export function assertEmail(value: unknown, label = 'email'): asserts value is s
     }
 }
 
-/** E.164 check for `whatsapp_phone_number`: `+` then 2–15 digits, no leading zero. */
-export function isE164PhoneNumber(value: unknown): value is string {
-    return typeof value === 'string' && /^\+[1-9]\d{1,14}$/u.test(value);
+/**
+ * Plausible `whatsapp_phone_number`: E.164 (`+5511999998888`) or a Brazilian
+ * number without `+` (`(11) 99999-8888`), as the API normalizes both. Only
+ * digits, spaces, `+`, `-`, `_` and parentheses, and 8 to 15 digits; the API
+ * decides whether the number exists.
+ */
+export function isPhoneNumber(value: unknown): value is string {
+    if (typeof value !== 'string' || !/^[\d\s()+_-]+$/u.test(value)) return false;
+    const digits = value.replaceAll(/\D/gu, '').length;
+    return digits >= 8 && digits <= 15;
 }
 
 /**
- * Observed page-size cap for document and signer lists on older deployments.
+ * Observed page-size cap for document and signer lists on older API versions.
  *
  * The API silently clamps `per-page` to this value rather than rejecting a
  * larger one, so a caller asking for 100 receives 50 and no error. Methods that
  * need "as many rows as one request can give" pin this instead of guessing.
- * Production document activities have a documented maximum of 100 instead.
  */
 export const MAX_LIST_PAGE_SIZE = 50;
 
@@ -287,21 +293,6 @@ export function assertDocumentArtifactName(
             'Artifact name must be original, certificated, certificate-page, pades, or bundle',
         );
     }
-}
-
-/** Validate and serialize a caller-supplied JSON object. */
-export function serializeJsonRecord(value: unknown, label: string): string {
-    assertRecord(value, label);
-    let serialized: string | undefined;
-    try {
-        serialized = JSON.stringify(value);
-    } catch {
-        throw new ValidationError(`${label} must be JSON-serializable`);
-    }
-    if (typeof serialized !== 'string' || !serialized.startsWith('{')) {
-        throw new ValidationError(`${label} must serialize to a JSON object`);
-    }
-    return serialized;
 }
 
 /** Require an RFC 3339 date-time such as `2027-12-31T23:59:00Z`. */
@@ -355,6 +346,28 @@ export function assertExpirationDate(value: unknown, label: string): asserts val
 }
 
 /**
+ * Validate a time the API reads as an ISO date/date-time or as Unix seconds
+ * (`send_at`, scheduled and envelope-document `expires_at`).
+ */
+export function assertTimestamp(value: unknown, label: string): void {
+    if (typeof value === 'number') {
+        if (!Number.isSafeInteger(value) || value < 0) {
+            throw new ValidationError(`${label} must be a non-negative Unix time in seconds`);
+        }
+    } else {
+        assertExpirationDate(value, label);
+    }
+}
+
+/** Require an array of non-empty ID strings and return a copy for the request body. */
+export function requireIdList(value: unknown, label: string): string[] {
+    if (!Array.isArray(value) || value.some((id) => typeof id !== 'string' || !id.trim())) {
+        throw new ValidationError(`${label} must be an array of IDs`);
+    }
+    return [...(value as string[])];
+}
+
+/**
  * Validate an optional `max_total_credits` ceiling: a finite number of credits,
  * zero or more. The API refuses a send above it with `409 CreditCeilingExceeded`
  * and charges nothing.
@@ -383,12 +396,11 @@ export function idempotencyConfig(key: unknown): { headers?: Record<string, stri
  * endpoints merge. With `known`, also reject codes outside it; without it the
  * API's own `400` judges codes, for maps the API says may grow.
  */
-export function assertBooleanMap(value: unknown, label: string, known?: ReadonlySet<string>): void {
+export function assertBooleanMap(value: unknown, label: string): void {
     assertRecord(value, label);
     const entries = Object.entries(value as Record<string, unknown>);
     if (entries.length === 0) throw new ValidationError(`${label} must set at least one key`);
     for (const [key, item] of entries) {
-        if (known && !known.has(key)) throw new ValidationError(`unknown ${label} key: ${key}`);
         if (typeof item !== 'boolean') throw new ValidationError(`${label}.${key} must be a boolean`);
     }
 }

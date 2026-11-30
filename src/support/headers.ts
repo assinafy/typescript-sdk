@@ -81,7 +81,6 @@ export function parseWwwAuthenticate(
     if (!scheme) return undefined;
 
     const challenge: IAuthenticateChallenge = { scheme };
-    CHALLENGE_PARAM.lastIndex = 0;
     for (const match of trimmed.slice(scheme.length).matchAll(CHALLENGE_PARAM)) {
         const key = match[1]?.toLowerCase();
         const paramValue = match[2] ?? match[3];
@@ -98,7 +97,8 @@ export function parseWwwAuthenticate(
  * Rate-limit state reported by the API's response headers.
  *
  * Every rate-limited response carries the `X-Rate-Limit-*` trio; a `429 Too
- * Many Requests` adds `Retry-After`. Absent or non-numeric headers are left
+ * Many Requests` adds `Retry-After`, as does a `503` while a signed document is
+ * still being rendered. Absent or non-numeric headers are left
  * out rather than guessed.
  */
 export interface IRateLimitInfo {
@@ -108,7 +108,7 @@ export interface IRateLimitInfo {
     remaining?: number;
     /** `X-Rate-Limit-Reset` — seconds until the window resets. */
     reset?: number;
-    /** `Retry-After` — seconds to wait before retrying (sent on `429`). */
+    /** `Retry-After` — seconds to wait before retrying (sent on `429` and some `503`). */
     retryAfter?: number;
 }
 

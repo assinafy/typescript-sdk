@@ -32,14 +32,15 @@ import type {
 import { ApiError, ValidationError } from '../errors';
 import {
     assertCreditCeiling,
-    assertExpirationDate,
     assertDocumentArtifactName,
+    assertExpirationDate,
     assertRecord,
     cleanListParams,
-    isE164PhoneNumber,
     expandParam,
     idempotencyConfig,
     isEmail,
+    isPhoneNumber,
+    requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
 import type { DocumentUploadSource } from './upload';
@@ -77,13 +78,12 @@ export interface IDocumentUploadOptions {
     /**
      * Display name for the document. Defaults to the uploaded file's own name.
      *
-     * `.pdf` is appended when absent, so `'Service agreement'` is stored as
-     * `'Service agreement.pdf'`. Accents are transliterated by the API
-     * (`'Contrato de Serviço'` → `'Contrato de Servico.pdf'`).
+     * The source file's extension is appended when absent, so `'Service
+     * agreement'` for `contract.pdf` is stored as `'Service agreement.pdf'`.
+     * Accents are transliterated by the API (`'Contrato de Serviço'` →
+     * `'Contrato de Servico.pdf'`).
      */
     name?: string;
-    /** Optional metadata sent alongside the file (JSON-encoded). */
-    metadata?: Record<string, unknown>;
     /** Override the default account ID configured on the client. */
     accountId?: string;
 }
@@ -102,7 +102,13 @@ export class DocumentResource extends BaseResource {
     }
 
     /**
-     * Upload a PDF to the workspace (`POST /accounts/{accountId}/documents`).
+     * Upload a file to the workspace (`POST /accounts/{accountId}/documents`).
+     *
+     * Accepts a PDF, or a Word or OpenDocument text file (`.doc`, `.docx`,
+     * `.odt`), which the API converts to PDF; the stored name then ends in
+     * `.pdf`. The SDK checks the extension and the content's leading bytes
+     * before sending, and keeps the real extension in the multipart filename
+     * because the API recognises a DOCX only by its `.docx` suffix.
      *
      * The document is created in `uploaded` status and progresses through the
      * lifecycle `uploading` → `uploaded` → `metadata_processing` →
@@ -111,10 +117,10 @@ export class DocumentResource extends BaseResource {
      * that {@link DocumentResource.rename} and {@link DocumentResource.delete}
      * return `400` while the document is still processing.
      *
-     * @param source - The PDF to upload, as a file path or an in-memory buffer.
-     * @param options - Display name, metadata, and account override.
-     * @param options.name - Multipart filename override; the API derives the display name from it.
-     * @param options.metadata - JSON metadata (compatibility multipart part).
+     * @param source - The file to upload, as a file path or an in-memory buffer.
+     * @param options - Display name and account override.
+     * @param options.name - Multipart filename override; the API derives the
+     * display name from it. The source file's extension is appended when absent.
      * @param options.accountId - Override the client's default workspace.
      * @returns The created document, freshly uploaded (`status: 'uploaded'`,
      * empty `pages` until `metadata_ready`). Response shape:
@@ -137,17 +143,21 @@ export class DocumentResource extends BaseResource {
      *   "updated_at": "2026-07-19T17:24:44Z"
      * }
      * ```
-     * @throws {ValidationError} If the file is empty, not a `.pdf`, exceeds
-     * 25 MB, or the API returns no document ID. The API rejects PDFs over
-     * 2,000 pages.
-     * @throws {ApiError} If the API rejects the upload.
+     * @throws {ValidationError} If the file is empty, its name does not end in
+     * `.pdf`, `.doc`, `.docx` or `.odt`, its content does not start with that
+     * format's signature, it exceeds 25 MB, `name` is blank, no account ID is
+     * available, or the API returns no document ID.
+     * @throws {ApiError} `400` for a password-protected PDF or one over 2,000
+     * pages; `415` for content the API does not recognise as one of the
+     * accepted formats.
      *
      * @example
      * ```ts
      * await client.documents.upload({ filePath: './contract.pdf' });
+     * await client.documents.upload({ filePath: './proposal.docx' });
      * await client.documents.upload(
      *   { buffer, fileName: 'contract.pdf' },
-     *   { name: 'Service agreement', metadata: { orderId: 'A-1' } },
+     *   { name: 'Service agreement' },
      * );
      * // → name is stored as 'Service agreement.pdf'
      * ```
@@ -158,11 +168,10 @@ export class DocumentResource extends BaseResource {
     ): Promise<IDocumentUploadResponse> {
         assertRecord(options, 'document upload options');
         const accountId = this.accountId(options.accountId);
-        const formOptions: { name?: string; metadata?: Record<string, unknown> } = {};
+        const formOptions: { name?: string } = {};
         if (options.name !== undefined) formOptions.name = options.name;
-        if (options.metadata !== undefined) formOptions.metadata = options.metadata;
 
-        const document = await this.uploadPdf<IDocumentUploadResponse>(
+        const document = await this.uploadFile<IDocumentUploadResponse>(
             `/accounts/${this.pathSegment(accountId, 'Account ID')}/documents`,
             source,
             formOptions,
@@ -185,10 +194,12 @@ export class DocumentResource extends BaseResource {
      * so prefer it when you need signing state or page geometry. Pagination
      * info (if any) is attached in `meta`.
      *
-     * @param params - Filters and pagination: `status`; `method` (`virtual` or
-     * `collect`); `tags` (comma-separated IDs, all of which must match);
-     * `search` (document name, signer name, or signer email); `sort` (`name` or
-     * `updated_at`); `page`; and `per-page` (the server clamps this to 50
+     * @param params - Filters and pagination: `status`; `envelope_id` (only
+     * the documents of that envelope); `method` (`virtual` or `collect`);
+     * `tags` (comma-separated IDs, all of which must match); `search`
+     * (document name, signer name, or signer email); `sort` (`name` or
+     * `updated_at`, ascending; prefix `-` for descending, `-updated_at` being
+     * the default); `page`; and `per-page` (the server clamps this to 50
      * rather than rejecting a larger value).
      * @param accountId - Override the client's default account ID.
      * @returns Matching documents, with pagination in `meta`. Each item:
@@ -223,7 +234,8 @@ export class DocumentResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ApiError} `400` when `envelope_id` is not text; `403` when a
+     * role or OAuth scope refuses it; `404` if the workspace does not exist.
      *
      * @example
      * ```ts
@@ -252,7 +264,9 @@ export class DocumentResource extends BaseResource {
      * a compact representation with no expanded `assignment` or `pages`, so
      * prefer it for name lookups and pickers.
      *
-     * @param params - `search`, `status`, `page`, `per-page`, and `sort`.
+     * @param params - `search`, `status`, `envelope_id` (only the documents of
+     * that envelope), `page`, `per-page`, and `sort` (`name` or `updated_at`,
+     * ascending; prefix `-` for descending, `-updated_at` being the default).
      * @param accountId - Override the client's default account ID.
      * @returns Matching documents, with pagination in `meta`. Each item:
      * ```jsonc
@@ -273,7 +287,8 @@ export class DocumentResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ApiError} `400` when `envelope_id` is not text; `403` when a
+     * role or OAuth scope refuses it; `404` if the workspace does not exist.
      *
      * @example
      * ```ts
@@ -664,8 +679,8 @@ export class DocumentResource extends BaseResource {
      * (`GET /documents/{documentId}/activities`).
      *
      * Production returns 20 entries per page by default, newest first. Request
-     * later pages explicitly; a page past the end returns `[]`. Sandbox still
-     * returns the full, unpaged log and may ignore these parameters. This method
+     * later pages explicitly; a page past the end returns `[]`. A response
+     * without pagination is the full log. This method
      * preserves its array return type; use {@link DocumentResource.listActivities}
      * for pagination metadata. Normalises an absent body to `[]`.
      *
@@ -697,7 +712,9 @@ export class DocumentResource extends BaseResource {
      * ]
      * ```
      * @throws {ValidationError} If `documentId` is missing or invalid, or `params` is not an object.
-     * @throws {ApiError} If the API rejects the request (`401` for invalid credentials, `500` for a server error).
+     * @throws {ApiError} `401` for invalid credentials; `403` when a role or
+     * OAuth scope refuses it; `404` if the document is not in the workspace;
+     * `500` for a server error.
      *
      * @example
      * ```ts
@@ -717,7 +734,8 @@ export class DocumentResource extends BaseResource {
      *
      * Production defaults to 20 entries, newest first. `meta` comes from the
      * `X-Pagination-*` headers; use `last_page` to request the remaining pages.
-     * Sandbox returns the full unpaged log without `meta`: process it once.
+     * A response without pagination headers is the full log, without `meta`:
+     * process it once.
      * Normalises an absent body to an empty list. Makes exactly one request.
      *
      * @param documentId - The document whose activity log to fetch.
@@ -741,7 +759,9 @@ export class DocumentResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If `documentId` is missing or invalid, or `params` is not an object.
-     * @throws {ApiError} If the API rejects the request (`401` for invalid credentials, `500` for a server error).
+     * @throws {ApiError} `401` for invalid credentials; `403` when a role or
+     * OAuth scope refuses it; `404` if the document is not in the workspace;
+     * `500` for a server error.
      * @example
      * ```ts
      * const { data, meta } = await client.documents.listActivities('doc-1', { page: 2 });
@@ -769,8 +789,10 @@ export class DocumentResource extends BaseResource {
      * `400` while the document is still `uploading` / `metadata_processing`
      * (await {@link DocumentResource.waitUntilReady} first) or once it has been
      * certificated. Deleting a `pending_signature` or `pending_identity_review`
-     * document cancels it and notifies its signers. A document of an envelope
-     * with an open document cannot be deleted on its own: cancel the envelope.
+     * document first cancels it exactly as {@link DocumentResource.cancel}
+     * does — signers and owner are told — then deletes it; use `cancel()` to
+     * keep the document. A document of an envelope with an open document
+     * cannot be deleted on its own: cancel the envelope.
      *
      * @param documentId - The document to delete.
      * @returns Nothing; resolves when the document is deleted.
@@ -788,6 +810,63 @@ export class DocumentResource extends BaseResource {
         const id = this.requireId(documentId, 'Document ID');
         return this.callVoid('Failed to delete document', () =>
             this.http.delete(`/documents/${this.pathSegment(id, 'Document ID')}`),
+        );
+    }
+
+    /**
+     * Cancel a document and keep it (`PUT /documents/{documentId}/cancel`).
+     *
+     * Only a document out for signature (`pending_signature`) or held for an
+     * identity review (`pending_identity_review`) can be cancelled. It moves to
+     * `rejected_by_user`; its signers and owner are told and the cancellation
+     * is recorded, while the document, its files and its history stay. Once
+     * every signer has signed, certification is underway and the document can
+     * no longer be cancelled. A document of an open envelope is cancelled with
+     * {@link EnvelopeResource.cancel} or taken out with
+     * {@link EnvelopeResource.removeDocument}, which also keeps it.
+     *
+     * Not retried automatically: it notifies people.
+     *
+     * @param documentId - The document to cancel.
+     * @returns The cancelled document:
+     * ```jsonc
+     * {
+     *   "resource": "document",
+     *   "id": "103ad216846e6b90710cb9acef59",
+     *   "account_id": "acc_example",
+     *   "template_id": null,
+     *   "name": "Service agreement.pdf",
+     *   "status": "rejected_by_user",
+     *   "artifacts": { "original": "https://…/download/original" },
+     *   "is_closed": true,
+     *   "decline_reason": null,
+     *   "declined_by": null,
+     *   "tags": [],
+     *   "assignment": { "id": "103ad2…", "status": "rejected", "signers": [ … ] },
+     *   "pages": [ … ],
+     *   "created_at": "2026-07-19T17:24:43Z",
+     *   "updated_at": "2026-07-20T09:02:11Z"
+     * }
+     * ```
+     * @throws {ValidationError} If `documentId` is missing or not a single path
+     * segment.
+     * @throws {ApiError} `400` when the document is not `pending_signature` or
+     * `pending_identity_review`; `403` when a role or OAuth scope
+     * (`documents:write`) refuses it; `404` if it does not exist; `409` with
+     * `code` `EnvelopeOpen` for a document of an open envelope, or
+     * `DocumentClosed` once every signer has signed.
+     *
+     * @example
+     * ```ts
+     * const cancelled = await client.documents.cancel('103ad216846e6b90710cb9acef59');
+     * console.log(cancelled.status); // 'rejected_by_user'
+     * ```
+     */
+    async cancel(documentId: string): Promise<IDocumentDetailsResponse> {
+        const id = this.requireId(documentId, 'Document ID');
+        this.logger.info('Cancelling document');
+        return this.call('Failed to cancel document', () =>
+            this.http.put(`/documents/${this.pathSegment(id, 'Document ID')}/cancel`),
         );
     }
 
@@ -837,8 +916,6 @@ export class DocumentResource extends BaseResource {
      * names are not portable identifiers and should not be used here. This
      * overwrites the existing set — use
      * {@link DocumentResource.addTags} to append.
-     * Older sandbox deployments interpret these strings as names and create
-     * ID-named tags for ID inputs; pass existing names intentionally there.
      * Strings are sent unchanged. See `docs/COMPATIBILITY.md` for this variant.
      *
      * Request body (`application/json`):
@@ -894,8 +971,7 @@ export class DocumentResource extends BaseResource {
      * `tags` is a non-empty array of tag **IDs**. Attaching an ID already
      * present is a no-op. To replace the whole set instead, use
      * {@link DocumentResource.replaceTags}.
-     * On older name-based sandbox deployments, pass existing tag names
-     * intentionally; ID inputs create ID-named tags. No automatic remapping occurs.
+     * Strings are sent unchanged; no remapping occurs.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -954,7 +1030,7 @@ export class DocumentResource extends BaseResource {
      * @param documentId - The document to detach from.
      * @param tagId - The ID of the tag to detach.
      * @param accountId - Override the client's default account ID.
-     * @returns `{ detached: true }` when the association was removed.
+     * @returns `{ detached: true }`, also when the tag was not attached.
      * @throws {ValidationError} If `documentId` or `tagId` is missing, or no
      * account ID is available.
      * @throws {ApiError} If the API rejects the request.
@@ -986,10 +1062,12 @@ export class DocumentResource extends BaseResource {
      * Instantiates the template, binding each role to a signer, and returns the
      * new document. The request body is `{ signers, ...options }` — `signers`
      * maps every template `role_id` to an existing signer `id` or an `email`.
-     * An email reuses the matching account signer or creates one with `name`;
-     * `id` wins when both are present. Options may add `name`, `message`,
-     * `expires_at`, `editor_fields`, and tag names in `tags` (unknown names are
-     * created automatically).
+     * An email entry needs a non-blank `name`, even when the email matches an
+     * existing account signer (the API answers `400 "Name is required."`
+     * otherwise); it reuses that signer or creates one. `id` wins when both are
+     * present. Options may add `name`, `message`, `expires_at`,
+     * `editor_fields`, tag names in `tags` (unknown names are created
+     * automatically), and a `max_total_credits` ceiling.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -1018,19 +1096,21 @@ export class DocumentResource extends BaseResource {
      *   ],
      *   "tags": [
      *     "Contracts"
-     *   ]
+     *   ],
+     *   "max_total_credits": 5
      * }
      * ```
      *
      * @param templateId - The template to instantiate.
      * @param signers - Role-to-signer bindings (each with `role_id` and either
-     * an existing `id` or an `email`; email creation also accepts `name` and
-     * `whatsapp_phone_number`). `verification_method`, `notification_methods`,
-     * and `step` are optional.
+     * an existing `id` or an `email` with a non-blank `name`; email creation
+     * also accepts `whatsapp_phone_number`). `verification_method`,
+     * `notification_methods`, and `step` are optional.
      * Only one notification method is allowed per signer; when only one of the
      * verification/notification fields is supplied, the API infers the other.
-     * `DigitalCertificate` costs 0.5 credits, requires the feature plus a
-     * signer `government_id`, and that signer must be alone in its step. The
+     * `DigitalCertificate` requires the feature plus a signer `government_id`,
+     * and that signer must be alone in its step; estimate the current fee with
+     * `estimateCostFromTemplate()`. The
      * server derives the assignment method from placed template fields and
      * rejects certificate signers when those fields produce a `collect`
      * assignment. Use a template without placed signer fields for certificate
@@ -1038,7 +1118,7 @@ export class DocumentResource extends BaseResource {
      * `IdDocumentFaceMatchBasic` needs the ID Document + Face Match feature
      * and a valid CPF in `government_id`; estimate the per-signer fee first.
      * @param options - Optional `name`, `message`, `expires_at`,
-     * `editor_fields`, `tags`.
+     * `editor_fields`, `tags`, `max_total_credits`, `idempotencyKey`.
      * @param options.name - Generated document display name.
      * @param options.message - Signing invitation message.
      * @param options.expires_at - ISO-8601 deadline: date-only (ends at 23:59
@@ -1046,6 +1126,12 @@ export class DocumentResource extends BaseResource {
      * date-time.
      * @param options.editor_fields - Template editor values as `{ field_id, value }` entries.
      * @param options.tags - Tag names attached to the generated document.
+     * @param options.max_total_credits - Credit ceiling: the API refuses with
+     * `409 CreditCeilingExceeded` when the document would cost more. A cost
+     * that rises after acceptance ends the document `failed` instead.
+     * @param options.idempotencyKey - Sent as the `Idempotency-Key` header; a
+     * retry with the same key returns the first document without charging
+     * again. Use a new key per document.
      * @param accountId - Override the client's default account ID.
      * @returns The uploaded document. Assignment creation continues in the
      * background; follow `GET /documents/{documentId}` or webhooks until the
@@ -1068,10 +1154,18 @@ export class DocumentResource extends BaseResource {
      *   "updated_at": "2026-07-15T19:59:33Z"
      * }
      * ```
-     * @throws {ValidationError} If `templateId`, an account ID, signer identity,
-     * channel, order, deadline, editor field, or tag is invalid.
+     * @throws {ValidationError} If `templateId`, an account ID, signer identity
+     * (including an email entry without a non-blank `name`), channel, order,
+     * deadline, editor field, tag, credit ceiling, or idempotency key is
+     * invalid.
      * @throws {ApiError} `400` if the signers/roles are invalid, the template
-     * is not ready, or placed signer fields conflict with `DigitalCertificate`.
+     * is not ready, or placed signer fields conflict with `DigitalCertificate`;
+     * `403` with `code` `FreePlanSignerLimit` (a free workspace above three
+     * signers), `PlanRestricted` (a verification or notification method the
+     * plan lacks), or `InsufficientScope` (an OAuth token without
+     * `documents:write`); `404` if the template does not exist; `409` with
+     * `code` `CreditCeilingExceeded` (above `max_total_credits`) or
+     * `IdempotencyKeyInUse` (a request with the same key is still running).
      *
      * @example
      * ```ts
@@ -1133,8 +1227,8 @@ export class DocumentResource extends BaseResource {
      *
      * A dry run: sends only `{ signers }` and consumes nothing. Use it to check
      * balances before calling {@link DocumentResource.createFromTemplate}.
-     * `DigitalCertificate` adds 0.5 credits per signer plus notification cost;
-     * the API returns `400` when the template has placed signer fields.
+     * Estimate the current `DigitalCertificate` fee here; the API returns `400`
+     * for a certificate signer when the template has placed signer fields.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -1180,7 +1274,11 @@ export class DocumentResource extends BaseResource {
      * @throws {ValidationError} If `templateId`, an account ID, role, or
      * channel is invalid.
      * @throws {ApiError} `400` if the role is invalid or placed signer fields
-     * conflict with `DigitalCertificate`; `403` when a feature is unavailable.
+     * conflict with `DigitalCertificate`; `403` with `code`
+     * `FreePlanSignerLimit` (a free workspace above three signers),
+     * `PlanRestricted` (a verification or notification method the plan lacks),
+     * or `InsufficientScope` (an OAuth token without `documents:write`);
+     * `404` if the template or workspace does not exist.
      *
      * @example
      * ```ts
@@ -1331,13 +1429,21 @@ export class DocumentResource extends BaseResource {
     }
 
     /**
-     * Email the signer the verification token that unlocks a document
+     * Email the signer the document's signature request again
      * (`PUT /public/documents/{documentId}/send-token`).
      *
-     * Part of the public signing flow: dispatches the 6-digit verification
-     * token the signer enters to view the document. Runs on the
-     * credential-free transport. The contract accepts only the `email`
-     * channel, and both body fields are required.
+     * Part of the public signing flow: re-sends the signature request with its
+     * existing link, plus the verification code when the signer's verification
+     * method uses one; nothing is renewed. A `200` means the request was
+     * accepted, not that the email was delivered. The document must be pending
+     * signature and within its deadline, and `recipient` must be a signer who
+     * has not signed yet and whose turn has come. A signer gets it at most once
+     * every two minutes, whoever asks; an envelope's documents share that
+     * interval. Runs on the credential-free transport. The contract accepts
+     * only the `email` channel, and both body fields are required.
+     *
+     * The SDK never replays this `PUT` automatically, so a `429` reaches the
+     * caller; wait `error.rateLimit?.retryAfter` seconds before asking again.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -1363,13 +1469,22 @@ export class DocumentResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `documentId` is missing, `recipient` is not
      * a valid email address, or `channel` is not `email`.
-     * @throws {ApiError} `400` if validation fails; `404` if the document does
-     * not exist.
+     * @throws {ApiError} `400` if the document is not pending signature or its
+     * deadline has passed, or the signer already signed, has not reached their
+     * step, or is not notified by email; `404` if the document does not exist
+     * or `recipient` is not one of its signers; `429` when the signer was sent
+     * it less than two minutes ago (`Retry-After` gives the seconds left).
      *
      * @example
      * ```ts
-     * const sent = await client.documents.sendToken('doc-1', 'signer@example.com');
-     * console.log(sent.recipient);
+     * try {
+     *   const sent = await client.documents.sendToken('doc-1', 'signer@example.com');
+     *   console.log(sent.recipient);
+     * } catch (error) {
+     *   if (error instanceof ApiError && error.statusCode === 429) {
+     *     console.log(`retry in ${error.rateLimit?.retryAfter ?? 120}s`);
+     *   }
+     * }
      * ```
      */
     async sendToken(
@@ -1462,7 +1577,7 @@ export class DocumentResource extends BaseResource {
     /**
      * List contacts watching a document (`GET /documents/{documentId}/watchers`).
      *
-     * Staging extension. Returns contacts in the order set, omitting deleted
+     * Returns contacts in the order set, omitting deleted
      * contacts. API key or user token only; OAuth application tokens are refused.
      * @param documentId - Workspace document ID.
      * @returns Watcher contacts:
@@ -1472,7 +1587,7 @@ export class DocumentResource extends BaseResource {
      *    "government_id": null, "has_accepted_terms": false }]
      * ```
      * @throws {ValidationError} If the document ID is invalid.
-     * @throws {ApiError} `401`, `403`, or `404` for an unknown document or older deployment.
+     * @throws {ApiError} `401`, `403`, or `404` for an unknown document.
      * @example
      * ```ts
      * const watchers = await client.documents.listWatchers(document.id);
@@ -1487,20 +1602,21 @@ export class DocumentResource extends BaseResource {
     /**
      * Replace a document's watchers (`PUT /documents/{documentId}/watchers`).
      *
-     * Staging extension. Each contact must belong to the workspace and have an
+     * Each contact must belong to the workspace and have an
      * email. Watchers get one queued email when the document ends, without a
      * document link or file. Workspace notification preferences do not suppress
      * it. Set before sending or while open; `[]` removes every watcher.
      * API key or user token only; OAuth application tokens are refused.
      * @param documentId - Workspace document ID.
-     * @param watcherIds - Up to ten contact IDs; duplicate IDs count once.
+     * @param watcherIds - At most 10 entries; duplicates count toward the
+     * limit and are stored once.
      * @returns The stored contacts:
      * ```jsonc
      * [{ "resource": "signer", "id": "signer-1", "full_name": "Example Watcher",
      *    "email": "watcher@example.com", "whatsapp_phone_number": null,
      *    "government_id": null, "has_accepted_terms": false }]
      * ```
-     * @throws {ValidationError} If an ID is invalid or more than ten distinct watchers are supplied.
+     * @throws {ValidationError} If an ID is invalid or more than 10 entries are supplied.
      * @throws {ApiError} `400` for a closed document or invalid contact; `401`, `403`, `404`.
      * @example
      * ```ts
@@ -1509,10 +1625,8 @@ export class DocumentResource extends BaseResource {
      * ```
      */
     async setWatchers(documentId: string, watcherIds: string[]): Promise<ISigner[]> {
-        if (!Array.isArray(watcherIds)
-            || watcherIds.some((id) => typeof id !== 'string' || !id.trim())
-            || new Set(watcherIds).size > 10) {
-            throw new ValidationError('watcherIds must contain at most ten distinct non-empty contact IDs');
+        if (requireIdList(watcherIds, 'watcherIds').length > 10) {
+            throw new ValidationError('watcherIds must contain at most 10 contact IDs');
         }
         return this.call('Failed to set document watchers', () =>
             this.http.put(`/documents/${this.pathSegment(documentId, 'Document ID')}/watchers`, {
@@ -1544,17 +1658,17 @@ function normaliseTemplateSigners(signers: ITemplateSigner[]): ITemplateSigner[]
             if (!isEmail(signer.email)) {
                 throw new ValidationError(`Template signer ${index + 1} requires a valid id or email`);
             }
-            projected.email = signer.email;
-            if (signer.name !== undefined) {
-                if (typeof signer.name !== 'string' || !signer.name.trim()) {
-                    throw new ValidationError(`Template signer ${index + 1} name must be non-empty`);
-                }
-                projected.name = signer.name;
+            // The API refuses an email entry without a name even when the email
+            // matches an existing signer.
+            if (typeof signer.name !== 'string' || !signer.name.trim()) {
+                throw new ValidationError(`Template signer ${index + 1} requires a non-blank name with email`);
             }
+            projected.email = signer.email;
+            projected.name = signer.name;
             if (signer.whatsapp_phone_number !== undefined) {
-                if (!isE164PhoneNumber(signer.whatsapp_phone_number)) {
+                if (!isPhoneNumber(signer.whatsapp_phone_number)) {
                     throw new ValidationError(
-                        `Template signer ${index + 1} whatsapp_phone_number must be E.164`,
+                        `Template signer ${index + 1} whatsapp_phone_number must be a phone number`,
                     );
                 }
                 projected.whatsapp_phone_number = signer.whatsapp_phone_number;

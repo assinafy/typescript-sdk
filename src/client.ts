@@ -9,8 +9,9 @@ import type {
     Logger,
 } from './types';
 import { AssinafyError, ValidationError } from './errors';
-import { assertExpirationDate, assertRecord, createSafeLogger } from './utils';
+import { assertExpirationDate, assertRecord, createSafeLogger, requireIdList } from './utils';
 import { nextRetryDelayMs } from './support/retry';
+import { readHeader } from './support/headers';
 import {
     DocumentResource,
     validateDocumentWaitOptions,
@@ -22,7 +23,6 @@ import { AssignmentResource } from './resources/assignments';
 import { WebhookResource } from './resources/webhooks';
 import { TemplateResource } from './resources/templates';
 import { TagResource } from './resources/tags';
-import { AuthenticationResource } from './resources/authentication';
 import { OAuthResource } from './resources/oauth';
 import { FieldsResource } from './resources/fields';
 import { SignerDocumentsResource } from './resources/signer-documents';
@@ -83,7 +83,6 @@ export class AssinafyClient {
     public readonly webhooks: WebhookResource;
     public readonly templates: TemplateResource;
     public readonly tags: TagResource;
-    public readonly auth: AuthenticationResource;
     public readonly oauth: OAuthResource;
     public readonly fields: FieldsResource;
     public readonly signerDocuments: SignerDocumentsResource;
@@ -95,11 +94,12 @@ export class AssinafyClient {
     public readonly webhookVerifier: WebhookVerifier;
 
     /**
-     * Create a client. Supply `apiKey` (preferred, sent as `X-Api-Key`) or a
-     * Bearer `token` for protected operations. Credentials are optional so the
-     * same client can drive public login, verification, OAuth-URL and
-     * signer-access-code flows; a protected request without credentials receives
-     * the API's normal `401` {@link ApiError}.
+     * Create a client. Supply `apiKey` (sent as `X-Api-Key`) for your own
+     * workspace, or an OAuth access `token` (sent as `Authorization: Bearer`)
+     * for a workspace connected to your application. Credentials are optional
+     * so the same client can drive public verification, OAuth and
+     * signer-access-code flows; a protected request without credentials
+     * receives the API's normal `401` {@link ApiError}.
      *
      * @param options - Credentials and configuration. `apiKey` or `token`
      * authenticates protected operations; `accountId` sets the default
@@ -110,8 +110,9 @@ export class AssinafyClient {
      * {@link AssinafyClient.webhookVerifier}) and `logger` are optional.
      * Automatic retries cover `GET`, `HEAD`, `OPTIONS`, and `DELETE`, except
      * `GET /sign` because that read records a signer view. An
-     * `Idempotency-Key` opts advanced/custom requests into SDK replay only;
-     * confirm that the target route actually deduplicates that key first.
+     * `Idempotency-Key` opts a `POST` into SDK replay (never a `PUT` or `PATCH`); confirm
+     * that the target route deduplicates that key first. A `429` whose
+     * `Retry-After` exceeds 30 s is thrown at once.
      *
      * @throws {ValidationError} If `timeout` / `maxRetries` is invalid or
      * `baseUrl` is not an absolute HTTP(S) URL.
@@ -201,12 +202,6 @@ export class AssinafyClient {
         this.webhooks = new WebhookResource(this.axiosInstance, this.defaultAccountId, this.logger);
         this.templates = new TemplateResource(this.axiosInstance, this.defaultAccountId, this.logger);
         this.tags = new TagResource(this.axiosInstance, this.defaultAccountId, this.logger);
-        this.auth = new AuthenticationResource(
-            this.axiosInstance,
-            undefined,
-            this.logger,
-            this.publicAxiosInstance,
-        );
         this.oauth = new OAuthResource(
             this.axiosInstance,
             undefined,
@@ -311,12 +306,13 @@ export class AssinafyClient {
     }
 
     /**
-     * Flagship helper: upload a PDF, ensure each signer exists, and open a
+     * Flagship helper: upload a document (PDF, DOC, DOCX or ODT), ensure each
+     * signer exists, and open a
      * **virtual** signature assignment — the whole "send this
      * document for signature" flow in a single call.
      *
      * Sequence of API calls:
-     * 1. `POST /accounts/{accountId}/documents` — upload the PDF
+     * 1. `POST /accounts/{accountId}/documents` — upload the file
      *    ({@link DocumentResource.upload}).
      * 2. For each signer, reuse an existing signer by email or
      *    `POST /accounts/{accountId}/signers` to create one
@@ -327,18 +323,16 @@ export class AssinafyClient {
      *    processing finishes; otherwise return the upload response immediately.
      *
      * @param options - Workflow options.
-     * @param options.source - The PDF to upload, as a file path or in-memory
+     * @param options.source - The PDF, DOC, DOCX or ODT file to upload, as a file path or in-memory
      * buffer (see {@link DocumentUploadSource}).
      * @param options.signers - Signers to request signatures from — at least one
      * is required. Each is `{ name, email?, whatsapp_phone_number? | phone?,
-     * cpf?, metadata? }`; a signer needs an email or a WhatsApp number to be
+     * cpf? }`; a signer needs an email or a WhatsApp number to be
      * notified. Phone-only signers automatically use WhatsApp for verification
      * and notification, which requires a paid plan and incurs the channel cost;
      * signers with e-mail default to the e-mail channel.
      * @param options.message - Optional invitation message attached to the
      * assignment.
-     * @param options.metadata - Optional metadata attached to the uploaded
-     * document.
      * @param options.waitForReady - Wait for document processing before
      * returning. Defaults to `true`. Virtual assignments are created directly
      * from `uploaded`, `metadata_processing`, or `metadata_ready`, as allowed by
@@ -349,9 +343,7 @@ export class AssinafyClient {
      * ends at 23:59 UTC; a date-time without an offset is interpreted as UTC;
      * an explicit offset is honored.
      * @param options.copyReceivers - Optional existing signer IDs (not email
-     * addresses) that receive a copy. See the caveat on
-     * {@link ICreateAssignmentPayload.copy_receivers}; some plans silently drop
-     * the field.
+     * addresses) that receive a copy of the signed document.
      * @param options.accountId - Override the client's default account ID.
      * @returns `{ document, assignment, signer_ids }`. `document` is the
      * re-fetched {@link IDocumentDetailsResponse} when `waitForReady` (the
@@ -393,7 +385,8 @@ export class AssinafyClient {
      * before retrying. The SDK does not auto-delete successfully created data.
      *
      * @throws {ValidationError} If the workflow/options or a signer is invalid,
-     * the upload is empty / non-PDF / larger than 25 MB, or `waitForReady` is
+     * the upload is empty, an unsupported or mismatched file type, larger than
+     * 25 MB, or `waitForReady` is
      * enabled and processing exceeds the {@link DocumentResource.waitUntilReady}
      * timeout.
      * @throws {ApiError} If any underlying API call is rejected — see the
@@ -420,7 +413,6 @@ export class AssinafyClient {
         source: DocumentUploadSource;
         signers: IUploadAndRequestSignaturesSigner[];
         message?: string;
-        metadata?: Record<string, unknown>;
         waitForReady?: boolean;
         waitOptions?: { maxWaitMs?: number; pollIntervalMs?: number };
         expiresAt?: string;
@@ -440,19 +432,8 @@ export class AssinafyClient {
         if (options.message !== undefined && typeof options.message !== 'string') {
             throw new ValidationError('message must be a string');
         }
-        if (options.metadata !== undefined) {
-            assertRecord(options.metadata, 'metadata');
-        }
         if (options.expiresAt !== undefined) assertExpirationDate(options.expiresAt, 'expiresAt');
-        if (
-            options.copyReceivers !== undefined
-            && (!Array.isArray(options.copyReceivers)
-                || options.copyReceivers.some(
-                    (id) => typeof id !== 'string' || id.trim().length === 0,
-                ))
-        ) {
-            throw new ValidationError('copyReceivers must be an array of non-empty signer IDs');
-        }
+        if (options.copyReceivers !== undefined) requireIdList(options.copyReceivers, 'copyReceivers');
 
         // Validate the complete workflow input before the document upload. A
         // bad later signer must not leave an otherwise avoidable orphaned
@@ -468,8 +449,7 @@ export class AssinafyClient {
             signerCount: options.signers.length,
         });
 
-        const uploadOpts: { metadata?: Record<string, unknown>; accountId?: string } = {};
-        if (options.metadata !== undefined) uploadOpts.metadata = options.metadata;
+        const uploadOpts: { accountId?: string } = {};
         if (options.accountId !== undefined) uploadOpts.accountId = options.accountId;
 
         const document = await this.documents.upload(options.source, uploadOpts);
@@ -516,7 +496,7 @@ export class AssinafyClient {
                 );
             }
 
-            this.logger.info('Upload + signature workflow completed', { documentId: document.id });
+            this.logger.info('Upload + signature workflow completed');
 
             return { document: finalDocument, assignment, signer_ids: signerIds };
         } catch (error) {
@@ -540,8 +520,8 @@ export class AssinafyClient {
      * and the HTTP 429 retry interceptor are already applied. Automatic retries
      * are limited to read-safe `GET`, `HEAD`, `OPTIONS`, and `DELETE` requests;
      * `GET /sign` is excluded because it records that the assignment was viewed.
-     * An `Idempotency-Key` opts a custom request into SDK replay only after the
-     * caller confirms that the target route deduplicates it server-side.
+     * An `Idempotency-Key` opts a custom `POST` (never a `PUT` or `PATCH`) into SDK replay
+     * only after the caller confirms that the target route deduplicates it.
      * Same-origin absolute URLs are supported; cross-origin requests are
      * rejected before dispatch, and credentials are removed from cross-origin
      * redirects. Use a separate axios client for unrelated hosts.
@@ -572,12 +552,11 @@ function toCreateSignerPayload(signer: IUploadAndRequestSignaturesSigner): ICrea
     const phone = signer.whatsapp_phone_number ?? signer.phone;
     if (phone !== undefined) payload.whatsapp_phone_number = phone;
     if (signer.cpf !== undefined) payload.cpf = signer.cpf;
-    if (signer.metadata !== undefined) payload.metadata = signer.metadata;
     return payload;
 }
 
 function validateWorkflowSignerContact(payload: ICreateSignerPayload): void {
-    const phone = payload.whatsapp_phone_number ?? payload.phone;
+    const phone = payload.whatsapp_phone_number;
     const hasEmail = typeof payload.email === 'string' && payload.email.trim().length > 0;
     const hasPhone = typeof phone === 'string' && phone.trim().length > 0;
     if (!hasEmail && !hasPhone) {
@@ -672,11 +651,12 @@ const RETRYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'DELETE']);
  * PUT is excluded even though HTTP defines it as idempotent: Assinafy also uses
  * PUT for actions that mutate credentials, record legal actions, and dispatch
  * notifications. `GET /sign` is also excluded because the operation records a
- * signer view. A caller can explicitly opt another request into SDK retry with
- * a unique, non-empty `Idempotency-Key`, but must first confirm that the target
+ * signer view. A caller can explicitly opt a `POST` into SDK retry with a
+ * unique, non-empty `Idempotency-Key`, but must first confirm that the target
  * route deduplicates that key server-side. Otherwise a potentially
  * side-effecting 429 is returned immediately because the server may already
- * have accepted it.
+ * have accepted it. A wait longer than the retry cap is never shortened: the
+ * 429 is returned at once.
  */
 function installRateLimitRetry(http: AxiosInstance, maxRetries: number, logger: Logger): void {
     http.interceptors.response.use(
@@ -695,6 +675,7 @@ function installRateLimitRetry(http: AxiosInstance, maxRetries: number, logger: 
                 error.response.headers as Record<string, unknown>,
                 attempt,
             );
+            if (delayMs === undefined) throw error;
             logger.warn('Rate limited (429); retrying after delay', { attempt, maxRetries, delayMs });
             await delay(delayMs, undefined, { signal: config.signal as AbortSignal | undefined });
             return http(config);
@@ -705,7 +686,12 @@ function installRateLimitRetry(http: AxiosInstance, maxRetries: number, logger: 
 function isRetryableRequest(config: InternalAxiosRequestConfig): boolean {
     const method = (config.method ?? 'GET').toUpperCase();
     if (method === 'GET' && isSignerViewRequest(config.url)) return false;
-    if (hasIdempotencyKey(config.headers)) return true;
+    // Only POST routes deduplicate an Idempotency-Key (envelope and template
+    // document creation); PUT and PATCH change credentials, legal state and
+    // notifications, so a key never opts them in.
+    if (method === 'POST') {
+        return Boolean(readHeader(config.headers as unknown as Record<string, unknown>, 'idempotency-key')?.trim());
+    }
     return RETRYABLE_METHODS.has(method);
 }
 
@@ -719,19 +705,3 @@ function isSignerViewRequest(url: string | undefined): boolean {
     }
 }
 
-function hasIdempotencyKey(headers: unknown): boolean {
-    if (!headers || typeof headers !== 'object') return false;
-
-    const getter = (headers as { get?: unknown }).get;
-    if (typeof getter === 'function') {
-        const value = getter.call(headers, 'Idempotency-Key') as unknown;
-        if (typeof value === 'string' && value.trim().length > 0) return true;
-    }
-
-    return Object.entries(headers).some(
-        ([key, value]) =>
-            key.toLowerCase() === 'idempotency-key'
-            && typeof value === 'string'
-            && value.trim().length > 0,
-    );
-}

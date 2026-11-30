@@ -41,6 +41,11 @@ export class WebhookResource extends BaseResource {
      * `signer_rejected_document`, `document_processing_failed`).
      * OAuth tokens need the `webhooks:write` scope.
      *
+     * On a workspace with no endpoint the API inserts the endpoint row before it
+     * checks `url` and `email`, so even a request answered with `400` leaves an
+     * endpoint behind. That row takes the free plan's only slot and carries
+     * `url`/`email` `null` until a valid registration fills them in.
+     *
      * Request body (`application/json`):
      * ```jsonc
      * {
@@ -121,11 +126,13 @@ export class WebhookResource extends BaseResource {
      * Fetch the account's oldest webhook endpoint in the legacy subscription
      * shape (`GET /accounts/{accountId}/webhooks/subscriptions`). Accounts with
      * several endpoints should use {@link WebhookResource.listEndpoints}.
+     * OAuth tokens need the `account:read` scope.
+     *
+     * Reading never creates an endpoint: a workspace without one gets a blank
+     * subscription with `url: null`, not a `404`.
      *
      * @param accountId - Override the client's default account ID.
-     * @returns The subscription, or `null` when the workspace has none (the API
-     * responds `404`, which is normalized to `null`). Response shape when
-     * present:
+     * @returns The subscription. Response shape:
      * ```jsonc
      * {
      *   "url": "https://webhooks.example.com/assinafy",
@@ -136,25 +143,40 @@ export class WebhookResource extends BaseResource {
      *     // …5 more (7 total)
      *   ],
      *   "is_active": false,
+     *   "is_held": false,
+     *   "held_since": null,
      *   "updated_at": "2026-07-18T02:36:02Z"
      * }
      * ```
+     * Blank shape when the workspace has no endpoint:
+     * ```jsonc
+     * {
+     *   "events": [],
+     *   "is_active": true,
+     *   "url": null,
+     *   "email": null,
+     *   "is_held": false,
+     *   "held_since": null,
+     *   "updated_at": null
+     * }
+     * ```
      * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} If the API fails for a reason other than `404`.
+     * @throws {ApiError} `401` for invalid credentials, `403` when an OAuth
+     * token lacks `account:read`, `404` for an unknown workspace.
      *
      * @example
      * ```ts
      * const sub = await client.webhooks.get();
-     * if (sub === null) {
+     * if (sub.url === null) {
      *   // no subscription configured yet
      * } else if (!sub.is_active) {
      *   // exists but deliveries are paused
      * }
      * ```
      */
-    async get(accountId?: string): Promise<IWebhookSubscription | null> {
+    async get(accountId?: string): Promise<IWebhookSubscription> {
         const id = this.accountId(accountId);
-        return this.callOptional<IWebhookSubscription>('Failed to fetch webhook subscription', () =>
+        return this.call<IWebhookSubscription>('Failed to fetch webhook subscription', () =>
             this.http.get(
                 `/accounts/${this.pathSegment(id, 'Account ID')}/webhooks/subscriptions`,
             ),
@@ -168,9 +190,14 @@ export class WebhookResource extends BaseResource {
      * `is_active: false` to target a specific one.
      *
      * The endpoint is retained (with its `url` and `events`) and simply stops
-     * firing; re-enable it by calling {@link WebhookResource.register} again
-     * with `is_active: true`.
+     * firing. Re-enable it with {@link WebhookResource.updateEndpoint} and
+     * `{ is_active: true }`: that needs no URL and resets the failure count.
+     * {@link WebhookResource.register} re-validates the URL as HTTPS, so it
+     * cannot re-enable an endpoint whose stored URL is a legacy `http://` one.
      * OAuth tokens need the `webhooks:write` scope.
+     *
+     * On a workspace with no endpoint this creates an inactive one with `url`
+     * and `email` `null`, which takes the free plan's only slot.
      *
      * @param accountId - Override the client's default account ID.
      * @returns The subscription with `is_active` flipped to `false`. Response
@@ -187,6 +214,8 @@ export class WebhookResource extends BaseResource {
      *     "document_processing_failed"
      *   ],
      *   "is_active": false,
+     *   "is_held": false,
+     *   "held_since": null,
      *   "updated_at": "2026-07-18T02:36:02Z"
      * }
      * ```
@@ -198,6 +227,10 @@ export class WebhookResource extends BaseResource {
      * ```ts
      * const sub = await client.webhooks.inactivate();
      * console.log(sub.is_active); // false
+     *
+     * // Later, re-enable the same endpoint:
+     * const [endpoint] = await client.webhooks.listEndpoints();
+     * if (endpoint) await client.webhooks.updateEndpoint(endpoint.id, { is_active: true });
      * ```
      */
     async inactivate(accountId?: string): Promise<IWebhookSubscription> {
@@ -225,9 +258,33 @@ export class WebhookResource extends BaseResource {
      *   {
      *     "id": "document_metadata_ready",
      *     "description": "Triggered when the document is ready to be prepared. The document has been normalized to PDF and its pages are available."
+     *   },
+     *   {
+     *     "id": "signature_reminder_sent",
+     *     "description": "Triggered when a reminder went out to a Signer, beside signature_requested"
+     *   },
+     *   {
+     *     "id": "signature_request_delivery_failed",
+     *     "description": "Triggered when WhatsApp reports that an invitation or a reminder to a Signer could not be delivered"
+     *   },
+     *   {
+     *     "id": "document_expiring",
+     *     "description": "Triggered when the signing deadline is less than 24 hours away and the Signers still to sign are warned; once per deadline"
+     *   },
+     *   {
+     *     "id": "document_expired",
+     *     "description": "Triggered when the signing deadline passed with signatures missing; the document status becomes expired"
      *   }
      * ]
      * ```
+     * Reminder and deadline events (their `subject` is the Document):
+     * - `signature_reminder_sent` — a reminder went out, alongside a
+     *   `signature_requested`; `payload.notification_method` is `email` or `whatsapp`.
+     * - `signature_request_delivery_failed` — WhatsApp reported an invitation or
+     *   reminder as undeliverable.
+     * - `document_expiring` — the deadline is under 24 hours away; pending
+     *   signers were warned.
+     * - `document_expired` — the deadline passed; the document status is `expired`.
      * @throws {ApiError} If the API rejects the request.
      *
      * @example
@@ -253,6 +310,7 @@ export class WebhookResource extends BaseResource {
      * every six hours. A successful delivery or probe resumes the endpoint and
      * replays missed events oldest first. Response bodies are truncated to
      * 2,000 characters and delivery entries are retained for seven days.
+     * OAuth tokens need the `documents:read` scope.
      *
      * @param params - Optional filters and pagination:
      *   - `endpoint_id` — only deliveries to this webhook endpoint.
@@ -276,7 +334,9 @@ export class WebhookResource extends BaseResource {
      *     // the full event body that was POSTed to `endpoint`:
      *     // { id, event, object: <document + assignment>, origin, message,
      *     //   payload: { signer_email, signer_full_name, notification_method, ... },
-     *     //   subject: <User>, account_id, created_at }
+     *     //   subject: <User, Signer or Account; the Document for
+     *     //     signature_reminder_sent, document_expiring, document_expired>,
+     *     //   account_id, created_at }   // every `*_at` here is an ISO string
      *   },
      *   "delivered": true,
      *   "webhook_id": "9f86d081884c7d659a2feaa0c55ad015",
@@ -319,8 +379,15 @@ export class WebhookResource extends BaseResource {
 
     /**
      * Retry delivery of a specific webhook dispatch
-     * (`POST /accounts/{accountId}/webhooks/{historyId}/retry`). Re-sends the
-     * original payload to the endpoint that received it.
+     * (`POST /accounts/{accountId}/webhooks/{historyId}/retry`). Delivers the
+     * entry's event once more to the endpoint that received it, now.
+     *
+     * The body is rebuilt from the current state of the event's `object` (the
+     * document as it is today), not copied from the original delivery, so it
+     * can differ from the stored `payload`. The `webhook-id` header matches the
+     * original delivery's, so a receiver deduplicating on it sees the same event.
+     * The attempt is never retried automatically. OAuth tokens need the
+     * `webhooks:write` scope.
      *
      * @param dispatchId - The dispatch (delivery history) ID to re-send, as
      * returned by {@link WebhookResource.listDispatches}.
@@ -334,10 +401,14 @@ export class WebhookResource extends BaseResource {
      *   "id": "103a09cfce51319dd3b3f72ffcdf",
      *   "event": "signature_requested",
      *   "activity_id": 8629,
-     *   "endpoint_id": "65f1c2a9b3e4d5f60718293a4b5c6d7e", // null once the endpoint is deleted
+     *   "endpoint_id": "65f1c2a9b3e4d5f60718293a4b5c6d7e",
      *   "endpoint": "https://example.com/hook",
-     *   "payload": { }, // the original event body that was re-POSTed
+     *   "payload": { }, // the event body as re-sent, built from the object's current state
      *   "delivered": true,
+     *   "webhook_id": "9f86d081884c7d659a2feaa0c55ad015", // same as the original delivery
+     *   "attempt": 2,
+     *   "kind": "manual",
+     *   "will_retry": false,
      *   "http_status": 200,
      *   "response_body": "{ ... }", // max 2,000 characters
      *   "error": null,
@@ -347,7 +418,10 @@ export class WebhookResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `dispatchId` is empty or no account ID is
      * available.
-     * @throws {ApiError} If the dispatch is not found (`404`) or the retry fails.
+     * @throws {ApiError} `400` when the endpoint is inactive, no longer
+     * subscribes to the event, or the entry is a `webhook_test` delivery; `403`
+     * when the entry belongs to another workspace, its endpoint was deleted, or
+     * an OAuth token lacks `webhooks:write`; `404` for an unknown entry.
      *
      * @example
      * ```ts
@@ -459,8 +533,8 @@ export class WebhookResource extends BaseResource {
      * @throws {ValidationError} If a field is malformed or no account ID is
      * available.
      * @throws {ApiError} `400` if another endpoint already uses `url`; `403`
-     * when the plan's endpoint limit is reached or an OAuth token lacks
-     * `webhooks:write`.
+     * with `code` `PlanRestricted` when the plan's endpoint limit is reached,
+     * or `403` when an OAuth token lacks `webhooks:write`.
      *
      * @example
      * ```ts
@@ -533,6 +607,9 @@ export class WebhookResource extends BaseResource {
      * `signing_enabled: true` generates a secret if the endpoint has none and
      * keeps the current one otherwise; `false` discards the secret. When this
      * request turns signing on, the response includes the new `secret` once.
+     * `is_active: true` (or a new `url`) ends a delivery pause and resets the
+     * failure count; it needs no `url`, so it also re-enables an endpoint whose
+     * stored URL is a legacy `http://` one. `name: null` clears the label.
      * OAuth tokens need the `webhooks:write` scope.
      *
      * Request body (`application/json`, every field optional):
@@ -541,14 +618,16 @@ export class WebhookResource extends BaseResource {
      *   "url": "https://example.com/webhooks/assinafy",
      *   "email": "ops@example.com",
      *   "events": ["document_ready"],
-     *   "name": "ERP",
+     *   "name": "ERP",               // null clears the label
      *   "is_active": false,
      *   "signing_enabled": true
      * }
      * ```
      *
      * @param endpointId - The endpoint ID.
-     * @param payload - Fields to change; at least one is required.
+     * @param payload - Fields to change; at least one is required. `url`
+     * (absolute HTTPS), `email`, `events`, `name` (string, or `null` to clear),
+     * `is_active` and `signing_enabled`.
      * @param accountId - Override the client's default account ID.
      * @returns The updated endpoint:
      * ```jsonc
@@ -822,8 +901,13 @@ function validateWebhookFields(
             throw new ValidationError(`Webhook ${key} must be a boolean`);
         }
     }
-    if (payload.name !== undefined && typeof payload.name !== 'string') {
-        throw new ValidationError('Webhook name must be a string');
+    // Only an update can clear the label; creation keeps its string-only contract.
+    if (
+        payload.name !== undefined
+        && typeof payload.name !== 'string'
+        && (required || payload.name !== null)
+    ) {
+        throw new ValidationError(required ? 'Webhook name must be a string' : 'Webhook name must be a string or null');
     }
 }
 

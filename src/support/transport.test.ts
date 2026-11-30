@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import axios from 'axios';
-import { AuthenticationResource } from '../resources/authentication';
 import { DocumentResource } from '../resources/documents';
 import { SignerDocumentsResource } from '../resources/signer-documents';
 import { SDK_USER_AGENT } from './transport';
@@ -26,11 +25,10 @@ describe('public resource transports', () => {
             },
         });
 
-        await new AuthenticationResource(http).login('user@example.com', 'password');
         await new DocumentResource(http).getPublic('doc-1');
         await new SignerDocumentsResource(http).self('access-code');
 
-        expect(seen).toHaveLength(3);
+        expect(seen).toHaveLength(2);
         for (const headers of seen) {
             expect(headers['Authorization']).toBeUndefined();
             expect(headers['X-Api-Key']).toBeUndefined();
@@ -62,11 +60,10 @@ describe('public resource transports', () => {
             return config;
         });
 
-        await new AuthenticationResource(http).login('user@example.com', 'password');
         await new DocumentResource(http).verify('sha256');
         await new SignerDocumentsResource(http).self('access-code');
 
-        expect(seen).toHaveLength(3);
+        expect(seen).toHaveLength(2);
         for (const headers of seen) {
             expect(headers['Authorization']).toBeUndefined();
             expect(headers['X-Api-Key']).toBeUndefined();
@@ -99,13 +96,10 @@ describe('public resource transports', () => {
             return config;
         });
 
-        await new AuthenticationResource(authenticated, undefined, undefined, publicHttp).login(
-            'user@example.com',
-            'password',
-        );
         await new DocumentResource(authenticated, undefined, undefined, publicHttp).getPublic(
             'doc-1',
         );
+        await new SignerDocumentsResource(authenticated, undefined, undefined, publicHttp).self('access-code');
 
         expect(seen).toHaveLength(2);
         for (const headers of seen) {
@@ -168,6 +162,7 @@ describe('public resource transports', () => {
             { hostname: 'other.example.com' }, { host: 'other.example.com' },
             { port: 444 }, { protocol: 'http:' }, { socketPath: '/tmp/other.sock' },
             { servername: 'other.example.com' }, { headers: { Host: 'other.example.com' } },
+            { agent: {} }, { agents: { https: {} } }, { lookup: () => undefined },
         ]) {
             const http = axios.create({ beforeRedirect: (options) => { Object.assign(options, changes); } });
             new DocumentResource(http);
@@ -177,5 +172,23 @@ describe('public resource transports', () => {
                 { headers: {}, url: 'https://api.example.com/start', method: 'GET' },
             )).toThrow('Redirect hooks must not change the destination');
         }
+    });
+
+    test('wraps a per-request redirect hook, which axios would otherwise use instead of the guard', async () => {
+        const http = axios.create();
+        new DocumentResource(http);
+        let dispatched: unknown;
+        http.defaults.adapter = async (config) => {
+            dispatched = config.beforeRedirect;
+            return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
+        };
+        const hook = () => undefined;
+        await http.get('https://api.example.com/start', { beforeRedirect: hook });
+        expect(dispatched).not.toBe(hook);
+        expect(() => (dispatched as typeof hook & ((...args: unknown[]) => void))(
+            { href: 'http://other.example.com/next', method: 'GET' },
+            { headers: {}, statusCode: 302 },
+            { headers: {}, url: 'https://api.example.com/start', method: 'GET' },
+        )).toThrow('Unsafe cross-origin redirect blocked');
     });
 });

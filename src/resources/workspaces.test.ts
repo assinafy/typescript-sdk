@@ -256,9 +256,8 @@ describe('WorkspaceResource', () => {
         for (const fileName of [
             'logo.JPG',
             'logo.jpeg',
-            'logo.gif',
             'logo.webp',
-            'logo.svg',
+            'logo.gif',
             'logo.bin',
         ]) {
             await workspaces.uploadLogo('w1', { buffer: Buffer.from([1]), fileName });
@@ -272,9 +271,8 @@ describe('WorkspaceResource', () => {
         expect(uploads).toEqual([
             { fileName: 'logo.JPG', contentType: 'image/jpeg' },
             { fileName: 'logo.jpeg', contentType: 'image/jpeg' },
-            { fileName: 'logo.gif', contentType: 'image/gif' },
             { fileName: 'logo.webp', contentType: 'image/webp' },
-            { fileName: 'logo.svg', contentType: 'image/svg+xml' },
+            { fileName: 'logo.gif', contentType: 'application/octet-stream' },
             { fileName: 'logo.bin', contentType: 'application/octet-stream' },
             { fileName: 'logo.data', contentType: 'image/avif' },
         ]);

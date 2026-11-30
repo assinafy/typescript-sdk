@@ -26,7 +26,7 @@ describe('AssinafyClient', () => {
         const headers = client.getAxiosInstance().defaults.headers as Record<string, unknown>;
         expect(headers['X-Api-Key']).toBeUndefined();
         expect(headers['Authorization']).toBeUndefined();
-        expect(client.auth).toBeDefined();
+        expect(client.oauth).toBeDefined();
         expect(client.signerDocuments).toBeDefined();
     });
 
@@ -137,7 +137,7 @@ describe('AssinafyClient', () => {
             unknown
         >;
         const publicHttp = (
-            client.auth as unknown as { publicHttp: { defaults: { headers: Record<string, unknown> } } }
+            client.oauth as unknown as { publicHttp: { defaults: { headers: Record<string, unknown> } } }
         ).publicHttp;
         const expected = `Assinafy-Typescript-SDK/v${packageJson.version}`;
 
@@ -152,7 +152,7 @@ describe('AssinafyClient', () => {
         const client = new AssinafyClient({ apiKey: 'secret-key' });
         const authenticated = client.getAxiosInstance();
         const publicHttp = (
-            client.auth as unknown as { publicHttp: AxiosInstance }
+            client.oauth as unknown as { publicHttp: AxiosInstance }
         ).publicHttp;
         const seen: string[] = [];
         const adapter = async (config: InternalAxiosRequestConfig) => {
@@ -186,7 +186,7 @@ describe('AssinafyClient', () => {
     test('does not copy privileged credentials to the public transport', () => {
         const client = new AssinafyClient({ apiKey: 'secret-key', accountId: 'acc' });
         const publicHttp = (
-            client.auth as unknown as { publicHttp: { defaults: { headers: Record<string, unknown> } } }
+            client.oauth as unknown as { publicHttp: { defaults: { headers: Record<string, unknown> } } }
         ).publicHttp;
         expect(publicHttp.defaults.headers['X-Api-Key']).toBeUndefined();
         expect(publicHttp.defaults.headers['Authorization']).toBeUndefined();
@@ -267,7 +267,7 @@ describe('AssinafyClient', () => {
         const client = new AssinafyClient({ apiKey: 'secret-key' });
         const authenticated = client.getAxiosInstance().defaults.beforeRedirect;
         const publicHttp = (
-            client.auth as unknown as { publicHttp: AxiosInstance }
+            client.oauth as unknown as { publicHttp: AxiosInstance }
         ).publicHttp.defaults.beforeRedirect;
         const redirect = { href: 'https://attacker.invalid/capture', method: 'POST' };
         const response = { headers: {}, statusCode: 307 };
@@ -503,7 +503,7 @@ describe('AssinafyClient', () => {
         expect(calls).toBe(1);
     });
 
-    test('retries caller-opted custom requests carrying an Idempotency-Key', async () => {
+    test('retries caller-opted POSTs carrying an Idempotency-Key, never a PUT or PATCH', async () => {
         const client = new AssinafyClient({ apiKey: 'k', accountId: 'acc', maxRetries: 2 });
         const ax = client.getAxiosInstance();
         let calls = 0;
@@ -536,13 +536,45 @@ describe('AssinafyClient', () => {
         expect(calls).toBe(2);
 
         calls = 0;
-        const putResponse = await ax.put(
+        await expect(ax.put(
             '/authentication/change-password',
             { value: 1 },
             { headers: { 'Idempotency-Key': 'operation-123' } },
-        );
-        expect(putResponse.data).toEqual({ status: 200, data: { id: 'created-once' } });
-        expect(calls).toBe(2);
+        )).rejects.toMatchObject({ response: { status: 429 } });
+        expect(calls).toBe(1);
+
+        calls = 0;
+        await expect(ax.patch(
+            '/documents/doc-1',
+            { name: 'renamed' },
+            { headers: { 'Idempotency-Key': 'operation-123' } },
+        )).rejects.toMatchObject({ response: { status: 429 } });
+        expect(calls).toBe(1);
+
+        calls = 0;
+        await expect(ax.post('/custom-operation', { value: 1 }, { headers: { 'Idempotency-Key': '  ' } }))
+            .rejects.toMatchObject({ response: { status: 429 } });
+        expect(calls).toBe(1);
+    });
+
+    test('gives up at once when Retry-After exceeds the retry cap', async () => {
+        const client = new AssinafyClient({ apiKey: 'k', accountId: 'acc', maxRetries: 2 });
+        const ax = client.getAxiosInstance();
+        let calls = 0;
+        ax.defaults.adapter = async (config) => {
+            calls++;
+            throw new axios.AxiosError('Too Many Requests', 'ERR_BAD_RESPONSE', config, {}, {
+                status: 429,
+                statusText: 'Too Many Requests',
+                headers: { 'retry-after': '86400' },
+                data: { status: 429, code: 'FreePlanEmailLimit', message: 'limit' },
+                config,
+            });
+        };
+
+        await expect(ax.post('/accounts/acc/envelopes', {}, { headers: { 'Idempotency-Key': 'k-1' } }))
+            .rejects.toMatchObject({ response: { status: 429 } });
+        expect(calls).toBe(1);
     });
 
     test('never retries GET /sign because reading it records a signer view', async () => {
@@ -784,11 +816,6 @@ describe('AssinafyClient', () => {
                 },
                 {
                     source: pdf,
-                    signers: [{ name: 'Signer', email: 'signer@example.com' }],
-                    metadata: null,
-                },
-                {
-                    source: pdf,
                     signers: [{ name: 'Signer' }],
                 },
                 {
@@ -855,33 +882,6 @@ describe('AssinafyClient', () => {
             for (const signers of duplicateContacts) {
                 await expect(
                     client.uploadAndRequestSignatures({ source: pdf, signers }),
-                ).rejects.toBeInstanceOf(ValidationError);
-            }
-            expect(requests).toBe(0);
-        });
-
-        test('validates signer metadata before uploading anything', async () => {
-            const client = new AssinafyClient({ apiKey: 'k', accountId: 'acc' });
-            let requests = 0;
-            client.getAxiosInstance().defaults.adapter = async (config) => {
-                requests++;
-                throw new Error(`unexpected request to ${config.url}`);
-            };
-            const circular: Record<string, unknown> = {};
-            circular['self'] = circular;
-
-            for (const metadata of [circular, { amount: 1n }, []]) {
-                await expect(
-                    client.uploadAndRequestSignatures({
-                        source: pdf,
-                        signers: [
-                            {
-                                name: 'Signer',
-                                email: 'signer@example.com',
-                                metadata: metadata as never,
-                            },
-                        ],
-                    }),
                 ).rejects.toBeInstanceOf(ValidationError);
             }
             expect(requests).toBe(0);
@@ -1036,12 +1036,12 @@ describe('AssinafyClient', () => {
                 : assignmentBody) as {
                     method: string;
                     signers: Array<{ id: string }>;
-                    copy_receivers?: string[];
+                    copy_receiver_ids?: string[];
                 };
             expect(body.method).toBe('virtual');
             expect(body.signers).toHaveLength(2);
             expect(body.signers.map((s) => s.id)).toEqual(['signer-1', 'signer-2']);
-            expect(body.copy_receivers).toEqual(['copy-1']);
+            expect(body.copy_receiver_ids).toEqual(['copy-1']);
 
             // Result shape: { document, assignment, signer_ids }.
             expect(result.signer_ids).toEqual(['signer-1', 'signer-2']);

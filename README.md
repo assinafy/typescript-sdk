@@ -5,14 +5,11 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs), com suporte
 a Node.js e Bun, tipos completos e builds ESM/CJS.
 
-O SDK mapeia as 147 operações do OpenAPI publicado (146 com métodos; a troca da sessão incorporada
-é reservada à página de embed da Assinafy), além das extensões de compatibilidade mantidas
+O SDK mapeia as 158 operações do OpenAPI publicado (142 com métodos; a troca da sessão incorporada
+e as rotas de login, senha, dois fatores e chave de API pertencem ao app da Assinafy), além das
+extensões de compatibilidade mantidas
 pela API. A referência completa, com payloads, respostas, erros e exemplos de cada recurso, está no
 **[manual em português](docs/README.md)**.
-
-Staging também oferece dez operações adicionais para agendamentos, observadores, qualificação
-dos signatários, histórico de notificações e estimativa de lembretes de envelopes; veja o
-[mapa de cobertura](docs/API_COVERAGE.md).
 
 ## Requisitos
 
@@ -58,9 +55,9 @@ cada etapa separadamente, siga o [fluxo completo do documento](docs/README.md#ci
 
 | Credencial | Uso |
 | --- | --- |
-| `apiKey` | Automação servidor a servidor no seu próprio workspace |
-| `token` | Sessão autenticada ou token de acesso OAuth |
-| Sem credencial | Login, recuperação de senha, leituras públicas, código do signatário e endpoints OAuth |
+| `apiKey` | Automação servidor a servidor no seu próprio workspace; o usuário a cria no app da Assinafy |
+| `token` | Token de acesso OAuth de um workspace conectado ao seu aplicativo |
+| Sem credencial | Leituras públicas, código do signatário e endpoints OAuth |
 
 ```ts
 const comChave = new AssinafyClient({
@@ -85,7 +82,7 @@ refresh token e revogação.
 | `apiKey` | — | Credencial `X-Api-Key` |
 | `token` | — | Credencial `Authorization: Bearer` |
 | `accountId` | — | Workspace padrão |
-| `baseUrl` | `https://api.assinafy.com.br/v1` | Ambiente da API |
+| `baseUrl` | `https://api.assinafy.com.br/v1` | URL da API |
 | `webhookSecret` | — | Verificação de assinatura Standard Webhooks |
 | `timeout` | `30000` | Timeout em milissegundos |
 | `maxRetries` | `2` | Retentativas seguras para HTTP 429 |
@@ -95,8 +92,7 @@ O [manual de configuração](docs/README.md#configuração) explica retentativas
 
 ## Fluxo de integração
 
-1. Configure o cliente com uma chave de API ou conclua o fluxo OAuth no mesmo ambiente do
-   workspace.
+1. Configure o cliente com uma chave de API ou conclua o fluxo OAuth.
 2. Crie ou localize os signatários.
 3. Envie o PDF e aguarde o processamento dos metadados.
 4. Estime o custo e crie o assignment com a verificação e a notificação desejadas, ou envie vários
@@ -104,8 +100,9 @@ O [manual de configuração](docs/README.md#configuração) explica retentativas
 5. Entregue a URL de assinatura, ou exiba a tela de assinatura dentro do seu app com
    `client.embed`, e valide os webhooks antes de processar eventos.
 6. Acompanhe a conclusão e baixe o documento assinado ou o certificado.
-7. Gerencie termos com `client.contracts`; em staging, agende com
-   `client.scheduledSends` e acompanhe o estado `pending`, `sent` ou `failed`.
+7. Gerencie termos com `client.contracts`; agende com `client.scheduledSends` e acompanhe o
+   estado `pending`, `sent` ou `failed`; cancele um documento e mantenha-o com
+   `client.documents.cancel()`.
 
 WhatsApp, biometria com documento e face, certificado digital ICP-Brasil e a verificação `Bypass`
 (habilitada por conta) têm pré-requisitos específicos; `workspaces.get(id, { expand:
@@ -116,16 +113,16 @@ signatário no navegador. Consulte os [ramos de assinatura](docs/README.md#ramos
 
 | Recurso | Área |
 | --- | --- |
-| `client.documents` | Upload, consulta, artefatos, tags e criação por template |
+| `client.documents` | Upload, consulta, artefatos, tags, observadores, cancelamento e criação por template |
 | `client.signers` | Cadastro, busca e atualização de signatários |
 | `client.assignments` | Solicitações, custos, notificações e revisão de identidade |
 | `client.envelopes` | Vários documentos aos mesmos signatários, um convite e uma cobrança |
 | `client.embed` | Origens e sessões de uso único para assinar dentro do seu app |
-| `client.scheduledSends` | Assignments e envelopes agendados (staging) |
+| `client.scheduledSends` | Assignments e envelopes agendados |
 | `client.contracts` | Termos, famílias, renovação e encerramento de contratos |
 | `client.templates`, `client.tags`, `client.fields` | Conteúdo reutilizável e campos |
-| `client.workspaces`, `client.users` | Workspace, tema, uso do plano, política de notificações, preferências e MFA/TOTP |
-| `client.auth`, `client.oauth` | Login, chaves de API e OAuth 2.1 |
+| `client.workspaces`, `client.users` | Workspace, tema, uso do plano, política de notificações e preferências |
+| `client.oauth` | Autorização OAuth 2.1, tokens e dados do usuário |
 | `client.webhooks`, `client.webhookVerifier` | Endpoints, entregas e autenticação de eventos |
 | `client.signerDocuments` | Fluxo público e autenticado do signatário |
 
@@ -138,7 +135,7 @@ com o pacote documentam os payloads completos.
 - [Manual completo em português](docs/README.md)
 - [Complete manual in English](docs/README.en.md)
 - [Cobertura da API](docs/API_COVERAGE.md)
-- [Compatibilidade entre ambientes](docs/COMPATIBILITY.md)
+- [Notas de compatibilidade](docs/COMPATIBILITY.md)
 - [Processo de release](docs/RELEASING.md)
 - [Documentação oficial da API](https://api.assinafy.com.br/v1/docs)
 

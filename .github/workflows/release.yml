@@ -1,7 +1,6 @@
 name: Release
 
-# GitLab is canonical and mirrors tags to GitHub. A tag push is therefore the
-# reliable release signal; GitHub `release` events are not created by mirroring.
+# A pushed `v*` tag is the release signal.
 on:
   push:
     tags:
