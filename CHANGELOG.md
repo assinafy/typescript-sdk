@@ -87,9 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   headers carry over, and a change to the next hop's destination is refused. A
   per-request `beforeRedirect` (even `null`) or `sensitiveHeaders` can no longer
   remove the redirect guard or the stripping of `Authorization` and `X-Api-Key`;
-  a request using axios's `fetch` adapter follows no redirects; and a request
-  configured for axios's non-legacy interceptor ordering is refused, so the
-  SDK's checks always run after caller interceptors.
+  only axios's `http` adapter (resolved as axios resolves it) follows redirects
+  automatically, so the `fetch` adapter or any other adapter gets
+  `maxRedirects: 0`; and a request configured for axios's non-legacy
+  interceptor ordering is refused, so the SDK's checks always run after caller
+  interceptors.
 - Credentialed requests refuse `socketPath`, `transport`, `lookup` and a `Host`
   or `:authority` header, which would send them to another socket behind the
   configured API origin.
@@ -108,7 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `@types/bun` 1.4.5, `@types/node` 22.20.7 and ESLint 10.16; the ESLint
-  config uses `defineConfig`.
+  config uses `defineConfig`. ESLint's `cross-spawn` is pinned to 7.1.2.
 
 ## [3.1.0] - 2026-11-24
 

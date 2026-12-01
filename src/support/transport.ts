@@ -1,4 +1,4 @@
-import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios';
+import axios, { type AxiosInstance, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios';
 import { version } from '../../package.json';
 import { ValidationError } from '../errors';
 
@@ -118,15 +118,21 @@ function withCredentialHeaders(value: unknown): string[] {
     return names;
 }
 
-/** Whether axios would dispatch with its fetch adapter (the first known name wins). */
-function selectsFetchAdapter(adapter: unknown): boolean {
-    for (const entry of Array.isArray(adapter) ? adapter : [adapter]) {
-        const name = typeof entry === 'string' ? entry.toLowerCase()
-            : (entry as { adapterName?: unknown } | null)?.adapterName;
-        if (name === 'fetch') return true;
-        if (name === 'http' || typeof entry === 'function') return false;
+/**
+ * Whether the adapter axios will really dispatch with may follow redirects
+ * without the SDK's hooks: every adapter but axios's own `http` one (compared
+ * by identity, so a function named `http` does not count), resolved as axios
+ * resolves it. Fails closed for fetch, adapter functions and anything axios
+ * cannot resolve. (axios's XHR adapter ignores `maxRedirects`, but axios
+ * disables it at load time wherever `XMLHttpRequest` is absent, as in Node.js
+ * and Bun.)
+ */
+function followsRedirectsUnguarded(config: InternalAxiosRequestConfig): boolean {
+    try {
+        return axios.getAdapter(config.adapter, config) !== axios.getAdapter('http', config);
+    } catch {
+        return true;
     }
-    return false;
 }
 
 export function applySdkTransportDefaults(http: AxiosInstance): AxiosInstance {
@@ -138,8 +144,8 @@ export function applySdkTransportDefaults(http: AxiosInstance): AxiosInstance {
     // the default when axios merges configs, so both are re-applied to every
     // request. This runs after any interceptor a caller adds only under axios's
     // default (legacy) interceptor ordering, so the other ordering is refused.
-    // The fetch adapter follows redirects natively without these hooks, so it
-    // gets no redirects at all. Custom adapter functions are caller-owned.
+    // Any adapter but axios's http one would follow redirects without these
+    // hooks, so it gets no automatic redirects at all.
     if (http.interceptors?.request && !REDIRECT_INTERCEPTED.has(http)) {
         REDIRECT_INTERCEPTED.add(http);
         http.interceptors.request.use((config) => {
@@ -148,7 +154,7 @@ export function applySdkTransportDefaults(http: AxiosInstance): AxiosInstance {
             }
             config.beforeRedirect = guardedHook(config.beforeRedirect as GuardedRedirect | null | undefined);
             config.sensitiveHeaders = withCredentialHeaders(config.sensitiveHeaders);
-            if (selectsFetchAdapter(config.adapter)) config.maxRedirects = 0;
+            if (followsRedirectsUnguarded(config)) config.maxRedirects = 0;
             return config;
         });
     }

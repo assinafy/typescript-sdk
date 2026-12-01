@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import axios from 'axios';
+import axios, { type InternalAxiosRequestConfig } from 'axios';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { DocumentResource } from '../resources/documents';
 import { SignerDocumentsResource } from '../resources/signer-documents';
 import { SDK_USER_AGENT } from './transport';
@@ -215,10 +217,43 @@ describe('public resource transports', () => {
             modes.push(input.redirect);
             return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
         };
-        for (const adapter of ['fetch', ['fetch', 'http']] as const) {
+        // axios's fetch adapter carries no name: passed as a resolved function it is still axios's own.
+        const resolvedFetch = axios.getAdapter('fetch', { env: { fetch } } as never);
+        for (const adapter of ['fetch', ['fetch', 'http'], resolvedFetch, [resolvedFetch]]) {
             await http.get('https://api.example.com/start', { adapter: adapter as never, env: { fetch } as never });
         }
-        expect(modes).toEqual(['manual', 'manual']);
+        expect(modes).toEqual(['manual', 'manual', 'manual', 'manual']);
+    });
+
+    test('turns off automatic redirects for any adapter but axios\'s http one', async () => {
+        const http = axios.create();
+        new DocumentResource(http);
+        const seen: unknown[] = [];
+        const adapter = async (config: InternalAxiosRequestConfig) => {
+            seen.push(config.maxRedirects);
+            return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
+        };
+        const namedHttp = Object.assign(async (config: InternalAxiosRequestConfig) => adapter(config), { adapterName: 'http' });
+        await http.get('https://api.example.com/start', { adapter });
+        await http.get('https://api.example.com/start', { adapter: [adapter] });
+        await http.get('https://api.example.com/start', { adapter: namedHttp });
+        expect(seen).toEqual([0, 0, 0]);
+    });
+
+    test('keeps same-origin redirects on axios\'s own http adapter', async () => {
+        const server = createServer((request, response) => {
+            if (request.url === '/start') response.writeHead(302, { Location: '/next' }).end();
+            else response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"reached":true}');
+        });
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        try {
+            const { port } = server.address() as AddressInfo;
+            const http = axios.create({ baseURL: `http://127.0.0.1:${port}`, adapter: 'http' });
+            new DocumentResource(http);
+            expect((await http.get('/start')).data).toEqual({ reached: true });
+        } finally {
+            await new Promise((resolve) => server.close(resolve));
+        }
     });
 
     test('refuses the non-legacy interceptor ordering that would run caller interceptors after the guard', async () => {

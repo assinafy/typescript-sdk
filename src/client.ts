@@ -525,10 +525,11 @@ export class AssinafyClient {
      * Same-origin absolute URLs are supported; cross-origin requests are
      * rejected before dispatch, and credentials are removed from cross-origin
      * redirects. These checks run after your interceptors under axios's default
-     * interceptor ordering (the other ordering is refused) and hold for the
-     * built-in adapters; a custom adapter function or an interceptor that undoes
-     * an SDK refusal is your own transport code. Use a separate axios client for
-     * unrelated hosts.
+     * interceptor ordering (the other ordering is refused). Only axios's `http`
+     * adapter follows redirects automatically; any other adapter gets
+     * `maxRedirects: 0`. An adapter function, a `transformRequest` function or an
+     * interceptor that undoes an SDK refusal is your own transport code. Use a
+     * separate axios client for unrelated hosts.
      *
      * @example
      * ```ts
