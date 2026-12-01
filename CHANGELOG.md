@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [4.0.0] - 2026-11-30
+## [4.0.1] - 2026-12-01
 
 ### Breaking changes
 
@@ -1164,8 +1164,8 @@ signer fields with `cpf` and `whatsapp_phone_number`.
 - High-level `uploadAndRequestSignatures` helper on `AssinafyClient`.
 - `PaginatedResult<T>` with parsed `X-Pagination-*` header meta.
 
-[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.0.0...HEAD
-[4.0.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.0.0
+[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.0.1...HEAD
+[4.0.1]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.0.1
 [3.1.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v3.1.0
 [3.0.2]: https://github.com/assinafy/typescript-sdk/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/assinafy/typescript-sdk/compare/v3.0.0...v3.0.1
