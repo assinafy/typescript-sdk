@@ -19,7 +19,7 @@ export class EmbedResource extends BaseResource {
      * @param accountId - Override the client's default account ID.
      * @returns Registered origins:
      * ```jsonc
-     * [{ "id": "1052c7d8e9f0a1b2c3d4e5f6a7b8", "origin": "https://app.example.com", "created_at": "2026-11-04T12:05:00Z" }]
+     * [{ "id": "100000000000000000000000000e", "origin": "https://app.example.com", "created_at": "2026-11-04T12:05:00Z" }]
      * ```
      * @throws {ValidationError} If no account ID is available.
      * @throws {ApiError} `403` (`PlanRestricted`, or an OAuth application token).
@@ -44,7 +44,7 @@ export class EmbedResource extends BaseResource {
      * @param origin - Origin of the page that will host the iframe.
      * @param accountId - Override the client's default account ID.
      * @returns The stored origin, e.g.
-     * `{ "id": "1052c7d8e9f0a1b2c3d4e5f6a7b8", "origin": "https://app.example.com", "created_at": "2026-11-04T12:05:00Z" }`.
+     * `{ "id": "100000000000000000000000000e", "origin": "https://app.example.com", "created_at": "2026-11-04T12:05:00Z" }`.
      * @throws {ValidationError} If `origin` is blank.
      * @throws {ApiError} `400` when it is invalid, already registered, or the
      * account has 10; `403` (`PlanRestricted`, or an OAuth application token).
@@ -126,7 +126,7 @@ export class EmbedResource extends BaseResource {
      * @returns The session:
      * ```jsonc
      * {
-     *   "url": "https://app.assinafy.com.br/embed/3b1f0c7e9a2d4c58b6e1f4a07d93c2e85a1b0f6d4c7e2a9183b5d6f0e4c8a712",
+     *   "url": "https://app.assinafy.com.br/embed/1000000000000000000000000000000000000000000000000000000000000001",
      *   "expires_at": "2026-11-04T12:05:00Z"
      * }
      * ```

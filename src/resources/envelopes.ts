@@ -56,20 +56,20 @@ export class EnvelopeResource extends BaseResource {
      * ```jsonc
      * {
      *   "data": [{
-     *     "id": "1052a1f0c3d4e5f6a7b8c9d0e1f2",
+     *     "id": "100000000000000000000000000f",
      *     "name": "Admission kit",
      *     "message": "Please sign the documents below.",
      *     "documents": [{
-     *       "id": "1052a1e9b8c7d6e5f4a3b2c1d0e9",
+     *       "id": "1000000000000000000000000010",
      *       "position": 1,
      *       "name": "contract.pdf",
      *       "status": "pending_signature",
      *       "artifacts": {
-     *         "original": "https://api.assinafy.com.br/v1/documents/1052a1e9b8c7d6e5f4a3b2c1d0e9/download/original",
-     *         "thumbnail": "https://api.assinafy.com.br/v1/documents/1052a1e9b8c7d6e5f4a3b2c1d0e9/thumbnail"
+     *         "original": "https://api.assinafy.com.br/v1/documents/1000000000000000000000000010/download/original",
+     *         "thumbnail": "https://api.assinafy.com.br/v1/documents/1000000000000000000000000010/thumbnail"
      *       },
      *       "signers": [{
-     *         "id": "1052a1d4c3b2a1f0e9d8c7b6a5f4",
+     *         "id": "1000000000000000000000000011",
      *         "full_name": "Ana Souza",
      *         "email": "ana@example.com",
      *         "whatsapp_phone_number": null,
@@ -79,8 +79,8 @@ export class EnvelopeResource extends BaseResource {
      *     }],
      *     "counts": { "pending_signature": 1 },   // documents per status; no envelope-level status
      *     "signing_urls": [{
-     *       "signer_id": "1052a1d4c3b2a1f0e9d8c7b6a5f4",
-     *       "url": "https://app.assinafy.com.br/sign/1052a1e9b8c7d6e5f4a3b2c1d0e9?email=ana%40example.com",
+     *       "signer_id": "1000000000000000000000000011",
+     *       "url": "https://app.assinafy.com.br/sign/1000000000000000000000000010?email=ana%40example.com",
      *       "embedded": false
      *     }],
      *     "created_at": "2026-11-11T14:00:00Z"
@@ -326,8 +326,8 @@ export class EnvelopeResource extends BaseResource {
      * @returns What happened to each document:
      * ```jsonc
      * [
-     *   { "id": "1052a1e9b8c7d6e5f4a3b2c1d0e9", "status": "cancelled", "cancelled": true },
-     *   { "id": "1052a1eaf9e8d7c6b5a4f3e2d1c0", "status": "certificated", "cancelled": false }
+     *   { "id": "1000000000000000000000000010", "status": "cancelled", "cancelled": true },
+     *   { "id": "1000000000000000000000000012", "status": "certificated", "cancelled": false }
      * ]
      * ```
      * @throws {ValidationError} If an ID is missing or invalid.
@@ -363,9 +363,9 @@ export class EnvelopeResource extends BaseResource {
      *     "id": 7731204,
      *     "event": "signer_signed_document",
      *     "message": "Ana Souza signed the document",
-     *     "payload": { "signer": { "id": "1052a1d4c3b2a1f0e9d8c7b6a5f4" } },  // same keys as that event's webhook
+     *     "payload": { "signer": { "id": "1000000000000000000000000011" } },  // same keys as that event's webhook
      *     "origin": { "ip": "203.0.113.10", "user-agent": "Mozilla/5.0" },
-     *     "document_id": "1052a1e9b8c7d6e5f4a3b2c1d0e9",
+     *     "document_id": "1000000000000000000000000010",
      *     "document_name": "contract.pdf",
      *     "created_at": "2026-11-11T14:05:00Z"
      *   }],
@@ -518,7 +518,7 @@ export class EnvelopeResource extends BaseResource {
      * @param accountId - Override the client's default account ID.
      * @returns Delivery acknowledgement:
      * ```jsonc
-     * { "is_sent": true, "envelope_id": "1052a1f0c3d4e5f6a7b8c9d0e1f2", "signer_id": "1052a1d4c3b2a1f0e9d8c7b6a5f4" }
+     * { "is_sent": true, "envelope_id": "100000000000000000000000000f", "signer_id": "1000000000000000000000000011" }
      * ```
      * @throws {ValidationError} If an ID is missing or invalid.
      * @throws {ApiError} `400` when the signer has nothing left to sign or credits

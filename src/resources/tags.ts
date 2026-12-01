@@ -35,14 +35,14 @@ export class TagResource extends BaseResource {
      * ```jsonc
      * [
      *   {
-     *     "id": "103aa221874346e6b3de41688526",
+     *     "id": "1000000000000000000000000015",
      *     "name": "Contracts",
      *     "color": "ff8800",              // 6-char hex, no leading '#'
      *     "created_at": "2026-07-18T19:03:45Z",
      *     "updated_at": "2026-07-18T19:03:45Z"
      *   },
      *   {
-     *     "id": "103aa252123d3bf1843a317ee0e6",
+     *     "id": "100000000000000000000000000c",
      *     "name": "Invoices",
      *     "color": null,                  // no color set
      *     "created_at": "2026-07-18T19:09:03Z",
@@ -109,7 +109,7 @@ export class TagResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "tag",
-     *   "id": "103ad216fdc641c8f0465678c813",
+     *   "id": "1000000000000000000000000016",
      *   "name": "Contracts",
      *   "color": "ff8800",
      *   "created_at": "2026-07-19T17:24:46Z",
@@ -167,7 +167,7 @@ export class TagResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "tag",
-     *   "id": "103ad216fdc641c8f0465678c813",
+     *   "id": "1000000000000000000000000016",
      *   "name": "Contracts",
      *   "color": "112233",
      *   "created_at": "2026-07-19T17:24:46Z",
@@ -182,12 +182,12 @@ export class TagResource extends BaseResource {
      * @example
      * ```ts
      * // rename + recolor
-     * await client.tags.update('103ad216fdc641c8f0465678c813', {
+     * await client.tags.update('1000000000000000000000000016', {
      *   name: 'Signed contracts',
      *   color: '112233',
      * });
      * // clear the color, keep the name
-     * await client.tags.update('103ad216fdc641c8f0465678c813', { color: null });
+     * await client.tags.update('1000000000000000000000000016', { color: null });
      * ```
      */
     async update(tagId: string, payload: IUpdateTagPayload, accountId?: string): Promise<ITag> {
@@ -228,9 +228,9 @@ export class TagResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const { deleted } = await client.tags.delete('103ad216fdc641c8f0465678c813');
+     * const { deleted } = await client.tags.delete('1000000000000000000000000016');
      * // detach from every document/template, then delete
-     * await client.tags.delete('103ad216fdc641c8f0465678c813', { force: true });
+     * await client.tags.delete('1000000000000000000000000016', { force: true });
      * ```
      */
     async delete(

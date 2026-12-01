@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `IMfaRecoveryCodes`, `IMfaReauth`, `IConfirmTotpPayload`). Authenticate with
   an API key, which the user creates in the app, or an OAuth access token from
   `client.oauth`.
+- `documents.sendToken()` takes no `channel` argument and `SendTokenChannel` is
+  removed: the API accepts only e-mail, which the SDK always sends.
 - `webhooks.get()` returns `IWebhookSubscription` and never `null`: a workspace
   without an endpoint answers a blank subscription with `url: null`, and a
   `404` (an unknown workspace) is thrown as an `ApiError`.
@@ -80,6 +82,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Assignment copy receivers (`copy_receivers`, `uploadAndRequestSignatures()`'s
   `copyReceivers` and scheduled assignments) are sent as `copy_receiver_ids`,
   the field the API reads, so they are no longer dropped.
+- A redirect hook passed to the SDK's transports gets only plain values and a
+  copy of the headers, never a live routing object: only the path and ordinary
+  headers carry over, and a change to the next hop's destination is refused. A
+  per-request `beforeRedirect` (even `null`) or `sensitiveHeaders` can no longer
+  remove the redirect guard or the stripping of `Authorization` and `X-Api-Key`;
+  a request using axios's `fetch` adapter follows no redirects; and a request
+  configured for axios's non-legacy interceptor ordering is refused, so the
+  SDK's checks always run after caller interceptors.
+- Credentialed requests refuse `socketPath`, `transport`, `lookup` and a `Host`
+  or `:authority` header, which would send them to another socket behind the
+  configured API origin.
+- A file-path upload rechecks the 25 MB limit on the bytes actually read.
 - `signerDocuments.sign()` accepts `[]` for a virtual assignment.
 - WhatsApp numbers accept the Brazilian forms the API normalizes, such as
   `(48) 99999-0000`, besides E.164.

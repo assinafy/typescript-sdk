@@ -75,6 +75,10 @@ export async function loadSource(
             reason: error instanceof Error ? error.message : String(error),
         });
     }
+    // The file can grow between stat() and readFile(): check what was read.
+    if (options.maxBytes !== undefined && buffer.byteLength > options.maxBytes) {
+        throw fileTooLarge(buffer.byteLength, options.maxBytes);
+    }
     return { buffer, fileName: source.fileName ?? path.basename(source.filePath) };
 }
 

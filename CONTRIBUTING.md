@@ -70,7 +70,7 @@ directly to the default branch.
   multi-step workflow.
 - Keep public request and response types explicit. Do not hide malformed API
   responses behind fabricated defaults or broad `unknown` return values.
-- Keep authentication boundaries intact: public, login, and signer-access-code
+- Keep authentication boundaries intact: public, OAuth, and signer-access-code
   operations must not inherit API-key or bearer-token defaults.
 - Reuse the resource, upload, pagination, path, retry, and header helpers rather
   than duplicating transport behavior.
@@ -115,8 +115,7 @@ resource, and force-deletes that workspace in `finally`. It always requires
 An interrupted process can still leave fixtures behind, so inspect the account
 after a run.
 
-Optional fixtures extend coverage: `ASSINAFY_TEST_LOGIN_EMAIL` plus
-`ASSINAFY_TEST_LOGIN_PASSWORD`; `ASSINAFY_SIGNER_ACCESS_CODE` and optionally
+Optional fixtures extend coverage: `ASSINAFY_SIGNER_ACCESS_CODE` and optionally
 `ASSINAFY_SIGNER_OTP`; `ASSINAFY_PUBLIC_DOCUMENT_ID`; and an HTTPS
 `ASSINAFY_TEST_WEBHOOK_URL`. Missing prerequisites are printed as `SKIP`, never
 silently treated as passing coverage.

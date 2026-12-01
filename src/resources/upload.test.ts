@@ -193,6 +193,19 @@ describe('loadSource', () => {
         }
     });
 
+    test('rechecks the size of what was read when the file grew after stat', async () => {
+        const directory = await fs.mkdtemp(path.join(tmpdir(), 'assinafy-upload-grow-'));
+        const filePath = path.join(directory, 'contract.pdf');
+        await fs.writeFile(filePath, '%PDF-1.7');
+        const readFile = spyOn(fs, 'readFile').mockResolvedValueOnce(Buffer.alloc(32) as never);
+        try {
+            await expect(loadSource({ filePath }, { maxBytes: 16 })).rejects.toBeInstanceOf(ValidationError);
+        } finally {
+            readFile.mockRestore();
+            await fs.rm(directory, { recursive: true, force: true });
+        }
+    });
+
     test('rejects an oversized disk file from stat before attempting to read it', async () => {
         const directory = await fs.mkdtemp(path.join(tmpdir(), 'assinafy-upload-size-'));
         const filePath = path.join(directory, 'large.pdf');

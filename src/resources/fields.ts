@@ -69,7 +69,7 @@ export class FieldsResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "field_definition",
-     *   "id": "103ad21709d15eca8c48085b5b8f",
+     *   "id": "1000000000000000000000000013",
      *   "name": "Employee CPF",
      *   "type": "cpf",
      *   "regex": null,
@@ -173,7 +173,7 @@ export class FieldsResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "field_definition",
-     *   "id": "103ad21709d15eca8c48085b5b8f",
+     *   "id": "1000000000000000000000000013",
      *   "name": "Employee CPF",
      *   "type": "cpf",
      *   "regex": null,
@@ -190,7 +190,7 @@ export class FieldsResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const field = await client.fields.get('103ad21709d15eca8c48085b5b8f');
+     * const field = await client.fields.get('1000000000000000000000000013');
      * ```
      */
     async get(fieldId: string, accountId?: string): Promise<IFieldDefinition> {
@@ -226,7 +226,7 @@ export class FieldsResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "field_definition",
-     *   "id": "103ad21709d15eca8c48085b5b8f",
+     *   "id": "1000000000000000000000000013",
      *   "name": "Employee CPF (renamed)",
      *   "type": "cpf",
      *   "regex": null,
@@ -246,7 +246,7 @@ export class FieldsResource extends BaseResource {
      *
      * @example
      * ```ts
-     * await client.fields.update('103ad21709d15eca8c48085b5b8f', {
+     * await client.fields.update('1000000000000000000000000013', {
      *   name: 'Employee CPF (renamed)',
      *   is_active: false,
      * });
@@ -292,7 +292,7 @@ export class FieldsResource extends BaseResource {
      *
      * @example
      * ```ts
-     * await client.fields.delete('103ad21709d15eca8c48085b5b8f');
+     * await client.fields.delete('1000000000000000000000000013');
      * ```
      */
     async delete(fieldId: string, accountId?: string): Promise<void> {
@@ -343,7 +343,7 @@ export class FieldsResource extends BaseResource {
      * @example
      * ```ts
      * const result = await client.fields.validate(
-     *   '103ad21709d15eca8c48085b5b8f',
+     *   '1000000000000000000000000013',
      *   '123.456.789-09',
      * );
      * if (!result.success) console.warn(result.error_message);

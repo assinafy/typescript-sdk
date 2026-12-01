@@ -583,7 +583,6 @@ type SignerShape = {
   has_signature?: boolean;            // signer-self response only
   has_initial?: boolean;              // signer-self response only
   is_signature_reusable?: boolean;    // signer-self response only
-  metadata?: Record<string, unknown>;
 };
 ```
 
@@ -804,19 +803,18 @@ methods always require an explicit account ID.
 // Upload from a file path (recommended)
 const doc = await client.documents.upload(
   { filePath: './contract.pdf' },
-  { name: 'Service agreement', metadata: { type: 'service' } },
+  { name: 'Service agreement' },
 );
-// `metadata` is a compatibility multipart part outside the published schema.
 // `name` sets the filename of the file part; it is not sent as a separate field.
 // When omitted, it defaults to the original filename. The API appends `.pdf`
 // when absent, so
 // the document above is stored as 'Service agreement.pdf'. Accents are
 // transliterated by the API ('Contrato de Serviço' → 'Contrato de Servico.pdf').
 // → {
-//   resource: 'document', id: '1031…', account_id: '102d…', template_id: null,
+//   resource: 'document', id: '1000…', account_id: 'acc_example', template_id: null,
 //   name: 'Service agreement.pdf', status: 'uploaded',
 //   artifacts: { original: 'https://…/download/original' },
-//   signing_url: 'https://app…/sign/1031…',
+//   signing_url: 'https://app…/sign/1000…',
 //   pages: [],                 // populated once status reaches `metadata_ready`
 //   tags: [], is_closed: false, created_at: '2026-…', updated_at: '2026-…'
 // }
@@ -859,7 +857,7 @@ await client.documents.cancel(doc.id);
 await client.documents.delete(doc.id);
 
 // Verify a signed document by its Assinafy signature hash
-await client.documents.verify('FE32EDDADE7CBDDCBB934E7402047450B0E59C02');
+await client.documents.verify('0123456789ABCDEF0123456789ABCDEF01234567');
 
 // Public endpoints (no auth)
 await client.documents.getPublic(doc.id);
@@ -1027,7 +1025,7 @@ await client.signers.create({
   email: 'signer@example.com',
   cpf: '123.456.789-00', // legacy compatibility input; non-digits are stripped
 });
-// → { id: '19e6…', full_name: 'Example Signer', email: 'signer@example.com',
+// → { id: '1000…', full_name: 'Example Signer', email: 'signer@example.com',
 //     whatsapp_phone_number: null, has_accepted_terms: false }
 // (note: `cpf` is accepted on input but never echoed back by the API)
 
@@ -1817,7 +1815,6 @@ const result = await client.uploadAndRequestSignatures({
     { name: 'Example Signer B', email: 'signer-b@example.com' },
   ],
   message: 'Please sign',
-  metadata: { year: 2026 }, // compatibility upload part; omit for file-only wire format
   waitForReady: true,
   waitOptions: { maxWaitMs: 30_000, pollIntervalMs: 1_000 },
   expiresAt: '2027-12-31T00:00:00Z',

@@ -558,7 +558,6 @@ type SignerShape = {
   has_signature?: boolean;            // só na resposta de signers/self
   has_initial?: boolean;              // só na resposta de signers/self
   is_signature_reusable?: boolean;    // só na resposta de signers/self
-  metadata?: Record<string, unknown>;
 };
 ```
 
@@ -770,19 +769,18 @@ exigem um ID de conta explícito.
 // Envio a partir de um caminho de arquivo (recomendado)
 const doc = await client.documents.upload(
   { filePath: './contrato.pdf' },
-  { name: 'Contrato de prestação', metadata: { tipo: 'servico' } },
+  { name: 'Contrato de prestação' },
 );
-// `metadata` é uma parte multipart de compatibilidade fora do schema oficial.
 // `name` define o nome do arquivo na parte multipart; não é enviado como campo
 // separado. Se omitido, usa o nome do arquivo original. A API acrescenta
 // `.pdf` quando falta, então o documento acima é salvo como
 // 'Contrato de prestação.pdf'. A API translitera acentos
 // ('Contrato de Serviço' → 'Contrato de Servico.pdf').
 // → {
-//   resource: 'document', id: '1031…', account_id: '102d…', template_id: null,
+//   resource: 'document', id: '1000…', account_id: 'acc_example', template_id: null,
 //   name: 'Contrato de prestacao.pdf', status: 'uploaded',
 //   artifacts: { original: 'https://…/download/original' },
-//   signing_url: 'https://app…/sign/1031…',
+//   signing_url: 'https://app…/sign/1000…',
 //   pages: [],                 // preenchido quando o status chega a `metadata_ready`
 //   tags: [], is_closed: false, created_at: '2026-…', updated_at: '2026-…'
 // }
@@ -825,7 +823,7 @@ await client.documents.cancel(doc.id);
 await client.documents.delete(doc.id);
 
 // Verifique um documento assinado pelo hash de assinatura Assinafy
-await client.documents.verify('FE32EDDADE7CBDDCBB934E7402047450B0E59C02');
+await client.documents.verify('0123456789ABCDEF0123456789ABCDEF01234567');
 
 // Endpoints públicos (sem autenticação)
 await client.documents.getPublic(doc.id);
@@ -985,7 +983,7 @@ await client.signers.create({
   email: 'signatario@exemplo.com.br',
   cpf: '123.456.789-00', // entrada de compatibilidade; não dígitos são removidos
 });
-// → { id: '19e6…', full_name: 'Signatário Exemplo', email: 'signatario@exemplo.com.br',
+// → { id: '1000…', full_name: 'Signatário Exemplo', email: 'signatario@exemplo.com.br',
 //     whatsapp_phone_number: null, has_accepted_terms: false }
 // (observação: `cpf` é aceito na entrada, mas a API nunca o devolve)
 
@@ -1760,7 +1758,6 @@ const resultado = await client.uploadAndRequestSignatures({
     { name: 'Signatário Exemplo B', email: 'signatario-b@exemplo.com.br' },
   ],
   message: 'Por favor, assine',
-  metadata: { ano: 2026 }, // parte de compatibilidade; omita para o formato só-arquivo
   waitForReady: true,
   waitOptions: { maxWaitMs: 30_000, pollIntervalMs: 1_000 },
   expiresAt: '2027-12-31T00:00:00Z',

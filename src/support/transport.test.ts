@@ -174,6 +174,124 @@ describe('public resource transports', () => {
         }
     });
 
+    test('never hands a redirect hook a live routing object', () => {
+        const start = { headers: {}, url: 'https://api.example.com/start', method: 'GET' };
+        const hooks: Array<(options: Record<string, unknown>) => void> = [
+            (options) => { (options['agents'] as Record<string, unknown>)['https'] = {}; },
+            (options) => {
+                ((options['agents'] as Record<string, Record<string, unknown>>)['https'])!['createConnection'] = () => undefined;
+            },
+            (options) => { (options['nativeProtocols'] as Record<string, unknown>)['https:'] = {}; },
+            (options) => { (options['agent'] as Record<string, unknown>)['createConnection'] = () => undefined; },
+            (options) => { options['createConnection'] = () => undefined; },
+            (options) => { options['lookup'] = () => undefined; },
+        ];
+        for (const mutate of hooks) {
+            const connect = () => 'original';
+            const agent = { createConnection: connect };
+            const agents = { https: agent };
+            const nativeProtocols = { 'https:': { request: connect } };
+            const http = axios.create({ beforeRedirect: (options) => mutate(options as Record<string, unknown>) });
+            new DocumentResource(http);
+            const options = {
+                href: 'https://api.example.com/next', hostname: 'api.example.com', protocol: 'https:',
+                method: 'GET', agent, agents, nativeProtocols, headers: {},
+            };
+            expect(() => http.defaults.beforeRedirect?.(options, { headers: {}, statusCode: 302 }, start)).toThrow();
+            expect(options.agents).toBe(agents);
+            expect(agents.https).toBe(agent);
+            expect(agent.createConnection).toBe(connect);
+            expect(nativeProtocols['https:'].request).toBe(connect);
+            expect(options).not.toHaveProperty('createConnection');
+            expect(options).not.toHaveProperty('lookup');
+        }
+    });
+
+    test('sends no automatic redirect through the fetch adapter, which cannot run the guard', async () => {
+        const http = axios.create({ headers: { 'X-Api-Key': 'secret' } });
+        new DocumentResource(http);
+        const modes: string[] = [];
+        const fetch = async (input: Request) => {
+            modes.push(input.redirect);
+            return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+        };
+        for (const adapter of ['fetch', ['fetch', 'http']] as const) {
+            await http.get('https://api.example.com/start', { adapter: adapter as never, env: { fetch } as never });
+        }
+        expect(modes).toEqual(['manual', 'manual']);
+    });
+
+    test('refuses the non-legacy interceptor ordering that would run caller interceptors after the guard', async () => {
+        const http = axios.create();
+        new DocumentResource(http);
+        let dispatched = 0;
+        http.defaults.adapter = async (config) => {
+            dispatched++;
+            return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
+        };
+        await expect(http.get('https://api.example.com/start', {
+            transitional: { legacyInterceptorReqResOrdering: false },
+        })).rejects.toThrow('SDK transports require axios legacy interceptor ordering');
+        expect(dispatched).toBe(0);
+    });
+
+    test('re-applies the guard and credential stripping over per-request overrides', async () => {
+        const http = axios.create({ headers: { 'X-Api-Key': 'secret' } });
+        new DocumentResource(http);
+        let dispatched: { beforeRedirect?: unknown; sensitiveHeaders?: unknown } = {};
+        http.defaults.adapter = async (config) => {
+            dispatched = config;
+            return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
+        };
+        await http.get('https://api.example.com/start', { beforeRedirect: null as never, sensitiveHeaders: [] });
+        expect(typeof dispatched.beforeRedirect).toBe('function');
+        expect(dispatched.sensitiveHeaders).toEqual(['Authorization', 'X-Api-Key']);
+        expect(() => (dispatched.beforeRedirect as (...args: unknown[]) => void)(
+            { href: 'https://other.example.com/next', method: 'POST' },
+            { headers: {}, statusCode: 307 },
+            { headers: {}, url: 'https://api.example.com/start', method: 'POST' },
+        )).toThrow('Unsafe cross-origin redirect blocked');
+    });
+
+    test('refuses a redirect hook that rewrites the headers into another shape or authority', () => {
+        const start = { headers: {}, url: 'https://api.example.com/start', method: 'GET' };
+        for (const rewrite of [
+            (options: Record<string, unknown>) => { options['headers'] = ['X-Api-Key', 'k', 'Host', 'internal.example.com']; },
+            (options: Record<string, unknown>) => { (options['headers'] as Record<string, unknown>)['HOST'] = 'internal.example.com'; },
+            (options: Record<string, unknown>) => { (options['headers'] as Record<string, unknown>)['host'] = ['internal.example.com']; },
+            (options: Record<string, unknown>) => { (options['headers'] as Record<string, unknown>)[':authority'] = 'internal.example.com'; },
+            (options: Record<string, unknown>) => { options['headers'] = null; },
+        ]) {
+            const http = axios.create({ beforeRedirect: (options) => rewrite(options as Record<string, unknown>) });
+            new DocumentResource(http);
+            const options = {
+                href: 'https://api.example.com/next', hostname: 'api.example.com', protocol: 'https:',
+                method: 'GET', headers: { host: 'api.example.com' },
+            };
+            expect(() => http.defaults.beforeRedirect?.(options, { headers: {}, statusCode: 302 }, start))
+                .toThrow('Redirect hooks must not change the destination');
+            expect(options.headers).toEqual({ host: 'api.example.com' });
+        }
+    });
+
+    test('carries a redirect hook\'s path and ordinary headers through', () => {
+        const http = axios.create({
+            beforeRedirect: (options) => {
+                options['path'] = '/v1/next?x=1';
+                (options['headers'] as Record<string, unknown>)['X-Trace'] = 'abc';
+            },
+        });
+        new DocumentResource(http);
+        const options: Record<string, unknown> = {
+            href: 'https://api.example.com/next', hostname: 'api.example.com', protocol: 'https:',
+            method: 'GET', path: '/v1/next', headers: { Accept: 'application/json' },
+        };
+        http.defaults.beforeRedirect?.(options, { headers: {}, statusCode: 302 },
+            { headers: {}, url: 'https://api.example.com/start', method: 'GET' });
+        expect(options['path']).toBe('/v1/next?x=1');
+        expect(options['headers']).toEqual({ Accept: 'application/json', 'X-Trace': 'abc' });
+    });
+
     test('wraps a per-request redirect hook, which axios would otherwise use instead of the guard', async () => {
         const http = axios.create();
         new DocumentResource(http);

@@ -186,9 +186,9 @@ describe('TemplateResource', () => {
     test('get requests the single-template endpoint with the account path', async () => {
         const { http, calls } = mockHttp();
         const templates = new TemplateResource(http, 'acc');
-        const result = await templates.get('103ad2171db7979468c3e97eb067');
+        const result = await templates.get('1000000000000000000000000017');
         expect(calls[0]?.method).toBe('GET');
-        expect(calls[0]?.url).toBe('/accounts/acc/templates/103ad2171db7979468c3e97eb067');
+        expect(calls[0]?.url).toBe('/accounts/acc/templates/1000000000000000000000000017');
         expect(result.status).toBe('Ready');
     });
 

@@ -27,7 +27,6 @@ import type {
     Logger,
     PaginatedResult,
     ISendTokenResult,
-    SendTokenChannel,
 } from '../types';
 import { ApiError, ValidationError } from '../errors';
 import {
@@ -127,14 +126,14 @@ export class DocumentResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document",
-     *   "id": "103ad216846e6b90710cb9acef59",
+     *   "id": "1000000000000000000000000001",
      *   "account_id": "acc_example",
      *   "template_id": null,
      *   "name": "Service agreement.pdf",
      *   "status": "uploaded",               // NOT metadata_processing yet
-     *   "artifacts": { "original": "https://…/documents/103ad216…/download/original" },
+     *   "artifacts": { "original": "https://…/documents/10000000…/download/original" },
      *   "is_closed": false,
-     *   "signing_url": "https://app.assinafy.com.br/sign/103ad216…",
+     *   "signing_url": "https://app.assinafy.com.br/sign/10000000…",
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
@@ -205,28 +204,28 @@ export class DocumentResource extends BaseResource {
      * @returns Matching documents, with pagination in `meta`. Each item:
      * ```jsonc
      * {
-     *   "id": "103acccd24234c07858ffddf6d84",
+     *   "id": "1000000000000000000000000008",
      *   "account_id": "acc_example",
      *   "template_id": null,
      *   "name": "sdk-smoke-rename-7b006e52.pdf",
      *   "status": "metadata_ready",
      *   "artifacts": {
-     *     "original": "https://…/documents/103acccd…/download/original",
-     *     "thumbnail": "https://…/documents/103acccd…/thumbnail"
+     *     "original": "https://…/documents/10000000…/download/original",
+     *     "thumbnail": "https://…/documents/10000000…/thumbnail"
      *   },
      *   "is_closed": false,
-     *   "signing_url": "https://app.assinafy.com.br/sign/103acccd…",
+     *   "signing_url": "https://app.assinafy.com.br/sign/10000000…",
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
      *   "assignment": null,                  // an IAssignment once signatures are requested
      *   "pages": [
      *     {
-     *       "id": "103acccd5c73af8009c3644af591",
+     *       "id": "1000000000000000000000000009",
      *       "number": 1,
      *       "height": 1651,
      *       "width": 1275,
-     *       "download_url": "https://…/documents/103acccd…/pages/103acccd…/download"
+     *       "download_url": "https://…/documents/10000000…/pages/10000000…/download"
      *     }
      *   ],
      *   "created_at": "2026-07-19T14:56:54Z",
@@ -271,8 +270,8 @@ export class DocumentResource extends BaseResource {
      * @returns Matching documents, with pagination in `meta`. Each item:
      * ```jsonc
      * {
-     *   "id": "c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
-     *   "account_id": "d4e5f6a7b8c9d0e1f2a3b4c5d6e7",
+     *   "id": "100000000000000000000000000a",
+     *   "account_id": "100000000000000000000000000b",
      *   "template_id": null,
      *   "name": "Service agreement.pdf",
      *   "status": "pending_signature",
@@ -341,13 +340,13 @@ export class DocumentResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document",
-     *   "id": "103ad216846e6b90710cb9acef59",
+     *   "id": "1000000000000000000000000001",
      *   "account_id": "acc_example",
      *   "template_id": null,
      *   "name": "Service agreement.pdf",
      *   "status": "metadata_ready",
      *   "artifacts": { "original": "https://…/download/original" },
-     *   "signing_url": "https://…/sign/103ad216…",
+     *   "signing_url": "https://…/sign/10000000…",
      *   "is_closed": false,
      *   "decline_reason": null,
      *   "declined_by": null,
@@ -397,28 +396,28 @@ export class DocumentResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document",
-     *   "id": "103ad216846e6b90710cb9acef59",
+     *   "id": "1000000000000000000000000001",
      *   "account_id": "acc_example",
      *   "template_id": null,
      *   "name": "service-agreement.pdf",
      *   "status": "metadata_ready",
      *   "artifacts": {
-     *     "original": "https://…/documents/103ad216…/download/original",
-     *     "thumbnail": "https://…/documents/103ad216…/thumbnail"
+     *     "original": "https://…/documents/10000000…/download/original",
+     *     "thumbnail": "https://…/documents/10000000…/thumbnail"
      *   },
      *   "is_closed": false,
-     *   "signing_url": "https://app.assinafy.com.br/sign/103ad216…",
+     *   "signing_url": "https://app.assinafy.com.br/sign/10000000…",
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
      *   "assignment": null,
      *   "pages": [
      *     {
-     *       "id": "103ad216be62159d3087452d7cf8",
+     *       "id": "1000000000000000000000000003",
      *       "number": 1,
      *       "height": 1651,
      *       "width": 1275,
-     *       "download_url": "https://…/documents/103ad216…/pages/103ad216…/download"
+     *       "download_url": "https://…/documents/10000000…/pages/10000000…/download"
      *     }
      *   ],
      *   "has_contract": false,
@@ -434,7 +433,7 @@ export class DocumentResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const doc = await client.documents.details('103ad216846e6b90710cb9acef59', {
+     * const doc = await client.documents.details('1000000000000000000000000001', {
      *   expand: ['envelope'],
      * });
      * console.log(doc.status, doc.envelope?.name);
@@ -476,7 +475,7 @@ export class DocumentResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const doc = await client.documents.get('103ad216846e6b90710cb9acef59');
+     * const doc = await client.documents.get('1000000000000000000000000001');
      * ```
      */
     async get(documentId: string, options: IDocumentDetailsOptions = {}): Promise<IDocumentDetailsResponse> {
@@ -832,7 +831,7 @@ export class DocumentResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document",
-     *   "id": "103ad216846e6b90710cb9acef59",
+     *   "id": "1000000000000000000000000001",
      *   "account_id": "acc_example",
      *   "template_id": null,
      *   "name": "Service agreement.pdf",
@@ -842,7 +841,7 @@ export class DocumentResource extends BaseResource {
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
-     *   "assignment": { "id": "103ad2…", "status": "rejected", "signers": [ … ] },
+     *   "assignment": { "id": "100000…", "status": "rejected", "signers": [ … ] },
      *   "pages": [ … ],
      *   "created_at": "2026-07-19T17:24:43Z",
      *   "updated_at": "2026-07-20T09:02:11Z"
@@ -858,7 +857,7 @@ export class DocumentResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const cancelled = await client.documents.cancel('103ad216846e6b90710cb9acef59');
+     * const cancelled = await client.documents.cancel('1000000000000000000000000001');
      * console.log(cancelled.status); // 'rejected_by_user'
      * ```
      */
@@ -881,7 +880,7 @@ export class DocumentResource extends BaseResource {
      * [
      *   {
      *     "resource": "tag",
-     *     "id": "103aa252123d3bf1843a317ee0e6",
+     *     "id": "100000000000000000000000000c",
      *     "name": "urgent",
      *     "color": "ff8800",
      *     "created_at": "2026-07-18T19:09:03Z",
@@ -933,7 +932,7 @@ export class DocumentResource extends BaseResource {
      * @returns The document's tags after the replace:
      * ```jsonc
      * [
-     *   { "resource": "tag", "id": "103aa252…", "name": "signed", "color": null,
+     *   { "resource": "tag", "id": "10000000…", "name": "signed", "color": null,
      *     "created_at": "2026-07-18T19:09:03Z", "updated_at": "2026-07-18T19:09:03Z" }
      * ]
      * ```
@@ -988,7 +987,7 @@ export class DocumentResource extends BaseResource {
      * @returns The document's tags after the attach:
      * ```jsonc
      * [
-     *   { "resource": "tag", "id": "103aa252…", "name": "urgent", "color": null,
+     *   { "resource": "tag", "id": "10000000…", "name": "urgent", "color": null,
      *     "created_at": "2026-07-18T19:09:03Z", "updated_at": "2026-07-18T19:09:03Z" }
      * ]
      * ```
@@ -1139,15 +1138,15 @@ export class DocumentResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document",
-     *   "id": "19f675b761b392a48b8642503bb",
+     *   "id": "100000000000000000000000a04",
      *   "account_id": "acc_example",
-     *   "template_id": "103a0991a5cde83518e5672aa9aa",
+     *   "template_id": "100000000000000000000000000d",
      *   "name": "Service agreement from template",
      *   "status": "uploaded",
      *   "artifacts": { "original": "https://…/download/original" },
      *   "is_closed": false,
-     *   "signing_url": "https://app.assinafy.com.br/sign/19f675b7…",
-     *   "tags": [{ "id": "103a0992…", "name": "agreements", "color": null }],
+     *   "signing_url": "https://app.assinafy.com.br/sign/10000000…",
+     *   "tags": [{ "id": "10000000…", "name": "agreements", "color": null }],
      *   "assignment": null,
      *   "pages": [],
      *   "created_at": "2026-07-15T19:57:55Z",
@@ -1317,8 +1316,8 @@ export class DocumentResource extends BaseResource {
      * @returns The verification record:
      * ```jsonc
      * {
-     *   "hash": "FE32EDDADE7CBDDCBB934E7402047450B0E59C02",
-     *   "id": "63ddb172402799bfc991d10d",
+     *   "hash": "0123456789ABCDEF0123456789ABCDEF01234567",
+     *   "id": "0a1b2c3d4e5f60718293a4b5",
      *   "agreement_code": "550E8400-E29B-41D4-A716-446655440000", // printed on the certificate
      *   "status": "certificated",
      *   "page_count": "1",
@@ -1396,14 +1395,14 @@ export class DocumentResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document",
-     *   "id": "103ad216846e6b90710cb9acef59",
+     *   "id": "1000000000000000000000000001",
      *   "account_id": "acc_example",
      *   "template_id": null,
      *   "name": "Service agreement.pdf",
      *   "status": "pending_signature",
      *   "artifacts": { "original": "https://…/download/original" },
      *   "is_closed": false,
-     *   "signing_url": "https://…/sign/103ad216…",
+     *   "signing_url": "https://…/sign/10000000…",
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
@@ -1418,7 +1417,7 @@ export class DocumentResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const info = await client.documents.getPublic('103ad216846e6b90710cb9acef59');
+     * const info = await client.documents.getPublic('1000000000000000000000000001');
      * ```
      */
     async getPublic(documentId: string): Promise<IPublicDocumentInfo> {
@@ -1452,7 +1451,6 @@ export class DocumentResource extends BaseResource {
      *
      * @param documentId - The document to send the token for.
      * @param recipient - The signer's email address.
-     * @param channel - Delivery channel; only `email` is accepted (default).
      * @returns The delivery confirmation (`data` of the envelope):
      * ```jsonc
      * {
@@ -1468,7 +1466,7 @@ export class DocumentResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If `documentId` is missing, `recipient` is not
-     * a valid email address, or `channel` is not `email`.
+     * a valid email address.
      * @throws {ApiError} `400` if the document is not pending signature or its
      * deadline has passed, or the signer already signed, has not reached their
      * step, or is not notified by email; `404` if the document does not exist
@@ -1487,22 +1485,15 @@ export class DocumentResource extends BaseResource {
      * }
      * ```
      */
-    async sendToken(
-        documentId: string,
-        recipient: string,
-        channel: SendTokenChannel = 'email',
-    ): Promise<ISendTokenResult> {
+    async sendToken(documentId: string, recipient: string): Promise<ISendTokenResult> {
         const id = this.requireId(documentId, 'Document ID');
-        if (channel !== 'email') {
-            throw new ValidationError('channel must be "email"', { channel });
-        }
         if (!isEmail(recipient)) {
             throw new ValidationError('recipient must be a valid email address');
         }
         return this.call('Failed to send signing token', () =>
             this.publicHttp.put(
                 `/public/documents/${this.pathSegment(id, 'Document ID')}/send-token`,
-                { channel, recipient },
+                { channel: 'email', recipient },
             ),
         );
     }

@@ -506,7 +506,7 @@ export class AssignmentResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "assignment",
-     *   "id": "103033c9d2cec233bf65eea04999",
+     *   "id": "1000000000000000000000000005",
      *   "sender_email": "sender@example.com",
      *   "method": "virtual",
      *   "expires_at": null,
@@ -514,7 +514,7 @@ export class AssignmentResource extends BaseResource {
      *   "copy_receivers": [],
      *   "signers": [
      *     {
-     *       "id": "19e6b92e7895332ed9708535d8c",
+     *       "id": "100000000000000000000000a01",
      *       "full_name": "Ana Souza",
      *       "email": "signer@example.com",
      *       "whatsapp_phone_number": null,
@@ -529,10 +529,10 @@ export class AssignmentResource extends BaseResource {
      *   ],
      *   "items": [
      *     {
-     *       "id": "103033c9d33326458deb74fc3052",
+     *       "id": "1000000000000000000000000006",
      *       "page": null,
      *       "signer": {
-     *         "id": "19e6b92e7895332ed9708535d8c",
+     *         "id": "100000000000000000000000a01",
      *         "full_name": "Ana Souza",
      *         "email": "signer@example.com",
      *         "whatsapp_phone_number": null,
@@ -554,7 +554,7 @@ export class AssignmentResource extends BaseResource {
      *     "completed_count": 0,
      *     "signers": [
      *       {
-     *         "id": "19e6b92e7895332ed9708535d8c",
+     *         "id": "100000000000000000000000a01",
      *         "full_name": "Ana Souza",
      *         "email": "signer@example.com",
      *         "whatsapp_phone_number": null,
@@ -565,8 +565,8 @@ export class AssignmentResource extends BaseResource {
      *   },
      *   "signing_urls": [
      *     {
-     *       "signer_id": "19e6b92e7895332ed9708535d8c",
-     *       "url": "https://app.assinafy.com.br/sign/103033c950d865a248a11c5cf96c?email=signer%40example.com",
+     *       "signer_id": "100000000000000000000000a01",
+     *       "url": "https://app.assinafy.com.br/sign/1000000000000000000000000007?email=signer%40example.com",
      *       "embedded": false
      *     }
      *   ]
@@ -655,7 +655,7 @@ export class AssignmentResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "assignment",
-     *   "id": "103033c9d2cec233bf65eea04999",
+     *   "id": "1000000000000000000000000005",
      *   "sender_email": "sender@example.com",
      *   "method": "virtual",
      *   "expires_at": null,
@@ -663,7 +663,7 @@ export class AssignmentResource extends BaseResource {
      *   "copy_receivers": [],
      *   "signers": [
      *     {
-     *       "id": "19e6b92e7895332ed9708535d8c",
+     *       "id": "100000000000000000000000a01",
      *       "full_name": "Ana Souza",
      *       "email": "signer@example.com",
      *       "whatsapp_phone_number": null,
@@ -678,10 +678,10 @@ export class AssignmentResource extends BaseResource {
      *   ],
      *   "items": [
      *     {
-     *       "id": "103033c9d33326458deb74fc3052",
+     *       "id": "1000000000000000000000000006",
      *       "page": null,
      *       "signer": {
-     *         "id": "19e6b92e7895332ed9708535d8c",
+     *         "id": "100000000000000000000000a01",
      *         "full_name": "Ana Souza",
      *         "email": "signer@example.com"
      *       },
@@ -701,7 +701,7 @@ export class AssignmentResource extends BaseResource {
      *     "completed_count": 0,
      *     "signers": [
      *       {
-     *         "id": "19e6b92e7895332ed9708535d8c",
+     *         "id": "100000000000000000000000a01",
      *         "full_name": "Ana Souza",
      *         "email": "signer@example.com",
      *         "whatsapp_phone_number": null,
@@ -712,8 +712,8 @@ export class AssignmentResource extends BaseResource {
      *   },
      *   "signing_urls": [
      *     {
-     *       "signer_id": "19e6b92e7895332ed9708535d8c",
-     *       "url": "https://app.assinafy.com.br/sign/103033c950d865a248a11c5cf96c?email=signer%40example.com",
+     *       "signer_id": "100000000000000000000000a01",
+     *       "url": "https://app.assinafy.com.br/sign/1000000000000000000000000007?email=signer%40example.com",
      *       "embedded": false   // an embedded signer has "url": null
      *     }
      *   ]
@@ -736,10 +736,10 @@ export class AssignmentResource extends BaseResource {
      * @example
      * ```ts
      * const assignment = await client.assignments.create('doc-1', {
-     *   signers: ['19e6b92e7895332ed9708535d8c'],
+     *   signers: ['100000000000000000000000a01'],
      *   message: 'Please sign this contract',
      * });
-     * // → wire body: { method: 'virtual', signers: [{ id: '19e6…' }], message: 'Please sign this contract' }
+     * // → wire body: { method: 'virtual', signers: [{ id: '1000…' }], message: 'Please sign this contract' }
      * console.log(assignment.signing_urls?.length); // one entry per notified signer; url is null for embedded or WhatsApp-only signers
      * ```
      */
@@ -877,7 +877,7 @@ export class AssignmentResource extends BaseResource {
      * `signing_urls`), with `expires_at` reflecting the new value:
      * ```jsonc
      * {
-     *   "id": "103033c9d2cec233bf65eea04999",
+     *   "id": "1000000000000000000000000005",
      *   "sender_email": "sender@example.com",
      *   "method": "virtual",
      *   "expires_at": "2027-12-31T23:59:59Z",
@@ -885,7 +885,7 @@ export class AssignmentResource extends BaseResource {
      *   "copy_receivers": [],
      *   "signers": [
      *     {
-     *       "id": "19e6b92e7895332ed9708535d8c",
+     *       "id": "100000000000000000000000a01",
      *       "full_name": "Ana Souza",
      *       "email": "signer@example.com",
      *       "completed": false,
@@ -897,7 +897,7 @@ export class AssignmentResource extends BaseResource {
      *   ],
      *   "summary": { "signer_count": 1, "completed_count": 0 },
      *   "signing_urls": [
-     *     { "signer_id": "19e6b92e7895332ed9708535d8c", "url": "https://app.assinafy.com.br/sign/103033c950d865a248a11c5cf96c" }
+     *     { "signer_id": "100000000000000000000000a01", "url": "https://app.assinafy.com.br/sign/1000000000000000000000000007" }
      *   ]
      * }
      * ```
@@ -944,8 +944,8 @@ export class AssignmentResource extends BaseResource {
      * ```jsonc
      * {
      *   "is_sent": true,
-     *   "document_id": "103acccd24234c07858ffddf6d84",
-     *   "signer_id": "19e6b92e7895332ed9708535d8c"
+     *   "document_id": "1000000000000000000000000008",
+     *   "signer_id": "100000000000000000000000a01"
      * }
      * ```
      * @throws {ValidationError} If any of the three IDs is missing.
@@ -1051,7 +1051,7 @@ export class AssignmentResource extends BaseResource {
      *       { "text": "Assinar documento" }   // production strips button URLs
      *     ],
      *     "phone_number": "+5511999998888",
-     *     "signer_id": "19e6b92e7895332ed9708535d8c"
+     *     "signer_id": "100000000000000000000000a01"
      *   }
      * ]
      * ```

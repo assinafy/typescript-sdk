@@ -5,7 +5,7 @@ import { EmbedResource } from './embed';
 
 const origin = { id: 'origin-1', origin: 'https://app.example.com', created_at: '2026-11-04T12:05:00Z' };
 const session = {
-    url: 'https://app.assinafy.com.br/embed/3b1f0c7e9a2d4c58b6e1f4a07d93c2e85a1b0f6d4c7e2a9183b5d6f0e4c8a712',
+    url: 'https://app.assinafy.com.br/embed/1000000000000000000000000000000000000000000000000000000000000001',
     expires_at: '2026-11-04T12:05:00Z',
 };
 

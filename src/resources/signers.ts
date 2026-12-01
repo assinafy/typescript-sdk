@@ -51,7 +51,7 @@ export class SignerResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "signer",
-     *   "id": "19e6b92e7895332ed9708535d8c",
+     *   "id": "100000000000000000000000a01",
      *   "full_name": "Ana Souza",
      *   "email": "ana@example.com",
      *   "whatsapp_phone_number": null,
@@ -129,7 +129,7 @@ export class SignerResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "signer",
-     *   "id": "19e6b92e7895332ed9708535d8c",
+     *   "id": "100000000000000000000000a01",
      *   "full_name": "Example Signer",
      *   "email": "signer@example.com",
      *   "whatsapp_phone_number": null,
@@ -142,7 +142,7 @@ export class SignerResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const signer = await client.signers.get('19e6b92e7895332ed9708535d8c');
+     * const signer = await client.signers.get('100000000000000000000000a01');
      * ```
      */
     async get(signerId: string, accountId?: string): Promise<ISigner> {
@@ -166,7 +166,7 @@ export class SignerResource extends BaseResource {
      * @returns The matching signers, with pagination in `meta`. Each item:
      * ```jsonc
      * {
-     *   "id": "19e6b92e7895332ed9708535d8c",
+     *   "id": "100000000000000000000000a01",
      *   "full_name": "Example Signer",
      *   "email": "signer@example.com",
      *   "whatsapp_phone_number": null,
@@ -218,7 +218,7 @@ export class SignerResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "signer",
-     *   "id": "19e6b92e7895332ed9708535d8c",
+     *   "id": "100000000000000000000000a01",
      *   "full_name": "Ana Souza Lima",
      *   "email": "ana@example.com",
      *   "whatsapp_phone_number": null,
@@ -236,7 +236,7 @@ export class SignerResource extends BaseResource {
      *
      * @example
      * ```ts
-     * await client.signers.update('19e6b92e7895332ed9708535d8c', {
+     * await client.signers.update('100000000000000000000000a01', {
      *   full_name: 'Ana Souza Lima',
      *   government_id: '390.533.447-05',
      * });
@@ -270,7 +270,7 @@ export class SignerResource extends BaseResource {
      *
      * @example
      * ```ts
-     * await client.signers.delete('19e6b92e7895332ed9708535d8c');
+     * await client.signers.delete('100000000000000000000000a01');
      * ```
      */
     async delete(signerId: string, accountId?: string): Promise<void> {
@@ -304,7 +304,7 @@ export class SignerResource extends BaseResource {
      * looks like:
      * ```jsonc
      * {
-     *   "id": "19e6b92e7895332ed9708535d8c",
+     *   "id": "100000000000000000000000a01",
      *   "full_name": "Ana Souza",
      *   "email": "ana@example.com",
      *   "whatsapp_phone_number": null,

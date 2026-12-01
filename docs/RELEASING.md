@@ -97,7 +97,7 @@ enabled on the repository.
    The suite creates and force-deletes a disposable workspace, but an
    interrupted process can still leave fixtures behind; inspect the test
    workspace before releasing. Treat every `FAIL` as a release blocker and review each
-   `SKIP` to confirm its password, provider-token, signer-code/OTP, legal-action,
+   `SKIP` to confirm its signer-code/OTP, legal-action,
    final-artifact, or webhook-receiver prerequisite was intentionally absent.
    Never use a customer workspace's credentials, real customer data, or
    uncontrolled recipients.

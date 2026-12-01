@@ -32,7 +32,7 @@ import { EnvelopeResource } from './resources/envelopes';
 import { EmbedResource } from './resources/embed';
 import { ScheduledSendResource } from './resources/scheduled-sends';
 import { WebhookVerifier } from './support/webhook-verifier';
-import { SDK_USER_AGENT, withoutCredentials } from './support/transport';
+import { SDK_USER_AGENT, authorityOf, withoutCredentials } from './support/transport';
 
 /** Flexible input accepted by {@link AssinafyClient.fromConfig} (snake_case or camelCase). */
 export interface ClientConfigInput {
@@ -353,29 +353,29 @@ export class AssinafyClient {
      * {
      *   "document": {
      *     "resource": "document",
-     *     "id": "103ad216846e6b90710cb9acef59",
+     *     "id": "1000000000000000000000000001",
      *     "name": "contract.pdf",
      *     "status": "pending_signature",   // re-fetched after assignment when waitForReady is true
      *     "artifacts": { "original": "https://…", "thumbnail": "https://…" },
-     *     "assignment": { "id": "1032c55c58bb00a8dc35db916751" },  // the just-created assignment (same as the top-level `assignment` below)
+     *     "assignment": { "id": "1000000000000000000000000002" },  // the just-created assignment (same as the top-level `assignment` below)
      *     "pages": [
-     *       { "id": "103ad216be62159d3087452d7cf8", "number": 1, "height": 1651, "width": 1275, "download_url": "https://…" }
+     *       { "id": "1000000000000000000000000003", "number": 1, "height": 1651, "width": 1275, "download_url": "https://…" }
      *     ]
      *   },
      *   "assignment": {
-     *     "id": "1032c55c58bb00a8dc35db916751",
+     *     "id": "1000000000000000000000000002",
      *     "method": "virtual",
      *     "sender_email": "sender@example.com",
      *     "message": "Please sign the attached agreement.",
      *     "expires_at": null,
      *     "signers": [
-     *       { "id": "1032becb82a279550bc3e5df9bbb", "step": 1, "email": "ana@example.com", "full_name": "Ana Souza", "notified": true, "completed": false }
+     *       { "id": "1000000000000000000000000004", "step": 1, "email": "ana@example.com", "full_name": "Ana Souza", "notified": true, "completed": false }
      *     ],
      *     "signing_urls": [
-     *       { "signer_id": "1032becb82a279550bc3e5df9bbb", "url": "https://app.assinafy.com.br/sign/103ad216846e6b90710cb9acef59?email=ana%40example.com" }
+     *       { "signer_id": "1000000000000000000000000004", "url": "https://app.assinafy.com.br/sign/1000000000000000000000000001?email=ana%40example.com" }
      *     ]
      *   },
-     *   "signer_ids": ["1032becb82a279550bc3e5df9bbb"]
+     *   "signer_ids": ["1000000000000000000000000004"]
      * }
      * ```
      * This workflow is not transactional. If any post-upload step fails, its
@@ -524,7 +524,11 @@ export class AssinafyClient {
      * only after the caller confirms that the target route deduplicates it.
      * Same-origin absolute URLs are supported; cross-origin requests are
      * rejected before dispatch, and credentials are removed from cross-origin
-     * redirects. Use a separate axios client for unrelated hosts.
+     * redirects. These checks run after your interceptors under axios's default
+     * interceptor ordering (the other ordering is refused) and hold for the
+     * built-in adapters; a custom adapter function or an interceptor that undoes
+     * an SDK refusal is your own transport code. Use a separate axios client for
+     * unrelated hosts.
      *
      * @example
      * ```ts
@@ -639,10 +643,20 @@ function installCredentialOriginGuard(http: AxiosInstance, baseURL: string): voi
         if (requestedOrigin !== allowedOrigin) {
             throw new ValidationError('Credentialed requests must use the configured API origin');
         }
+        // Each of these sends the request to another socket while the URL's
+        // origin still looks right.
+        const routed = SOCKET_OVERRIDES.find((key) => config[key] != null);
+        if (routed !== undefined) {
+            throw new ValidationError(`Credentialed requests cannot set ${routed}`);
+        }
+        if (authorityOf(config.headers as unknown as Record<string, unknown>) !== '[]') {
+            throw new ValidationError('Credentialed requests cannot set a Host or :authority header');
+        }
         return config;
     });
 }
 
+const SOCKET_OVERRIDES = ['socketPath', 'transport', 'lookup'] as const;
 const RETRYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'DELETE']);
 
 /**

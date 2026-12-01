@@ -307,8 +307,7 @@ the API strips formatting itself and keeps the letters of an alphanumeric CNPJ
 inputs remain accepted:
 
 - `phone` is normalized to `whatsapp_phone_number` before transmission;
-- `cpf` is normalized to digits and forwarded; and
-- create-time `metadata` is forwarded unchanged.
+- `cpf` is normalized to digits and forwarded.
 
 New integrations should use the official fields, including `government_id`. `cpf` is not an alias for the official update field, and signer
 responses do not return it.

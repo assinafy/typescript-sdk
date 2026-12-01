@@ -1411,7 +1411,7 @@ export type ITemplateListResponse = PaginatedResult<ITemplateListItem>;
  * @example
  * ```jsonc
  * {
- *   "id": "e5f6a7b8c9d0e1f2a3b4c5d6e7f8",
+ *   "id": "100000000000000000000000001c",
  *   "number": 1,
  *   "height": 1651,
  *   "width": 1275,
@@ -1566,8 +1566,6 @@ export interface IDocumentVerification {
     message: string;
 }
 
-/** Channel accepted by the `send-token` endpoint; the contract allows only `email`. */
-export type SendTokenChannel = 'email';
 
 /**
  * `data` returned by `PUT /public/documents/{documentId}/send-token`.

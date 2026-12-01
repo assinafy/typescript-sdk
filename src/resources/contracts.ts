@@ -61,7 +61,7 @@ export class ContractResource extends BaseResource {
      * ```jsonc
      * {
      *   "data": [{
-     *     "document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
+     *     "document_id": "100000000000000000000001",
      *     "status": "active",
      *     "counterparty_name": "Example Ltda",
      *     "counterparty_taxpayer_id": "11222333000181",
@@ -73,7 +73,7 @@ export class ContractResource extends BaseResource {
      *     "renewal_term_months": 12,
      *     "notice_period_days": 30,
      *     "term": 1,
-     *     "owner_id": "d6zqpbyog2v3xvxerwn8la94",
+     *     "owner_id": "usr_example",
      *     "metadata": { "crm_stage": "won" },
      *     "external_references": [{ "system": "crm", "id": "98765" }],
      *     "created_at": "2026-10-23T12:00:00Z",
@@ -122,7 +122,7 @@ export class ContractResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document_contract",
-     *   "document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
+     *   "document_id": "100000000000000000000001",
      *   "status": "active",
      *   "counterparty_name": "Example Ltda",
      *   "counterparty_taxpayer_id": "11222333000181",
@@ -210,9 +210,9 @@ export class ContractResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document_contract_amendment",
-     *   "document_id": "7c3d1e2f4a5b6c7d8e9f0a1b",
+     *   "document_id": "100000000000000000000002",
      *   "document_name": "Amendment 1.pdf",
-     *   "parent_document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
+     *   "parent_document_id": "100000000000000000000001",
      *   "relation_type": "amendment",
      *   "number": null,
      *   "status": "pending",
@@ -271,7 +271,7 @@ export class ContractResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document_contract",
-     *   "document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
+     *   "document_id": "100000000000000000000001",
      *   "status": "active",
      *   "counterparty_name": "Example Ltda",
      *   "counterparty_taxpayer_id": "11222333000181",
@@ -287,9 +287,9 @@ export class ContractResource extends BaseResource {
      *   "metadata": null,
      *   "external_references": [],
      *   "amendments": [{
-     *     "document_id": "7c3d1e2f4a5b6c7d8e9f0a1b",
+     *     "document_id": "100000000000000000000002",
      *     "document_name": "Amendment 1.pdf",
-     *     "parent_document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
+     *     "parent_document_id": "100000000000000000000001",
      *     "relation_type": "amendment",
      *     "status": "applied",
      *     "number": 1,
@@ -352,7 +352,7 @@ export class ContractResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document_contract",
-     *   "document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
+     *   "document_id": "100000000000000000000001",
      *   "status": "active",
      *   "counterparty_name": "Example Ltda",
      *   "counterparty_taxpayer_id": "11222333000181",
@@ -411,7 +411,7 @@ export class ContractResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document_contract",
-     *   "document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
+     *   "document_id": "100000000000000000000001",
      *   "status": "terminated",
      *   "counterparty_name": "Example Ltda",
      *   "counterparty_taxpayer_id": "11222333000181",

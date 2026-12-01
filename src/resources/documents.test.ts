@@ -1119,15 +1119,14 @@ describe('DocumentResource public request contracts', () => {
         const resource = new DocumentResource(http, 'acc');
 
         expect(await resource.sendToken('doc-1', 'signer@example.com')).toEqual(data);
-        expect(await resource.sendToken('doc-1', 'signer@example.com', 'email')).toEqual(data);
         const expected = {
             url: '/public/documents/doc-1/send-token',
             body: { channel: 'email', recipient: 'signer@example.com' },
         };
-        expect(calls).toEqual([expected, expected]);
+        expect(calls).toEqual([expected]);
     });
 
-    test('sendToken rejects malformed recipient and non-email channels before requesting', async () => {
+    test('sendToken rejects a malformed recipient before requesting', async () => {
         let calls = 0;
         const http = {
             put: async () => {
@@ -1141,8 +1140,6 @@ describe('DocumentResource public request contracts', () => {
             () => resource.sendToken('doc-1', 42 as never),
             () => resource.sendToken('doc-1', 'not-an-email'),
             () => resource.sendToken('doc-1', '+5511999998888'),
-            () => resource.sendToken('doc-1', 'signer@example.com', 'whatsapp' as never),
-            () => resource.sendToken('doc-1', 'signer@example.com', ' ' as never),
             () => resource.sendToken(' ', 'signer@example.com'),
         ];
         for (const request of requests) {

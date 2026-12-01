@@ -42,7 +42,7 @@ export class TemplateResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "template",
-     *   "id": "103ad2171db7979468c3e97eb067",
+     *   "id": "1000000000000000000000000017",
      *   "name": "NDA template.pdf",
      *   "document_name": "NDA template.pdf",
      *   "message": null,
@@ -50,7 +50,7 @@ export class TemplateResource extends BaseResource {
      *   "pages": [],
      *   "roles": [
      *     {
-     *       "id": "19f7b68b811f8d1e1aeaf11178e",
+     *       "id": "100000000000000000000000a03",
      *       "name": "TemplateEditor",
      *       "assignment_type": "Editor",
      *       "created_at": "2026-07-19T17:24:48Z",
@@ -117,14 +117,14 @@ export class TemplateResource extends BaseResource {
      * @returns Matching templates, with pagination in `meta`. Each item:
      * ```jsonc
      * {
-     *   "id": "103ad2171db7979468c3e97eb067",
+     *   "id": "1000000000000000000000000017",
      *   "name": "NDA template.pdf",
      *   "document_name": "nda.pdf",
      *   "message": null,
      *   "status": "Ready",
      *   "pages": [
      *     {
-     *       "id": "103ad217673e1f978cb86179e8f8",
+     *       "id": "1000000000000000000000000018",
      *       "number": 1,
      *       "height": 1651,
      *       "width": 1275,
@@ -133,7 +133,7 @@ export class TemplateResource extends BaseResource {
      *     }
      *   ],
      *   "roles": [
-     *     { "id": "19f7b68b811f8d1e1aeaf11178e", "name": "TemplateEditor", "assignment_type": "Editor" }
+     *     { "id": "100000000000000000000000a03", "name": "TemplateEditor", "assignment_type": "Editor" }
      *   ],
      *   "tags": [],
      *   "created_at": "2026-07-19T17:24:47Z",
@@ -175,14 +175,14 @@ export class TemplateResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "template",
-     *   "id": "103ad2171db7979468c3e97eb067",
+     *   "id": "1000000000000000000000000017",
      *   "name": "NDA template.pdf",
      *   "document_name": "nda.pdf",
      *   "message": null,
      *   "status": "Ready",
      *   "pages": [
      *     {
-     *       "id": "103ad217673e1f978cb86179e8f8",
+     *       "id": "1000000000000000000000000018",
      *       "number": 1,
      *       "height": 1651,
      *       "width": 1275,
@@ -192,7 +192,7 @@ export class TemplateResource extends BaseResource {
      *   ],
      *   "roles": [
      *     {
-     *       "id": "19f7b68b811f8d1e1aeaf11178e",
+     *       "id": "100000000000000000000000a03",
      *       "name": "TemplateEditor",
      *       "assignment_type": "Editor",
      *       "created_at": "2026-07-19T17:24:48Z",
@@ -210,7 +210,7 @@ export class TemplateResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const tmpl = await client.templates.get('103ad2171db7979468c3e97eb067');
+     * const tmpl = await client.templates.get('1000000000000000000000000017');
      * if (tmpl.status === 'Ready') console.log(tmpl.pages?.length ?? 0);
      * ```
      */
@@ -251,16 +251,16 @@ export class TemplateResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "template",
-     *   "id": "103ad2171db7979468c3e97eb067",
+     *   "id": "1000000000000000000000000017",
      *   "name": "NDA v2",
      *   "document_name": "nda.pdf",
      *   "message": "Please sign",
      *   "status": "Ready",
      *   "pages": [
-     *     { "id": "103ad217673e1f978cb86179e8f8", "number": 1, "height": 1651, "width": 1275, "download_url": "https://api.assinafy.com.br/v1/…/download", "fields": [] }
+     *     { "id": "1000000000000000000000000018", "number": 1, "height": 1651, "width": 1275, "download_url": "https://api.assinafy.com.br/v1/…/download", "fields": [] }
      *   ],
      *   "roles": [
-     *     { "id": "19f7b68b811f8d1e1aeaf11178e", "name": "TemplateEditor", "assignment_type": "Editor" }
+     *     { "id": "100000000000000000000000a03", "name": "TemplateEditor", "assignment_type": "Editor" }
      *   ],
      *   "tags": [],
      *   "created_at": "2026-07-19T17:24:47Z",
@@ -317,7 +317,7 @@ export class TemplateResource extends BaseResource {
      *
      * @example
      * ```ts
-     * await client.templates.delete('103ad2171db7979468c3e97eb067');
+     * await client.templates.delete('1000000000000000000000000017');
      * ```
      */
     async delete(templateId: string, accountId?: string): Promise<void> {
@@ -350,7 +350,7 @@ export class TemplateResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const tmpl = await client.templates.get('103ad2171db7979468c3e97eb067');
+     * const tmpl = await client.templates.get('1000000000000000000000000017');
      * const jpeg = await client.templates.downloadPage(tmpl.id, tmpl.pages[0].id);
      * await fs.promises.writeFile('page-1.jpg', jpeg);
      * ```

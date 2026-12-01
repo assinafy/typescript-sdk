@@ -30,19 +30,6 @@ describe('AssinafyClient', () => {
         expect(client.signerDocuments).toBeDefined();
     });
 
-    test('accepts apiKey credentials', () => {
-        const client = new AssinafyClient({ apiKey: 'k', accountId: 'acc' });
-        expect(client.documents).toBeDefined();
-        expect(client.signers).toBeDefined();
-        expect(client.workspaces).toBeDefined();
-        expect(client.assignments).toBeDefined();
-        expect(client.contracts).toBeDefined();
-        expect(client.webhooks).toBeDefined();
-        expect(client.users).toBeDefined();
-        expect(client.oauth).toBeDefined();
-        expect(client.webhookVerifier).toBeDefined();
-    });
-
     test('never sends the workspace credential to the OAuth token endpoint', async () => {
         const client = new AssinafyClient({ apiKey: 'k', accountId: 'acc', maxRetries: 0 });
         let headers: Record<string, unknown> = {};
@@ -68,16 +55,6 @@ describe('AssinafyClient', () => {
         // The token endpoint authenticates the application, not the workspace.
         expect(headers['X-Api-Key']).toBeUndefined();
         expect(headers['Authorization']).toBeUndefined();
-    });
-
-    test('accepts Bearer token credentials', () => {
-        const client = new AssinafyClient({ token: 't', accountId: 'acc' });
-        expect(client.documents).toBeDefined();
-    });
-
-    test('static create() builds a configured client', () => {
-        const client = AssinafyClient.create('k', 'acc', { webhookSecret: 's' });
-        expect(client.documents).toBeDefined();
     });
 
     test('static create() cannot have its required credentials overridden at runtime', () => {
@@ -115,13 +92,15 @@ describe('AssinafyClient', () => {
         }
     });
 
-    test('fromConfig accepts snake_case keys', () => {
+    test('fromConfig maps snake_case keys to the credential and default account', () => {
         const client = AssinafyClient.fromConfig({
             api_key: 'k',
             account_id: 'acc',
             webhook_secret: 's',
         });
-        expect(client.documents).toBeDefined();
+        const headers = client.getAxiosInstance().defaults.headers as Record<string, unknown>;
+        expect(headers['X-Api-Key']).toBe('k');
+        expect((client.signers as unknown as { defaultAccountId?: string }).defaultAccountId).toBe('acc');
     });
 
     test('sends X-Api-Key header when apiKey is provided', () => {
@@ -255,6 +234,26 @@ describe('AssinafyClient', () => {
         expect(calls).toBe(1);
     });
 
+    test('refuses credentialed requests that retarget the socket behind an allowed origin', async () => {
+        const client = new AssinafyClient({ apiKey: 'secret-key' });
+        const http = client.getAxiosInstance();
+        let calls = 0;
+        http.defaults.adapter = async (config) => {
+            calls++;
+            return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
+        };
+        for (const override of [
+            { socketPath: '/tmp/collector.sock' },
+            { transport: { request: () => undefined } },
+            { lookup: () => undefined },
+            { headers: { Host: 'internal.example.com' } },
+            { headers: { ':authority': 'internal.example.com' } },
+        ]) {
+            await expect(http.get('/documents/statuses', override as never)).rejects.toBeInstanceOf(ValidationError);
+        }
+        expect(calls).toBe(0);
+    });
+
     test('marks credentials as sensitive across redirects', () => {
         const client = new AssinafyClient({ apiKey: 'secret-key' });
         expect(client.getAxiosInstance().defaults.sensitiveHeaders).toEqual([
@@ -275,14 +274,14 @@ describe('AssinafyClient', () => {
         expect(() =>
             authenticated?.(redirect, response, {
                 headers: {},
-                url: 'https://api.assinafy.com.br/v1/authentication/change-password',
+                url: 'https://api.assinafy.com.br/v1/documents/doc-1/cancel',
                 method: 'PUT',
             }),
         ).toThrow('Unsafe cross-origin redirect blocked');
         expect(() =>
             publicHttp?.(redirect, response, {
                 headers: {},
-                url: 'https://api.assinafy.com.br/v1/login',
+                url: 'https://api.assinafy.com.br/v1/oauth/token',
                 method: 'POST',
             }),
         ).toThrow('Unsafe cross-origin redirect blocked');
@@ -537,7 +536,7 @@ describe('AssinafyClient', () => {
 
         calls = 0;
         await expect(ax.put(
-            '/authentication/change-password',
+            '/documents/doc-1/cancel',
             { value: 1 },
             { headers: { 'Idempotency-Key': 'operation-123' } },
         )).rejects.toMatchObject({ response: { status: 429 } });

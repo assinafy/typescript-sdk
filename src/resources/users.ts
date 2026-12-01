@@ -21,7 +21,7 @@ export class UserResource extends BaseResource {
      * @returns The unwrapped user payload:
      * ```jsonc
      * {
-     *   "id": "bgjazeo5r9v2lq7l36dx48np",
+     *   "id": "usr_example",
      *   "name": "John Smith",
      *   "email": "john@example.com",
      *   "telephone": null,

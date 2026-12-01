@@ -76,7 +76,7 @@ export class SignerDocumentsResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document",
-     *   "id": "103acccd24234c07858ffddf6d84",
+     *   "id": "1000000000000000000000000008",
      *   "account_id": "acc_example",
      *   "template_id": null,
      *   "name": "Service agreement.pdf",
@@ -96,7 +96,7 @@ export class SignerDocumentsResource extends BaseResource {
      *       "download_url": "https://api.assinafy.com.br/v1/documents/103acccd.../pages/103acccd5c73.../download" }
      *   ],
      *   "current_signer": {
-     *     "id": "19e6b92e7895332ed9708535d8c",
+     *     "id": "100000000000000000000000a01",
      *     "full_name": "Example Signer",
      *     "email": "signer@example.com",
      *     "verification_method": "Email",
@@ -105,7 +105,7 @@ export class SignerDocumentsResource extends BaseResource {
      *   },
      *   "is_signer_access_closed": false,
      *   "certified_copy": { "available": false, "notification_method": "Email", "resends_left": null },
-     *   "envelope": { "id": "1052a1f0c3d4e5f6a7b8c9d0e1f2", "name": "Admission kit" },  // with expand
+     *   "envelope": { "id": "100000000000000000000000000f", "name": "Admission kit" },  // with expand
      *   "created_at": "2026-07-19T14:56:54Z",
      *   "updated_at": "2026-07-19T14:56:56Z"
      * }
@@ -154,7 +154,7 @@ export class SignerDocumentsResource extends BaseResource {
      * {
      *   "data": [
      *     {
-     *       "id": "103acccd24234c07858ffddf6d84",
+     *       "id": "1000000000000000000000000008",
      *       "account_id": "acc_example",
      *       "template_id": null,
      *       "name": "Service agreement.pdf",
@@ -221,7 +221,7 @@ export class SignerDocumentsResource extends BaseResource {
      * {
      *   "data": [
      *     {
-     *       "id": "103acccd24234c07858ffddf6d84",
+     *       "id": "1000000000000000000000000008",
      *       "account_id": "acc_example",
      *       "template_id": null,
      *       "name": "Service agreement.pdf",
@@ -281,7 +281,7 @@ export class SignerDocumentsResource extends BaseResource {
      * pagination in `meta` (same shape as {@link SignerDocumentsResource.list}):
      * ```jsonc
      * {
-     *   "data": [{ "id": "103acccd24234c07858ffddf6d84", "name": "Service agreement.pdf", "status": "pending_signature" }],
+     *   "data": [{ "id": "1000000000000000000000000008", "name": "Service agreement.pdf", "status": "pending_signature" }],
      *   "meta": { "current_page": 1, "per_page": 20, "total": 1, "last_page": 1 }
      * }
      * ```
@@ -437,7 +437,7 @@ export class SignerDocumentsResource extends BaseResource {
      * ```ts
      * // body → { document_ids: ['103acccd...', '103aa251...'] }
      * await client.signerDocuments.signMultiple(
-     *   ['103acccd24234c07858ffddf6d84', '103aa251ccb4ee136e3fd5cc140b'],
+     *   ['1000000000000000000000000008', '1000000000000000000000000014'],
      *   accessCode,
      * );
      * ```
@@ -493,7 +493,7 @@ export class SignerDocumentsResource extends BaseResource {
      * ```ts
      * // body → { document_ids: ['103acccd...'], decline_reason: 'Wrong counterparty' }
      * await client.signerDocuments.declineMultiple(
-     *   ['103acccd24234c07858ffddf6d84'],
+     *   ['1000000000000000000000000008'],
      *   'Wrong counterparty',
      *   accessCode,
      * );
@@ -530,7 +530,7 @@ export class SignerDocumentsResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "signer",
-     *   "id": "19e6b92e7895332ed9708535d8c",
+     *   "id": "100000000000000000000000a01",
      *   "full_name": "Example Signer",
      *   "email": "signer@example.com",
      *   "whatsapp_phone_number": null,
@@ -776,7 +776,7 @@ export class SignerDocumentsResource extends BaseResource {
      * @returns `null` on production, which answers `data: []`; older API versions
      * return the signer:
      * ```jsonc
-     * { "resource": "signer", "id": "19e6b92e7895332ed9708535d8c", "full_name": "Example Signer",
+     * { "resource": "signer", "id": "100000000000000000000000a01", "full_name": "Example Signer",
      *   "email": "signer@example.com", "whatsapp_phone_number": null, "has_accepted_terms": true }
      * ```
      * @throws {ValidationError} If `documentId` or `signerAccessCode` is missing,
@@ -973,7 +973,7 @@ export class SignerDocumentsResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "document",
-     *   "id": "103acccd24234c07858ffddf6d84",
+     *   "id": "1000000000000000000000000008",
      *   "account_id": "acc_example",
      *   "template_id": null,
      *   "name": "Service agreement.pdf",
@@ -988,12 +988,12 @@ export class SignerDocumentsResource extends BaseResource {
      *   "declined_by": null,
      *   "tags": [],
      *   "assignment": {
-     *     "id": "1032c55c58bb00a8dc35db916751",
+     *     "id": "1000000000000000000000000002",
      *     "method": "virtual",
      *     "sender_email": "sender@example.com",
      *     "expires_at": null,
      *     "signers": [
-     *       { "id": "19e6b92e7895332ed9708535d8c", "step": 1, "email": "signer@example.com",
+     *       { "id": "100000000000000000000000a01", "step": 1, "email": "signer@example.com",
      *         "full_name": "Example Signer", "notified": true }
      *     ],
      *     "items": [
@@ -1002,7 +1002,7 @@ export class SignerDocumentsResource extends BaseResource {
      *         "field": { "id": "field-1", "type": "signature" }, "value": null, "completed": false }
      *     ]
      *   },
-     *   "current_signer": { "id": "19e6b92e7895332ed9708535d8c", "verification_method": "Email",
+     *   "current_signer": { "id": "100000000000000000000000a01", "verification_method": "Email",
      *     "notification_methods": ["Email"], "completed": false },
      *   "is_signer_access_closed": false,
      *   "certified_copy": { "available": false, "notification_method": "Email", "resends_left": null },
@@ -1262,20 +1262,20 @@ export class SignerDocumentsResource extends BaseResource {
      *   {@link Record}:
      * ```jsonc
      * {
-     *   "id": "1032c55c58bb00a8dc35db916751",
-     *   "document_id": "103acccd24234c07858ffddf6d84",
+     *   "id": "1000000000000000000000000002",
+     *   "document_id": "1000000000000000000000000008",
      *   "created_at": "2026-07-19T14:56:56Z",
      *   "sender_email": "sender@example.com",
      *   "method": "collect",
      *   "expires_at": null,
      *   "message": null,
      *   "signers": [
-     *     { "id": "19e6b92e7895332ed9708535d8c", "full_name": "Example Signer",
+     *     { "id": "100000000000000000000000a01", "full_name": "Example Signer",
      *       "email": "signer@example.com", "whatsapp_phone_number": null, "government_id": null,
      *       "has_accepted_terms": true, "verification_method": "Email",
      *       "notification_methods": ["Email"], "step": 1, "notified": true },
      *     // another party: name kept, contact details and ID number null
-     *     { "id": "19e6b92e78a1c4d2e3f4a5b6c7d", "full_name": "Other Signer",
+     *     { "id": "100000000000000000000000a02", "full_name": "Other Signer",
      *       "email": null, "whatsapp_phone_number": null, "government_id": null,
      *       "has_accepted_terms": false, "verification_method": "Email",
      *       "notification_methods": ["Email"], "step": 1, "notified": true }
@@ -1284,7 +1284,7 @@ export class SignerDocumentsResource extends BaseResource {
      *   "items": [   // this signer's only
      *     { "id": "item-1",
      *       "page": { "id": "page-1", "number": 1, "height": 1651, "width": 1275, "download_url": "https://..." },
-     *       "signer": { "id": "19e6b92e7895332ed9708535d8c", "full_name": "Example Signer",
+     *       "signer": { "id": "100000000000000000000000a01", "full_name": "Example Signer",
      *         "email": "signer@example.com", "whatsapp_phone_number": null, "government_id": null,
      *         "has_accepted_terms": true },
      *       "field": { "id": "field-1", "name": "Nome", "type": "personName", "is_active": true },
@@ -1295,10 +1295,10 @@ export class SignerDocumentsResource extends BaseResource {
      *     "signer_count": 2,
      *     "completed_count": 1,
      *     "signers": [
-     *       { "id": "19e6b92e7895332ed9708535d8c", "full_name": "Example Signer",
+     *       { "id": "100000000000000000000000a01", "full_name": "Example Signer",
      *         "email": "signer@example.com", "whatsapp_phone_number": null, "government_id": null,
      *         "has_accepted_terms": true, "completed": true },
-     *       { "id": "19e6b92e78a1c4d2e3f4a5b6c7d", "full_name": "Other Signer",
+     *       { "id": "100000000000000000000000a02", "full_name": "Other Signer",
      *         "email": null, "whatsapp_phone_number": null, "government_id": null,
      *         "has_accepted_terms": false, "completed": false }
      *     ]

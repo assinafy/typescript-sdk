@@ -325,10 +325,10 @@ export class WebhookResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "activity_dispatching_history",
-     *   "id": "103a09cfce51319dd3b3f72ffcdf",
+     *   "id": "1000000000000000000000000019",
      *   "event": "signature_requested",
      *   "activity_id": 8629,
-     *   "endpoint_id": "65f1c2a9b3e4d5f60718293a4b5c6d7e", // null once the endpoint is deleted
+     *   "endpoint_id": "10000000000000000000000000000001", // null once the endpoint is deleted
      *   "endpoint": "https://example.com/hook",
      *   "payload": {
      *     // the full event body that was POSTed to `endpoint`:
@@ -339,7 +339,7 @@ export class WebhookResource extends BaseResource {
      *     //   account_id, created_at }   // every `*_at` here is an ISO string
      *   },
      *   "delivered": true,
-     *   "webhook_id": "9f86d081884c7d659a2feaa0c55ad015",
+     *   "webhook_id": "10000000000000000000000000000002",
      *   "attempt": 1,
      *   "kind": "scheduled",
      *   "will_retry": false,
@@ -398,14 +398,14 @@ export class WebhookResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "activity_dispatching_history",
-     *   "id": "103a09cfce51319dd3b3f72ffcdf",
+     *   "id": "1000000000000000000000000019",
      *   "event": "signature_requested",
      *   "activity_id": 8629,
-     *   "endpoint_id": "65f1c2a9b3e4d5f60718293a4b5c6d7e",
+     *   "endpoint_id": "10000000000000000000000000000001",
      *   "endpoint": "https://example.com/hook",
      *   "payload": { }, // the event body as re-sent, built from the object's current state
      *   "delivered": true,
-     *   "webhook_id": "9f86d081884c7d659a2feaa0c55ad015", // same as the original delivery
+     *   "webhook_id": "10000000000000000000000000000002", // same as the original delivery
      *   "attempt": 2,
      *   "kind": "manual",
      *   "will_retry": false,
@@ -425,7 +425,7 @@ export class WebhookResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const dispatch = await client.webhooks.retryDispatch('103a09cfce51319dd3b3f72ffcdf');
+     * const dispatch = await client.webhooks.retryDispatch('1000000000000000000000000019');
      * console.log(dispatch.delivered);
      * ```
      */
@@ -451,7 +451,7 @@ export class WebhookResource extends BaseResource {
      * ```jsonc
      * [
      *   {
-     *     "id": "65f1c2a9b3e4d5f60718293a4b5c6d7e",
+     *     "id": "10000000000000000000000000000001",
      *     "resource": "activity_event_subscription",
      *     "name": "ERP",
      *     "url": "https://example.com/webhooks/assinafy",
@@ -516,7 +516,7 @@ export class WebhookResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "activity_event_subscription",
-     *   "id": "65f1c2a9b3e4d5f60718293a4b5c6d7e",
+     *   "id": "10000000000000000000000000000001",
      *   "name": "ERP",
      *   "url": "https://example.com/webhooks/assinafy",
      *   "email": "ops@example.com",
@@ -571,7 +571,7 @@ export class WebhookResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "activity_event_subscription",
-     *   "id": "65f1c2a9b3e4d5f60718293a4b5c6d7e",
+     *   "id": "10000000000000000000000000000001",
      *   "name": "ERP",
      *   "url": "https://example.com/webhooks/assinafy",
      *   "email": "ops@example.com",
@@ -590,7 +590,7 @@ export class WebhookResource extends BaseResource {
      *
      * @example
      * ```ts
-     * const endpoint = await client.webhooks.getEndpoint('65f1c2a9b3e4d5f60718293a4b5c6d7e');
+     * const endpoint = await client.webhooks.getEndpoint('10000000000000000000000000000001');
      * ```
      */
     async getEndpoint(endpointId: string, accountId?: string): Promise<IWebhookEndpoint> {
@@ -633,7 +633,7 @@ export class WebhookResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "activity_event_subscription",
-     *   "id": "65f1c2a9b3e4d5f60718293a4b5c6d7e",
+     *   "id": "10000000000000000000000000000001",
      *   "name": "ERP",
      *   "url": "https://example.com/webhooks/assinafy",
      *   "email": "ops@example.com",
@@ -684,7 +684,7 @@ export class WebhookResource extends BaseResource {
      *
      * @example
      * ```ts
-     * await client.webhooks.deleteEndpoint('65f1c2a9b3e4d5f60718293a4b5c6d7e');
+     * await client.webhooks.deleteEndpoint('10000000000000000000000000000001');
      * ```
      */
     async deleteEndpoint(endpointId: string, accountId?: string): Promise<void> {
@@ -730,7 +730,7 @@ export class WebhookResource extends BaseResource {
      * @param accountId - Override the client's default account ID.
      * @returns The Standard Webhooks secret:
      * ```jsonc
-     * { "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" }
+     * { "secret": "whsec_ZXhhbXBsZS1zaWduaW5nLXNlY3JldA==" }
      * ```
      * @throws {ValidationError} If `endpointId` is empty or no account ID is
      * available.
@@ -817,10 +817,10 @@ export class WebhookResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "activity_dispatching_history",
-     *   "id": "1052b3c4d5e6f7a8b9c0d1e2f3a4",
+     *   "id": "100000000000000000000000001a",
      *   "event": "webhook_test",
      *   "activity_id": 8240001,
-     *   "endpoint_id": "1052b0e1f2a3b4c5d6e7f8a9b0c1",
+     *   "endpoint_id": "100000000000000000000000001b",
      *   "endpoint": "https://hooks.example.com/assinafy",
      *   "payload": {                       // the event as delivered
      *     "id": 8240001, "event": "webhook_test", "payload": null, "origin": null,

@@ -273,7 +273,7 @@ export class OAuthResource extends BaseResource {
      * ```jsonc
      * {
      *   "url": "https://auth.assinafy.com.br/oauth/authorize?response_type=code&client_id=…&redirect_uri=https%3A%2F%2Fmyapp.com%2Foauth%2Fcallback&scope=documents%3Aread+offline_access&state=8Xv…&code_challenge=E9M…&code_challenge_method=S256&resource=https%3A%2F%2Fapi.assinafy.com.br",
-     *   "state": "8Xv2rQ7mJt0aLpKcWn4dZg",
+     *   "state": "example-state-value",
      *   "codeVerifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
      *   "issuer": "https://auth.assinafy.com.br",
      *   "nonce": "n-0S6_WzA2Mj"
@@ -396,7 +396,7 @@ export class OAuthResource extends BaseResource {
      * ```jsonc
      * {
      *   "code": "def50200a1b2c3…",
-     *   "state": "8Xv2rQ7mJt0aLpKcWn4dZg",
+     *   "state": "example-state-value",
      *   "issuer": "https://auth.assinafy.com.br"
      * }
      * ```
@@ -717,7 +717,7 @@ export class OAuthResource extends BaseResource {
      * @returns The claims the granted scopes allow:
      * ```jsonc
      * {
-     *   "sub": "d6zqpbyog2v3xvxerwn8la94",
+     *   "sub": "usr_example",
      *   "name": "Maria Silva",
      *   "email": "maria@example.com",
      *   "email_verified": true
