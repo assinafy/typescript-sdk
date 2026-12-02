@@ -2,7 +2,7 @@
 
 This ledger maps the official
 [`GET /v1/docs/openapi.json`](https://api.assinafy.com.br/v1/docs/openapi.json)
-contract to the public SDK API: 121 paths, 158 HTTP operations, and 63 component
+contract to the public SDK API: 112 paths, 147 HTTP operations, and 62 component
 schemas.
 
 All paths below include the `/v1` prefix shown by the OpenAPI document, except
@@ -14,10 +14,9 @@ Status meanings:
 
 - **Covered** — a public, typed SDK method sends the operation.
 - **Not exposed** — official route reserved for Assinafy's own pages and app:
-  the embed session exchange, and the session, password, two-factor and API
-  key routes (integrations authenticate with an API key or OAuth instead).
+  the embed session exchange and four session/password routes.
 - **Compatibility extension** — route retained for existing integrations but
-  absent from the current OpenAPI path set and excluded from the 158-operation
+  absent from the current OpenAPI path set and excluded from the 147-operation
   total.
 
 ## Accounts — 13/13
@@ -55,29 +54,20 @@ Status meanings:
 | `GET` | `/v1/documents/{documentId}/signer-capacities` | `client.assignments.getSignerCapacities(documentId)` | Covered |
 | `GET` | `/v1/documents/{documentId}/notification-history` | `client.assignments.getNotificationHistory(documentId)` | Covered |
 
-## Authentication — not exposed (15)
+## Authentication — not exposed (4)
 
-Session, password, two-factor and API key routes belong to the Assinafy app.
-Integrations authenticate with an API key (`apiKey`), created by the user in
-the app, or with an OAuth 2.1 access token (`token`, from `client.oauth`).
+These four published session/password routes belong to the Assinafy app.
+Two-factor, social-login and API-key-management routes are app-only too and are
+absent from the public OpenAPI. Integrations authenticate with an API key
+(`apiKey`), created by the user in the app, or with an OAuth 2.1 access token
+(`token`, from `client.oauth`).
 
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
 | `POST` | `/v1/login` | — | Not exposed |
-| `POST` | `/v1/authentication/mfa/verify` | — | Not exposed |
 | `PUT` | `/v1/authentication/request-password-reset` | — | Not exposed |
 | `PUT` | `/v1/authentication/reset-password` | — | Not exposed |
 | `PUT` | `/v1/authentication/change-password` | — | Not exposed |
-| `POST` | `/v1/authentication/social-login` | — | Not exposed |
-| `POST` | `/v1/auth/link-social-login` | — | Not exposed |
-| `GET` | `/v1/users/api-keys` | — | Not exposed |
-| `POST` | `/v1/users/api-keys` | — | Not exposed |
-| `DELETE` | `/v1/users/api-keys` | — | Not exposed |
-| `GET` | `/v1/users/self/mfa` | — | Not exposed |
-| `POST` | `/v1/users/self/mfa/totp` | — | Not exposed |
-| `PUT` | `/v1/users/self/mfa/totp/confirm` | — | Not exposed |
-| `POST` | `/v1/users/self/mfa/recovery-codes` | — | Not exposed |
-| `DELETE` | `/v1/users/self/mfa/{customId}` | — | Not exposed |
 
 ## Contract lifecycle management (CLM) — 6/6
 
@@ -289,7 +279,7 @@ Five additional routes are documented separately under
 ## Template compatibility routes
 
 These routes are available to existing integrations but do not appear in the
-current OpenAPI path set. They are excluded from the official 158-operation
+current OpenAPI path set. They are excluded from the official 147-operation
 coverage count.
 
 | Method | Path | SDK method | Status |

@@ -213,8 +213,9 @@ export class WebhookVerifier {
 /** Strip the optional `whsec_` prefix and base64-decode the key. */
 function decodeSecret(secret: string | undefined): Buffer | null {
     if (typeof secret !== 'string' || !secret) return null;
-    const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
-    return key.length > 0 ? key : null;
+    const encoded = secret.replace(/^whsec_/, '');
+    const key = Buffer.from(encoded, 'base64');
+    return key.length > 0 && key.toString('base64') === encoded ? key : null;
 }
 
 function header(headers: WebhookHeaders, name: string): string | undefined {

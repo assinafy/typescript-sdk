@@ -5,8 +5,8 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs) — plataforma
 brasileira de assinatura eletrônica de documentos.
 
-Mapeia as 158 operações do documento OpenAPI oficial (142 com métodos no SDK; a troca da sessão
-incorporada e as rotas de login, senha, dois fatores e chave de API pertencem ao app da Assinafy):
+Mapeia as 147 operações do documento OpenAPI oficial (142 com métodos no SDK; a troca da sessão
+incorporada e quatro rotas de login/senha pertencem ao app da Assinafy):
 contas, aplicações OAuth 2.1,
 usuários, documentos, assignments, envelopes, assinatura incorporada, signatários, fluxos do lado
 do signatário, gestão do ciclo de vida de contratos (CLM), templates, tags,
@@ -428,9 +428,10 @@ e não repita o envio em um laço.
 
 ## Cobertura de endpoints
 
-As 158 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 142 têm métodos
-no SDK; a troca da sessão incorporada e as rotas de login, senha, dois fatores e chave de API
-pertencem ao app da Assinafy. A tabela abaixo
+As 147 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 142 têm métodos
+no SDK; a troca da sessão incorporada e quatro rotas de login/senha pertencem ao app da Assinafy.
+As rotas de dois fatores, login social e gerenciamento de chaves de API também pertencem ao app e
+não fazem parte da referência pública. A tabela abaixo
 é o resumo por recurso; o mapa detalhado por operação está em
 [API_COVERAGE.md](API_COVERAGE.md).
 

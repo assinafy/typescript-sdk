@@ -5,9 +5,8 @@
 Official TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs), with Node.js
 and Bun support, complete types, and ESM/CJS builds.
 
-The SDK maps all 158 operations in the published OpenAPI document (142 with methods; the embed
-session exchange and the login, password, two-factor and API key routes belong to the Assinafy
-app), plus compatibility extensions
+The SDK maps all 147 operations in the published OpenAPI document (142 with methods; the embed
+session exchange and four login/password routes belong to the Assinafy app), plus compatibility extensions
 maintained by the API. The complete reference, including payloads, responses, errors, and examples
 for every resource, is in the **[English manual](docs/README.en.md)**.
 

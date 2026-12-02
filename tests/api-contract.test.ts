@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = '5b000db955d1f2f8b0015a676af7b20f315e67fb097effa626c2d2f72f56689c';
+const EXPECTED_CONTRACT_FINGERPRINT = 'b971228ce294d4b4d8f5fd824a1401aa0438ed1baa6fe10f69354ddebaca13fc';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -464,14 +464,6 @@ function validateProductionStructure(spec: OpenApiDocument): number {
                 'items', 'properties', 'description', 'type') === 'string',
         'Identity reviews must retain their decision values and reason descriptions',
     );
-    requireValue(
-        sameMembers(
-            at(spec, 'paths', '/v1/authentication/mfa/verify', 'post', 'requestBody',
-                'content', 'application/json', 'schema', 'required'),
-            ['mfa_token', 'code'],
-        ),
-        'Two-factor verify body must require mfa_token and code',
-    );
     const displayRequired = at(spec, 'components', 'schemas', 'DisplaySettings', 'required');
     requireValue(
         Array.isArray(displayRequired)
@@ -554,10 +546,8 @@ function validateProductionStructure(spec: OpenApiDocument): number {
                 'signature_requests',
                 'signature_requests_notification_email',
                 'signature_requests_notification_whatsapp',
-                'signature_requests_notification_bypass',
                 'signature_requests_verification_email',
                 'signature_requests_verification_whatsapp',
-                'signature_requests_verification_bypass',
                 'signature_requests_verification_digital_certificate',
                 'signature_requests_viewed',
                 'signature_requests_completed',
@@ -641,7 +631,7 @@ function validateSigningSurfaces(
     requireValue(
         sameMembers(at(schema('Account'), 'properties', 'signing_features', 'required'), [
             'DigitalCertificate', 'VerificationIdDocumentFaceMatchBasic', 'WhatsappNotification',
-            'VerificationBypass', 'Embed',
+            'Embed',
         ])
             && at(parameter(spec, '/v1/accounts/{accountId}', 'get', 'expand'), 'in') === 'query',
         'account signing features changed',

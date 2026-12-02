@@ -139,6 +139,7 @@ describe('WebhookVerifier.verifySignature (Standard Webhooks)', () => {
         }
         expect(new WebhookVerifier(undefined).verifySignature(body, headersFor())).toBe(false);
         expect(new WebhookVerifier('whsec_').verifySignature(body, headersFor())).toBe(false);
+        expect(new WebhookVerifier(`${secret}!`).verifySignature(body, headersFor())).toBe(false);
     });
 
     test('honours a custom tolerance', () => {

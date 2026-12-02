@@ -4,9 +4,9 @@
 
 TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs) — a Brazilian digital signature platform.
 
-Maps all 158 operations in the current official OpenAPI document (142 with SDK
-methods; the embed session exchange and the login, password, two-factor and API
-key routes belong to the Assinafy app): accounts, OAuth 2.1 applications, users, documents, assignments,
+Maps all 147 operations in the current official OpenAPI document (142 with SDK
+methods; the embed session exchange and four login/password routes belong to the Assinafy app):
+accounts, OAuth 2.1 applications, users, documents, assignments,
 envelopes, embedded signing, signers, signer-side flows, contract lifecycle
 management (CLM), templates, tags, fields, webhooks, branding, plan usage,
 notification policy, statistics, and
@@ -445,9 +445,10 @@ Email token requests can return `429` during a two-minute cooldown; inspect
 
 ## Endpoint coverage
 
-All 158 operations documented at https://api.assinafy.com.br/v1/docs are
-mapped: 142 have SDK methods; the embed session exchange and the login,
-password, two-factor and API key routes belong to the Assinafy app. The table below is the resource-level summary; the detailed operation
+All 147 operations documented at https://api.assinafy.com.br/v1/docs are
+mapped: 142 have SDK methods; the embed session exchange and four login/password
+routes belong to the Assinafy app. Two-factor, social-login and API-key-management
+routes are app-only too and are absent from the public reference. The table below is the resource-level summary; the detailed operation
 ledger is in [API_COVERAGE.md](API_COVERAGE.md).
 
 | Resource              | Endpoints                                                                                                                                                                                                                                          |
