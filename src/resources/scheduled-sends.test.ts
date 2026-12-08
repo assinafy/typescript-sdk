@@ -48,6 +48,7 @@ describe('ScheduledSendResource', () => {
         for (const expires_at of [undefined, null, 1_800_000_000, '2027-01-15T12:00:00']) {
             const payload = {
                 signer_ids: ['signer-1'], copy_receivers: ['copy-1'], send_at: 1_799_000_000,
+                reminder: 'weekly' as const,
                 ...(expires_at === undefined ? {} : { expires_at }),
             };
             expect(await resource.createAssignment('doc/1', payload)).toEqual(pending);
@@ -55,7 +56,8 @@ describe('ScheduledSendResource', () => {
             expect(calls.at(-1)).toEqual({
                 method: 'POST', url: '/documents/doc%2F1/scheduled-sends', config: undefined,
                 body: { method: 'virtual', signers: [{ id: 'signer-1' }], copy_receiver_ids: ['copy-1'],
-                    send_at: payload.send_at, ...(expires_at === undefined ? {} : { expires_at }) },
+                    reminder: 'weekly', send_at: payload.send_at,
+                    ...(expires_at === undefined ? {} : { expires_at }) },
             });
         }
     });
@@ -66,7 +68,7 @@ describe('ScheduledSendResource', () => {
         const payload = {
             name: 'Agreement', signers: [{ id: 'signer-1' }],
             documents: [{ id: 'doc-1', signer_ids: ['signer-1'], expires_at: null }],
-            send_at: '2026-12-01T12:00:00', max_total_credits: 0,
+            send_at: '2026-12-01T12:00:00', reminder: 'daily' as const, max_total_credits: 0,
         };
         expect((await resource.createEnvelope(payload, 'acc/1')).type).toBe('envelope');
         expect(calls).toEqual([{
@@ -101,8 +103,10 @@ describe('ScheduledSendResource', () => {
             () => resource.createEnvelope(null as never),
             () => resource.createAssignment('d', { signers: [], send_at: 1_800_000_000 }),
             () => resource.createAssignment('d', { signers: ['s'], send_at: 1_800_000_000, expires_at: -1 }),
+            () => resource.createAssignment('d', { signers: ['s'], send_at: 1_800_000_000, reminder: 'monthly' as never }),
             () => resource.createAssignment('d', { send_at: 1_800_000_000, signers: [{ id: 's', verification_method: 'Email', notification_methods: ['Whatsapp'] }] }),
             () => resource.createEnvelope({ name: 'Agreement', signers: [{ id: 's' }], documents: [{ id: 'd', signer_ids: ['s'], method: 'collect' }], send_at: 1_800_000_000 }),
+            () => resource.createEnvelope({ name: 'Agreement', reminder: 'monthly' as never, signers: [{ id: 's' }], documents: [{ id: 'd', signer_ids: ['s'] }], send_at: 1_800_000_000 }),
             () => resource.list(null as never),
             () => resource.list({ document_id: '' }),
             () => resource.cancel('..'),

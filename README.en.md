@@ -5,14 +5,14 @@
 Official TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs), with Node.js
 and Bun support, complete types, and ESM/CJS builds.
 
-The SDK maps all 147 operations in the published OpenAPI document (142 with methods; the embed
+The SDK maps all 148 operations in the published OpenAPI document (143 with methods; the embed
 session exchange and four login/password routes belong to the Assinafy app), plus compatibility extensions
 maintained by the API. The complete reference, including payloads, responses, errors, and examples
 for every resource, is in the **[English manual](docs/README.en.md)**.
 
 ## Requirements
 
-- Node.js 22+ or Bun 1.4.4
+- Node.js 22+ or Bun 1.4.5
 - HTTPS with TLS 1.2 or higher
 
 ## Installation
@@ -42,6 +42,7 @@ const result = await client.uploadAndRequestSignatures({
     },
   ],
   message: 'Please sign this contract',
+  reminder: 'weekly',
 });
 
 console.log(result.document.id, result.assignment.id);
@@ -115,7 +116,7 @@ in their browser. See the [signing branches](docs/README.en.md#paid-signing-bran
 | --- | --- |
 | `client.documents` | Uploads, reads, artifacts, tags, watchers, cancellation, and template creation |
 | `client.signers` | Signer registration, lookup, and updates |
-| `client.assignments` | Requests, costs, notifications, and identity review |
+| `client.assignments` | Requests, costs, automatic reminders, notifications, and identity review |
 | `client.envelopes` | Several documents to the same signers, one invitation and one charge |
 | `client.embed` | Embed origins and single-use sessions for in-app signing |
 | `client.scheduledSends` | Deferred assignments and envelopes |
@@ -124,7 +125,7 @@ in their browser. See the [signing branches](docs/README.en.md#paid-signing-bran
 | `client.workspaces`, `client.users` | Workspace, branding, usage, notification policy, and preferences |
 | `client.oauth` | OAuth 2.1 authorization, tokens, and user info |
 | `client.webhooks`, `client.webhookVerifier` | Endpoints, deliveries, and event authentication |
-| `client.signerDocuments` | Public and authenticated signer flows |
+| `client.signerDocuments` | Signer-code and workspace flows, including stopping automatic reminders |
 
 See the [resource reference](docs/README.en.md#resource-reference) and the
 [operation-by-operation map](docs/API_COVERAGE.md). The TypeScript declarations and JSDoc shipped

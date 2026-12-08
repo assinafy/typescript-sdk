@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = 'b971228ce294d4b4d8f5fd824a1401aa0438ed1baa6fe10f69354ddebaca13fc';
+const EXPECTED_CONTRACT_FINGERPRINT = '363161f124817e7d9675866f3a9e56a7e9ac31244ff288b0418dc24f6350526f';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -572,7 +572,7 @@ function validateSigningSurfaces(
     const envelopes = '/v1/accounts/{accountId}/envelopes';
     requireValue(
         sameMembers(keys(at(schema('EnvelopeCreateRequest'), 'properties')),
-            ['name', 'message', 'max_total_credits', 'signers', 'documents'])
+            ['name', 'message', 'reminder', 'max_total_credits', 'signers', 'documents'])
             && sameMembers(keys(at(schema('EnvelopeCreateRequest'), 'properties', 'signers', 'items', 'properties')),
                 ['id', 'verification_method', 'notification_methods', 'embedded'])
             && sameMembers(keys(at(schema('EnvelopeDocumentRequest'), 'properties')),
@@ -606,6 +606,30 @@ function validateSigningSurfaces(
             && at(jsonBody('/v1/documents/{documentId}/assignments', 'post'), 'properties', 'signers', 'items',
                 'properties', 'embedded', 'type') === 'boolean',
         'assignment creation must accept max_total_credits and embedded signers',
+    );
+    const assignmentReminder = at(jsonBody('/v1/documents/{documentId}/assignments', 'post'),
+        'properties', 'reminder', 'enum');
+    const envelopeReminder = at(schema('EnvelopeCreateRequest'), 'properties', 'reminder', 'enum');
+    requireValue(
+        Array.isArray(assignmentReminder)
+            && assignmentReminder.length === 3
+            && assignmentReminder.includes('daily')
+            && assignmentReminder.includes('weekly')
+            && assignmentReminder.includes(null)
+            && Array.isArray(envelopeReminder)
+            && envelopeReminder.length === 3
+            && envelopeReminder.includes('daily')
+            && envelopeReminder.includes('weekly')
+            && envelopeReminder.includes(null),
+        'assignment and envelope automatic reminder values changed',
+    );
+    requireValue(
+        Array.isArray(at(spec, 'paths', '/v1/signers/stop-reminders', 'put', 'security', 0,
+            'signerAccessCode'))
+            && at(spec, 'paths', '/v1/signers/stop-reminders', 'put', 'requestBody') === undefined
+            && at(spec, 'paths', '/v1/signers/stop-reminders', 'put', 'responses', '200',
+                'content', 'application/json', 'schema', 'allOf', 1, 'properties', 'data', 'type') === 'array',
+        'stopping automatic reminders must use signer-code authentication and no body',
     );
     requireValue(
         sameMembers(at(jsonBody('/v1/accounts/{accountId}/embed-origins', 'post'), 'required'), ['origin'])

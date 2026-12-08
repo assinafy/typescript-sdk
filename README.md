@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs), com suporte
 a Node.js e Bun, tipos completos e builds ESM/CJS.
 
-O SDK mapeia as 147 operações do OpenAPI publicado (142 com métodos; a troca da sessão incorporada
+O SDK mapeia as 148 operações do OpenAPI publicado (143 com métodos; a troca da sessão incorporada
 e quatro rotas de login/senha pertencem ao app da Assinafy), além das
 extensões de compatibilidade mantidas
 pela API. A referência completa, com payloads, respostas, erros e exemplos de cada recurso, está no
@@ -13,7 +13,7 @@ pela API. A referência completa, com payloads, respostas, erros e exemplos de c
 
 ## Requisitos
 
-- Node.js 22+ ou Bun 1.4.4
+- Node.js 22+ ou Bun 1.4.5
 - HTTPS com TLS 1.2 ou superior
 
 ## Instalação
@@ -43,6 +43,7 @@ const resultado = await client.uploadAndRequestSignatures({
     },
   ],
   message: 'Por favor, assine este contrato',
+  reminder: 'weekly',
 });
 
 console.log(resultado.document.id, resultado.assignment.id);
@@ -115,7 +116,7 @@ signatário no navegador. Consulte os [ramos de assinatura](docs/README.md#ramos
 | --- | --- |
 | `client.documents` | Upload, consulta, artefatos, tags, observadores, cancelamento e criação por template |
 | `client.signers` | Cadastro, busca e atualização de signatários |
-| `client.assignments` | Solicitações, custos, notificações e revisão de identidade |
+| `client.assignments` | Solicitações, custos, lembretes automáticos, notificações e revisão de identidade |
 | `client.envelopes` | Vários documentos aos mesmos signatários, um convite e uma cobrança |
 | `client.embed` | Origens e sessões de uso único para assinar dentro do seu app |
 | `client.scheduledSends` | Assignments e envelopes agendados |
@@ -124,7 +125,7 @@ signatário no navegador. Consulte os [ramos de assinatura](docs/README.md#ramos
 | `client.workspaces`, `client.users` | Workspace, tema, uso do plano, política de notificações e preferências |
 | `client.oauth` | Autorização OAuth 2.1, tokens e dados do usuário |
 | `client.webhooks`, `client.webhookVerifier` | Endpoints, entregas e autenticação de eventos |
-| `client.signerDocuments` | Fluxo público e autenticado do signatário |
+| `client.signerDocuments` | Fluxos por código e pelo workspace, inclusive interromper lembretes automáticos |
 
 Veja a [referência por recurso](docs/README.md#referência-de-recursos) e o
 [mapa operação a operação](docs/API_COVERAGE.md). As declarações TypeScript e o JSDoc distribuídos

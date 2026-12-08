@@ -27,7 +27,11 @@ import {
     requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
-import { normaliseAssignmentEntries, validateAssignmentSignerOptions } from './assignments';
+import {
+    assertAutomaticReminder,
+    normaliseAssignmentEntries,
+    validateAssignmentSignerOptions,
+} from './assignments';
 
 /**
  * Envelopes send several documents to the same signers at once. Each document
@@ -154,6 +158,11 @@ export class EnvelopeResource extends BaseResource {
      * @param payload.name - 1–255 characters without `<`; invitations use it in
      * place of document names.
      * @param payload.message - Optional message for every signer.
+     * @param payload.reminder - `daily` or `weekly` automatic e-mail reminders
+     * for the whole envelope, or `null`/omitted for none. Paid plans only; each
+     * e-mail signer receives one reminder for all their unsigned documents,
+     * and a document added later inherits this setting. Stopping reminders
+     * through any document stops them for the whole envelope.
      * @param payload.max_total_credits - Refuse with `409 CreditCeilingExceeded`
      * above this many credits.
      * @param payload.signers - 1–20 `{ id, verification_method?, notification_methods?, embedded? }`.
@@ -180,6 +189,7 @@ export class EnvelopeResource extends BaseResource {
      * ```ts
      * const envelope = await client.envelopes.create({
      *   name: 'Admission kit',
+     *   reminder: 'weekly',
      *   signers: [{ id: signerId }],
      *   documents: [
      *     { id: contractId, signer_ids: [signerId] },
@@ -593,6 +603,7 @@ export function buildEnvelopePayload(payload: ICreateEnvelopePayload): Record<st
     assertRecord(payload, 'envelope payload');
     assertNonEmptyString(payload.name, 'name');
     assertMessage(payload.message);
+    assertAutomaticReminder(payload.reminder);
     assertCreditCeiling(payload.max_total_credits);
     const signers = records(payload.signers, 'signers').map((signer, index) => {
         const label = `signers[${index}]`;
@@ -611,6 +622,7 @@ export function buildEnvelopePayload(payload: ICreateEnvelopePayload): Record<st
 
     const body: Record<string, unknown> = { name: payload.name, signers, documents };
     if (payload.message !== undefined) body['message'] = payload.message;
+    if (payload.reminder !== undefined) body['reminder'] = payload.reminder;
     if (payload.max_total_credits !== undefined) body['max_total_credits'] = payload.max_total_credits;
     return body;
 }

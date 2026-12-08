@@ -4,7 +4,7 @@
 
 TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs) — a Brazilian digital signature platform.
 
-Maps all 147 operations in the current official OpenAPI document (142 with SDK
+Maps all 148 operations in the current official OpenAPI document (143 with SDK
 methods; the embed session exchange and four login/password routes belong to the Assinafy app):
 accounts, OAuth 2.1 applications, users, documents, assignments,
 envelopes, embedded signing, signers, signer-side flows, contract lifecycle
@@ -58,7 +58,7 @@ afterwards.
 - Node.js 22+ for the built-in `FormData` / `Blob` APIs used by uploads. Packed
   CJS and ESM imports are tested on 22 and 24 (maintenance LTS) and 26 (active
   LTS); Node 20 reached end-of-life in April 2026 and is unsupported.
-- or Bun 1.4.4 (the version pinned for development and CI)
+- or Bun 1.4.5 (the version pinned for development and CI)
 - HTTPS with TLS 1.2 or higher, which the API requires; Node.js 22+ and Bun
   negotiate it by default
 
@@ -356,6 +356,7 @@ const scheduled = await client.scheduledSends.createAssignment(document.id, {
     notification_methods: ['Email'] }],
   send_at: new Date(Date.now() + 86_400_000).toISOString(),
   expires_at: null,
+  reminder: 'weekly',
   max_total_credits: 0,
 });
 ```
@@ -391,6 +392,7 @@ await client.scheduledSends.cancel(scheduled.id); // pending → cancelled
 const envelopeSend = await client.scheduledSends.createEnvelope({
   name: 'Agreement', signers: [{ id: signer.id }],
   documents: [{ id: otherDocument.id, signer_ids: [signer.id] }],
+  reminder: 'weekly',
   send_at: new Date(Date.now() + 86_400_000).toISOString(),
   max_total_credits: 0,
 });
@@ -445,8 +447,8 @@ Email token requests can return `429` during a two-minute cooldown; inspect
 
 ## Endpoint coverage
 
-All 147 operations documented at https://api.assinafy.com.br/v1/docs are
-mapped: 142 have SDK methods; the embed session exchange and four login/password
+All 148 operations documented at https://api.assinafy.com.br/v1/docs are
+mapped: 143 have SDK methods; the embed session exchange and four login/password
 routes belong to the Assinafy app. Two-factor, social-login and API-key-management
 routes are app-only too and are absent from the public reference. The table below is the resource-level summary; the detailed operation
 ledger is in [API_COVERAGE.md](API_COVERAGE.md).
@@ -467,7 +469,7 @@ ledger is in [API_COVERAGE.md](API_COVERAGE.md).
 | `client.fields`       | create, list, get, update, delete, validate, validateMultiple, listTypes                                                                                                                                                                           |
 | `client.oauth`        | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
 | `client.users`        | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences |
-| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
+| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopyFromLink, sign, decline |
 | `client.webhookVerifier` | verifySignature, extractEvent, getEventType, getEventData |
 
 Every HTTP wrapper has TypeScript-checked request/response shapes and
@@ -635,8 +637,15 @@ const assignment = await client.assignments.create(uploaded.id, {
   ],
   message: 'Please review and sign',
   expires_at: '2027-12-31T23:59:00Z',
+  reminder: 'weekly',
 });
 ```
+
+`reminder` is creation-only: `daily` or `weekly` sends up to five paid e-mail
+reminders per unsigned e-mail signer, on weekdays. Omit it or send `null` for
+none. It is unavailable on the free plan (`403 PlanRestricted`). A signer can
+stop these reminders without an OTP; manual reminders and the deadline notice
+still apply through `signerDocuments.stopReminders(accessCode)`.
 
 The request returns an `IAssignment`:
 
@@ -679,6 +688,7 @@ const signerClient = new AssinafyClient({
   baseUrl,
 });
 
+await signerClient.signerDocuments.stopReminders(accessCode); // idempotent; no OTP or body
 const self = await signerClient.signerDocuments.self(accessCode); // ISignerSelf
 
 // Query: signer-access-code=<accessCode>
@@ -1264,6 +1274,7 @@ status, certificate, downloads and webhooks. Upload the documents and wait for
 const body = {
   name: 'Admission kit',
   message: 'Please sign the documents below.',
+  reminder: 'weekly' as const,
   signers: [{ id: anaId }, { id: bobId, verification_method: 'Whatsapp' as const }],
   documents: [
     { id: contractId, signer_ids: [anaId, bobId], expires_at: '2026-12-31' },
@@ -1298,6 +1309,8 @@ const zip = await client.envelopes.download(envelope.id, 'certificated');      /
   ['envelope'] })` find an envelope's documents and a document's envelope.
 - Creating, adding and estimating need the Envelopes plan feature (`403
   PlanRestricted`).
+- The envelope's `reminder` applies once per signer across all of their
+  unsigned documents; a later added document inherits it.
 
 ### Embedded signing
 

@@ -375,6 +375,9 @@ export type SignerReference =
           step?: number;
       };
 
+/** Automatic e-mail reminder cadence selected when a request is created. */
+export type AutomaticReminderFrequency = 'daily' | 'weekly';
+
 /** Payload for creating an assignment. */
 export interface ICreateAssignmentPayload {
     method?: AssignmentMethod;
@@ -398,6 +401,8 @@ export interface ICreateAssignmentPayload {
      * API reads; the response lists them as `copy_receivers`.
      */
     copy_receivers?: string[];
+    /** Automatic e-mail reminders; `null` or omission disables them. */
+    reminder?: AutomaticReminderFrequency | null;
     /** Field placement entries used when `method` is `collect`. */
     entries?: IAssignmentEntry[];
     /** Refuse with `409 CreditCeilingExceeded`, creating and charging nothing, above this many credits. */
@@ -2095,6 +2100,8 @@ export interface ICreateEnvelopePayload {
     /** 1–255 characters without `<`; replaces document names in invitations. */
     name: string;
     message?: string | null;
+    /** Automatic e-mail reminders for the whole envelope; `null` or omission disables them. */
+    reminder?: AutomaticReminderFrequency | null;
     /** Refuse with `409 CreditCeilingExceeded` when the total would exceed it. Ignored by the estimate. */
     max_total_credits?: number;
     /** 1–20 signers; each must be on at least one document. */

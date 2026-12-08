@@ -696,6 +696,36 @@ export class SignerDocumentsResource extends BaseResource {
     }
 
     /**
+     * Stop this signer's automatic reminders
+     * (`PUT /signers/stop-reminders?signer-access-code=…`).
+     *
+     * For an envelope document this stops reminders for the whole envelope.
+     * The operation is idempotent and does not stop manual reminders or the
+     * notice sent before a deadline. No verification code or request body is
+     * required.
+     *
+     * @param signerAccessCode - The signer's access code from the signing or reminder link.
+     * @returns Nothing; the API's `{ "data": [] }` acknowledgement is discarded.
+     * @throws {ValidationError} If `signerAccessCode` is missing.
+     * @throws {ApiError} `400` while a sequential signing step has not started,
+     * `401` for an invalid code, `410` once the code is closed, or `500` for a
+     * server failure.
+     *
+     * @example
+     * ```ts
+     * await client.signerDocuments.stopReminders(accessCode);
+     * ```
+     */
+    async stopReminders(signerAccessCode: string): Promise<void> {
+        const code = this.requireId(signerAccessCode, 'signer-access-code');
+        return this.callVoid('Failed to stop automatic reminders', () =>
+            this.http.put('/signers/stop-reminders', undefined, {
+                params: { 'signer-access-code': code },
+            }),
+        );
+    }
+
+    /**
      * Verify the signer's email or WhatsApp one-time password
      * (`POST /verify?signer-access-code=…`).
      *

@@ -35,6 +35,8 @@ export class ScheduledSendResource extends BaseResource {
      * @param payload.message - Invitation text.
      * @param payload.copy_receivers - Signer IDs receiving copies, sent as `copy_receiver_ids`.
      * @param payload.expires_at - Absolute deadline at least two hours after send_at, or null for none.
+     * @param payload.reminder - Automatic e-mail reminders with the same rules
+     * as `assignments.create()`; their interval starts when the request is sent.
      * @param payload.max_total_credits - Credit ceiling enforced when sending.
      * @returns The saved request's state. `next_attempt_at` is set while a
      * pending send is postponed by the free plan's daily signer e-mail limit
@@ -84,6 +86,8 @@ export class ScheduledSendResource extends BaseResource {
      * @param payload.send_at - ISO date-time or Unix seconds, one hour to 90 days ahead.
      * @param payload.name - Envelope name, 1–255 characters without `<`.
      * @param payload.message - Invitation text or null.
+     * @param payload.reminder - Automatic e-mail reminders with the same rules
+     * as `envelopes.create()`; their interval starts when the envelope is sent.
      * @param payload.signers - 1–20 contacts with shared channel options; no signing steps.
      * @param payload.documents - 1–20 unassigned documents, signer IDs and optional placements/copy receivers.
      * Each document's expires_at must be at least two hours after send_at.

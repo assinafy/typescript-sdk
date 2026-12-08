@@ -445,18 +445,26 @@ describe('buildAssignmentPayload', () => {
             message: 'hi',
             expires_at: '2027-12-31',
             copy_receivers: ['c'],
+            reminder: 'weekly',
         });
         expect(body['message']).toBe('hi');
         expect(body['expires_at']).toBe('2027-12-31');
         // The API reads only `copy_receiver_ids`; `copy_receivers` would be dropped.
         expect(body['copy_receiver_ids']).toEqual(['c']);
+        expect(body['reminder']).toBe('weekly');
         expect('copy_receivers' in body).toBe(false);
+        expect(buildAssignmentPayload({ signers: ['a'], reminder: null })['reminder']).toBeNull();
+        for (const reminder of ['', 'monthly', 1, false, {}, []]) {
+            expect(() => buildAssignmentPayload({ signers: ['a'], reminder: reminder as never }))
+                .toThrow(ValidationError);
+        }
     });
 
     test('omits undefined optional fields', () => {
         const body = buildAssignmentPayload({ signers: ['a'] });
         expect('message' in body).toBe(false);
         expect('expires_at' in body).toBe(false);
+        expect('reminder' in body).toBe(false);
     });
 
     test('throws on empty signers array', () => {

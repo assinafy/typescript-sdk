@@ -2,7 +2,7 @@
 
 This ledger maps the official
 [`GET /v1/docs/openapi.json`](https://api.assinafy.com.br/v1/docs/openapi.json)
-contract to the public SDK API: 112 paths, 147 HTTP operations, and 62 component
+contract to the public SDK API: 113 paths, 148 HTTP operations, and 62 component
 schemas.
 
 All paths below include the `/v1` prefix shown by the OpenAPI document, except
@@ -16,7 +16,7 @@ Status meanings:
 - **Not exposed** — official route reserved for Assinafy's own pages and app:
   the embed session exchange and four session/password routes.
 - **Compatibility extension** — route retained for existing integrations but
-  absent from the current OpenAPI path set and excluded from the 147-operation
+  absent from the current OpenAPI path set and excluded from the 148-operation
   total.
 
 ## Accounts — 13/13
@@ -189,7 +189,7 @@ ordinary OAuth applications use the two SDK methods listed below.
 | `PUT` | `/v1/accounts/{accountId}/signers/{signerId}` | `client.signers.update(signerId, payload, accountId?)` | Covered |
 | `DELETE` | `/v1/accounts/{accountId}/signers/{signerId}` | `client.signers.delete(signerId, accountId?)` | Covered |
 
-## Signing and public flows — 24/24
+## Signing and public flows — 25/25
 
 All access-code methods in this section use the auth-free transport and reject
 a missing or blank code; they authenticate with the `signer-access-code` query
@@ -221,6 +221,7 @@ validation with a signer code (see Fields) also runs on the auth-free transport.
 | `POST` | `/v1/verify` | `client.signerDocuments.verifyEmail(payload)` | Covered |
 | `PUT` | `/v1/documents/{documentId}/signers/confirm-data` | `client.signerDocuments.confirmData(documentId, accessCode, payload)` | Covered |
 | `PUT` | `/v1/signers/accept-terms` | `client.signerDocuments.acceptTerms(accessCode)` | Covered |
+| `PUT` | `/v1/signers/stop-reminders` | `client.signerDocuments.stopReminders(accessCode)` | Covered |
 | `POST` | `/v1/signature` | `client.signerDocuments.uploadSignature(accessCode, image, options?)` | Covered |
 | `GET` | `/v1/signature/{signatureType}` | `client.signerDocuments.downloadSignature(accessCode, signatureType)` | Covered |
 | `GET` | `/v1/signers/{signerId}/documents` | `client.signerDocuments.list(signerId, accessCode, params?)` / `client.signerDocuments.listAsWorkspace(signerId, params?)` | Covered |
@@ -279,7 +280,7 @@ Five additional routes are documented separately under
 ## Template compatibility routes
 
 These routes are available to existing integrations but do not appear in the
-current OpenAPI path set. They are excluded from the official 147-operation
+current OpenAPI path set. They are excluded from the official 148-operation
 coverage count.
 
 | Method | Path | SDK method | Status |

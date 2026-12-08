@@ -263,6 +263,20 @@ describe('SignerDocumentsResource — signer-access-code query auth', () => {
         expect(result).toBeNull();
     });
 
+    test('stopReminders PUTs the public route with no body and validates the code', async () => {
+        const { http, calls } = mockHttp();
+        const resource = new SignerDocumentsResource(http);
+        expect(await resource.stopReminders('code-xyz')).toBeUndefined();
+        expect(calls).toEqual([{
+            method: 'PUT',
+            url: '/signers/stop-reminders',
+            body: undefined,
+            config: { params: { 'signer-access-code': 'code-xyz' } },
+        }]);
+        await expect(resource.stopReminders(' ')).rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toHaveLength(1);
+    });
+
     test('verifyEmail POSTs /verify with the OTP in the body and the code as a query param', async () => {
         const { http, calls } = mockHttp();
         const result: void = await new SignerDocumentsResource(http).verifyEmail({

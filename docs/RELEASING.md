@@ -9,7 +9,7 @@ accept the package.
 
 | Runtime | Release responsibility |
 | --- | --- |
-| Bun 1.4.4 | Locked install, tests, build, contract checks, and packaging |
+| Bun 1.4.5 | Locked install, tests, build, contract checks, and packaging |
 | Node.js 22 | Minimum supported consumer runtime |
 | Node.js 24 LTS | CI verification and consumer compatibility |
 | Node.js 26 LTS | GitHub packaging, registry publishing and consumer compatibility |

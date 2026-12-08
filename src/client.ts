@@ -2,6 +2,7 @@ import axios, { type AxiosInstance, type InternalAxiosRequestConfig } from 'axio
 import { setTimeout as delay } from 'node:timers/promises';
 import type {
     AssinafyClientOptions,
+    AutomaticReminderFrequency,
     ICreateAssignmentPayload,
     ICreateSignerPayload,
     IUploadAndRequestSignaturesResult,
@@ -19,7 +20,7 @@ import {
 } from './resources/documents';
 import { SignerResource, validateCreateSignerPayload } from './resources/signers';
 import { WorkspaceResource } from './resources/workspaces';
-import { AssignmentResource } from './resources/assignments';
+import { AssignmentResource, assertAutomaticReminder } from './resources/assignments';
 import { WebhookResource } from './resources/webhooks';
 import { TemplateResource } from './resources/templates';
 import { TagResource } from './resources/tags';
@@ -333,6 +334,9 @@ export class AssinafyClient {
      * signers with e-mail default to the e-mail channel.
      * @param options.message - Optional invitation message attached to the
      * assignment.
+     * @param options.reminder - `daily` or `weekly` automatic e-mail reminders,
+     * or `null`/omitted for none; see {@link AssignmentResource.create} for
+     * timing, plan, cost, and stopping rules.
      * @param options.waitForReady - Wait for document processing before
      * returning. Defaults to `true`. Virtual assignments are created directly
      * from `uploaded`, `metadata_processing`, or `metadata_ready`, as allowed by
@@ -403,6 +407,7 @@ export class AssinafyClient {
      *     { name: 'Bruno Lima', whatsapp_phone_number: '+5511999999999' },
      *   ],
      *   message: 'Please sign the attached agreement.',
+     *   reminder: 'weekly',
      * });
      * console.log(document.status);          // usually 'pending_signature'
      * console.log(signer_ids.length);        // 2
@@ -413,6 +418,7 @@ export class AssinafyClient {
         source: DocumentUploadSource;
         signers: IUploadAndRequestSignaturesSigner[];
         message?: string;
+        reminder?: AutomaticReminderFrequency | null;
         waitForReady?: boolean;
         waitOptions?: { maxWaitMs?: number; pollIntervalMs?: number };
         expiresAt?: string;
@@ -432,6 +438,7 @@ export class AssinafyClient {
         if (options.message !== undefined && typeof options.message !== 'string') {
             throw new ValidationError('message must be a string');
         }
+        assertAutomaticReminder(options.reminder);
         if (options.expiresAt !== undefined) assertExpirationDate(options.expiresAt, 'expiresAt');
         if (options.copyReceivers !== undefined) requireIdList(options.copyReceivers, 'copyReceivers');
 
@@ -478,6 +485,7 @@ export class AssinafyClient {
                 signers: assignmentSigners,
             };
             if (options.message !== undefined) assignmentPayload.message = options.message;
+            if (options.reminder !== undefined) assignmentPayload.reminder = options.reminder;
             if (options.expiresAt !== undefined) assignmentPayload.expires_at = options.expiresAt;
             if (options.copyReceivers !== undefined) {
                 assignmentPayload.copy_receivers = options.copyReceivers;

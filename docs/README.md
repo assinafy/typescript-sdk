@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs) — plataforma
 brasileira de assinatura eletrônica de documentos.
 
-Mapeia as 147 operações do documento OpenAPI oficial (142 com métodos no SDK; a troca da sessão
+Mapeia as 148 operações do documento OpenAPI oficial (143 com métodos no SDK; a troca da sessão
 incorporada e quatro rotas de login/senha pertencem ao app da Assinafy):
 contas, aplicações OAuth 2.1,
 usuários, documentos, assignments, envelopes, assinatura incorporada, signatários, fluxos do lado
@@ -53,7 +53,7 @@ recurso. Leia na ordem na primeira vez; use como referência depois.
 - Node.js 22+ (usa as APIs nativas `FormData` / `Blob` para upload). Os imports CJS e ESM
   empacotados são testados no 22 e 24 (LTS de manutenção) e 26 (LTS ativo). O Node 20
   chegou ao fim da vida em abril de 2026 e não é suportado.
-- ou Bun 1.4.4 (versão fixada no desenvolvimento e na CI)
+- ou Bun 1.4.5 (versão fixada no desenvolvimento e na CI)
 - HTTPS com TLS 1.2 ou superior, exigido pela API; o Node.js 22+ e o Bun já negociam isso por padrão
 
 ## Instalação
@@ -340,6 +340,7 @@ const agendamento = await client.scheduledSends.createAssignment(document.id, {
     notification_methods: ['Email'] }],
   send_at: new Date(Date.now() + 86_400_000).toISOString(),
   expires_at: null,
+  reminder: 'weekly',
   max_total_credits: 0,
 });
 ```
@@ -375,6 +376,7 @@ await client.scheduledSends.cancel(agendamento.id); // pending → cancelled
 const envelopeAgendado = await client.scheduledSends.createEnvelope({
   name: 'Contrato', signers: [{ id: signer.id }],
   documents: [{ id: otherDocument.id, signer_ids: [signer.id] }],
+  reminder: 'weekly',
   send_at: new Date(Date.now() + 86_400_000).toISOString(),
   max_total_credits: 0,
 });
@@ -428,7 +430,7 @@ e não repita o envio em um laço.
 
 ## Cobertura de endpoints
 
-As 147 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 142 têm métodos
+As 148 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 143 têm métodos
 no SDK; a troca da sessão incorporada e quatro rotas de login/senha pertencem ao app da Assinafy.
 As rotas de dois fatores, login social e gerenciamento de chaves de API também pertencem ao app e
 não fazem parte da referência pública. A tabela abaixo
@@ -451,7 +453,7 @@ não fazem parte da referência pública. A tabela abaixo
 | `client.fields` | create, list, get, update, delete, validate, validateMultiple, listTypes |
 | `client.oauth` | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
 | `client.users` | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences |
-| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
+| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
 | `client.webhookVerifier` | verifySignature, extractEvent, getEventType, getEventData |
 
 Todo wrapper HTTP tem tipos de requisição e resposta verificados pelo TypeScript e JSDoc por método,
@@ -609,8 +611,15 @@ const assignment = await client.assignments.create(enviado.id, {
   ],
   message: 'Por favor, revise e assine',
   expires_at: '2027-12-31T23:59:00Z',
+  reminder: 'weekly',
 });
 ```
+
+`reminder` só pode ser definido na criação: `daily` ou `weekly` envia até cinco lembretes pagos por
+e-mail a cada signatário de e-mail que ainda não assinou, em dias úteis. Omita ou envie `null` para
+nenhum. Não está disponível no plano gratuito (`403 PlanRestricted`). O signatário pode interromper
+esses lembretes sem OTP; lembretes manuais e o aviso de prazo continuam, por meio de
+`signerDocuments.stopReminders(accessCode)`.
 
 A requisição devolve um `IAssignment`:
 
@@ -649,6 +658,7 @@ de entrega ao signatário; não os fabrique nem os registre em log.
 // Cliente do signatário: nenhuma credencial da conta é necessária nem enviada.
 const clienteSignatario = new AssinafyClient({ baseUrl });
 
+await clienteSignatario.signerDocuments.stopReminders(accessCode); // idempotente; sem OTP ou corpo
 const self = await clienteSignatario.signerDocuments.self(accessCode); // ISignerSelf
 
 // Query: signer-access-code=<accessCode>
@@ -1222,6 +1232,7 @@ documentos e aguarde `metadata_ready` antes; não crie assignments neles.
 const corpo = {
   name: 'Kit de admissão',
   message: 'Por favor, assine os documentos abaixo.',
+  reminder: 'weekly' as const,
   signers: [{ id: anaId }, { id: brunoId, verification_method: 'Whatsapp' as const }],
   documents: [
     { id: contratoId, signer_ids: [anaId, brunoId], expires_at: '2026-12-31' },
@@ -1255,6 +1266,8 @@ const zip = await client.envelopes.download(envelope.id, 'certificated');       
 - `documents.list({ envelope_id })` e `documents.details(id, { expand: ['envelope'] })` encontram
   os documentos de um envelope e o envelope de um documento.
 - Criar, acrescentar e estimar exigem o recurso Envelopes no plano (`403 PlanRestricted`).
+- O `reminder` do envelope vale uma vez por signatário para todos os documentos não assinados dele;
+  um documento acrescentado depois o herda.
 
 ### Assinatura incorporada
 

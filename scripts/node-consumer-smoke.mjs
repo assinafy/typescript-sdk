@@ -138,6 +138,8 @@ try {
     const publicDocument = await client.documents.getPublic('public-document');
     assert.equal(publicDocument.id, 'public-document');
 
+    await client.signerDocuments.stopReminders('consumer-code');
+
     const uploadedDocument = await client.documents.upload({
         buffer: Buffer.from('%PDF-1.4\n%%EOF\n'),
         fileName: 'consumer-smoke.pdf',
@@ -167,8 +169,9 @@ try {
     });
 }
 
-assert.equal(requests.length, 6);
-const [protectedRequest, publicRequest, uploadRequest, tokenRequest, activitiesRequest, legacyActivitiesRequest] = requests;
+assert.equal(requests.length, 7);
+const [protectedRequest, publicRequest, stopRemindersRequest, uploadRequest, tokenRequest,
+    activitiesRequest, legacyActivitiesRequest] = requests;
 
 assert.equal(activitiesRequest.method, 'GET');
 const activitiesUrl = new URL(activitiesRequest.path, 'http://127.0.0.1');
@@ -188,6 +191,12 @@ assert.equal(publicRequest.path, '/v1/public/documents/public-document');
 assert.equal(publicRequest.headers['x-api-key'], undefined);
 assert.equal(publicRequest.headers['authorization'], undefined);
 assert.equal(publicRequest.headers['user-agent'], SDK_USER_AGENT);
+
+assert.equal(stopRemindersRequest.method, 'PUT');
+assert.equal(stopRemindersRequest.path, '/v1/signers/stop-reminders?signer-access-code=consumer-code');
+assert.equal(stopRemindersRequest.headers['x-api-key'], undefined);
+assert.equal(stopRemindersRequest.headers['authorization'], undefined);
+assert.equal(stopRemindersRequest.body.byteLength, 0);
 
 assert.equal(uploadRequest.method, 'POST');
 assert.equal(uploadRequest.path, '/v1/accounts/consumer-account/documents');

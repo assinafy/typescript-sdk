@@ -48,10 +48,22 @@ const SIGNER_CAPACITIES = new Set<SignerCapacity>([
 ]);
 /** Verification methods an `embedded` signer may use; the frame asks for no other proof. */
 const EMBEDDED_VERIFICATION_METHODS = new Set(['Email', 'Whatsapp', 'Bypass']);
+const AUTOMATIC_REMINDERS = new Set(['daily', 'weekly']);
 
 /** Stable {@link ValidationError.errors} code for an unusable certificate assignment. */
 export const DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_METHOD =
     'digital_certificate_requires_virtual_method';
+
+/** Validate the automatic-reminder field shared by assignments and envelopes. */
+export function assertAutomaticReminder(reminder: unknown): void {
+    if (
+        reminder !== undefined
+        && reminder !== null
+        && (typeof reminder !== 'string' || !AUTOMATIC_REMINDERS.has(reminder))
+    ) {
+        throw new ValidationError('reminder must be daily, weekly, or null');
+    }
+}
 
 /**
  * Notification channel each verification method may be paired with.
@@ -205,7 +217,7 @@ function validateDigitalCertificateMethod(
  * @param payload - Assignment method, signer references, and optional message,
  * expiration, copy-receiver signer IDs, or collect-field placements.
  * @returns A JSON-ready body shaped as
- * `{ method, signers: [{ id, verification_method?, notification_methods?, embedded?, step? }], message?, expires_at?, copy_receiver_ids?, entries?, max_total_credits? }`;
+ * `{ method, signers: [{ id, verification_method?, notification_methods?, embedded?, step? }], message?, expires_at?, copy_receiver_ids?, reminder?, entries?, max_total_credits? }`;
  * `copy_receivers` goes on the wire as `copy_receiver_ids`.
  * @throws {ValidationError} If no signer is present, a signer reference is
  * malformed, a collect assignment has no field-placement entries, or a
@@ -247,6 +259,7 @@ export function buildAssignmentPayload(
     if (payload.message !== undefined && typeof payload.message !== 'string') {
         throw new ValidationError('message must be a string');
     }
+    assertAutomaticReminder(payload.reminder);
     if (payload.expires_at !== undefined) assertExpirationDate(payload.expires_at, 'expires_at');
     const copyReceiverIds = payload.copy_receivers === undefined
         ? undefined
@@ -257,16 +270,19 @@ export function buildAssignmentPayload(
     const normalisedSigners = signers.map((ref) => normaliseSignerRef(ref));
     validateDigitalCertificateMethod(method, normalisedSigners);
     validateSigningOrder(normalisedSigners, 'assignment signers');
-    return cleanParams({
+    const body = cleanParams({
         method,
         signers: normalisedSigners,
         message: payload.message,
         expires_at: payload.expires_at,
         // The API reads only `copy_receiver_ids`; a `copy_receivers` key is ignored.
         copy_receiver_ids: copyReceiverIds,
+        reminder: payload.reminder,
         entries,
         max_total_credits: payload.max_total_credits,
     });
+    if (payload.reminder === null) body['reminder'] = null;
+    return body;
 }
 
 /**
@@ -631,7 +647,8 @@ export class AssignmentResource extends BaseResource {
      *   "expires_at": "2027-12-31T23:59:59Z",
      *   "copy_receiver_ids": [
      *     "copy_signer_example"
-     *   ]
+     *   ],
+     *   "reminder": "weekly"
      * }
      * ```
      *
@@ -640,6 +657,13 @@ export class AssignmentResource extends BaseResource {
      * `message`, `expires_at`, `copy_receivers` (existing signer IDs, not
      * addresses; sent as `copy_receiver_ids`), and `collect`-mode `entries`
      * with page-image geometry.
+     * @param payload.reminder - `daily` or `weekly` automatic e-mail reminders,
+     * or `null`/omitted for none. Paid plans only; at most five per signer,
+     * sent from 09:00 to 18:00 São Paulo time on weekdays to signers whose
+     * notification method is `Email`. The interval starts at the invitation or
+     * latest reminder, and each dispatch costs the same as a manual e-mail
+     * reminder. Signing, closure, expiry, a permanent bounce/spam report, or
+     * the signer's `stopReminders()` call ends the automatic reminders.
      * `expires_at` accepts a date (ending at 23:59 UTC), a date-time without
      * an offset (UTC), or an offset-aware date-time, at least one hour ahead.
      * `max_total_credits` refuses the send above that many credits. Signers may
@@ -721,11 +745,11 @@ export class AssignmentResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `documentId` is missing, no signer is
      * supplied, a signer reference is invalid, or `DigitalCertificate` is
-     * combined with `collect`. The last case has `errors.code ===
+     * combined with `collect`, or `reminder` is invalid. The certificate case has `errors.code ===
      * 'digital_certificate_requires_virtual_method'`.
      * @throws {ApiError} `400` for an invalid assignment or unmet verification
-     * precondition; `403` (`PlanRestricted` for a method or Embed the plan
-     * lacks, `FreePlanSignerLimit` for a free workspace above three signers,
+     * precondition; `403` (`PlanRestricted` for a method, Embed, or automatic
+     * reminders the plan lacks, `FreePlanSignerLimit` for a free workspace above three signers,
      * `InsufficientScope`); `404` for a document outside the workspace;
      * `409` (`CreditCeilingExceeded`, with `total_credits` and
      * `max_total_credits` in `responseData`); `429` (`FreePlanEmailLimit`)
@@ -738,6 +762,7 @@ export class AssignmentResource extends BaseResource {
      * const assignment = await client.assignments.create('doc-1', {
      *   signers: ['100000000000000000000000a01'],
      *   message: 'Please sign this contract',
+     *   reminder: 'weekly',
      * });
      * // → wire body: { method: 'virtual', signers: [{ id: '1000…' }], message: 'Please sign this contract' }
      * console.log(assignment.signing_urls?.length); // one entry per notified signer; url is null for embedded or WhatsApp-only signers

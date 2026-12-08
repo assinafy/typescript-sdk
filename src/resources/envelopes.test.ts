@@ -64,6 +64,7 @@ function mockHttp(data: unknown = envelope, headers: Record<string, string> = {}
 const payload: ICreateEnvelopePayload = {
     name: 'Admission kit',
     message: 'Please sign',
+    reminder: 'weekly',
     max_total_credits: 2,
     signers: [
         { id: 'signer-1', verification_method: 'Bypass', notification_methods: ['Bypass'], embedded: true },
@@ -122,6 +123,7 @@ describe('EnvelopeResource', () => {
             body: {
                 name: 'Admission kit',
                 message: 'Please sign',
+                reminder: 'weekly',
                 max_total_credits: 2,
                 signers: [
                     { id: 'signer-1', verification_method: 'Bypass', notification_methods: ['Bypass'], embedded: true },
@@ -147,12 +149,13 @@ describe('EnvelopeResource', () => {
         const { resource, calls } = mockHttp();
         const minimal: ICreateEnvelopePayload = {
             name: 'Kit',
+            reminder: null,
             signers: [{ id: 's' }],
             documents: [{ id: 'd', signer_ids: ['s'] }],
         };
         await resource.create(minimal, {}, 'other');
         await resource.estimateCost(minimal);
-        const body = { name: 'Kit', signers: [{ id: 's' }], documents: [{ id: 'd', method: 'virtual', signer_ids: ['s'] }] };
+        const body = { name: 'Kit', reminder: null, signers: [{ id: 's' }], documents: [{ id: 'd', method: 'virtual', signer_ids: ['s'] }] };
         expect(calls).toEqual([
             { method: 'POST', url: '/accounts/other/envelopes', body, config: {} },
             { method: 'POST', url: '/accounts/acc/envelopes/estimate-cost', body, config: undefined },
@@ -169,6 +172,7 @@ describe('EnvelopeResource', () => {
         const variants: Array<(value: ICreateEnvelopePayload) => unknown> = [
             (value) => { value.name = ' '; },
             (value) => { value.message = 1 as never; },
+            (value) => { value.reminder = 'monthly' as never; },
             (value) => { value.max_total_credits = -1; },
             (value) => { value.signers = 'signer' as never; },
             (value) => { value.signers = [null as never]; },
