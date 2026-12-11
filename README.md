@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs), com suporte
 a Node.js e Bun, tipos completos e builds ESM/CJS.
 
-O SDK mapeia as 148 operações do OpenAPI publicado (143 com métodos; a troca da sessão incorporada
+O SDK mapeia as 162 operações do OpenAPI publicado (157 com métodos; a troca da sessão incorporada
 e quatro rotas de login/senha pertencem ao app da Assinafy), além das
 extensões de compatibilidade mantidas
 pela API. A referência completa, com payloads, respostas, erros e exemplos de cada recurso, está no
@@ -104,6 +104,8 @@ O [manual de configuração](docs/README.md#configuração) explica retentativas
 7. Gerencie termos com `client.contracts`; agende com `client.scheduledSends` e acompanhe o
    estado `pending`, `sent` ou `failed`; cancele um documento e mantenha-o com
    `client.documents.cancel()`.
+8. Separe o que cada equipe vê com `client.teams` (recurso Teams do plano) e arquive documentos
+   com `team_id` no envio.
 
 WhatsApp, biometria com documento e face, certificado digital ICP-Brasil e a verificação `Bypass`
 (habilitada por conta) têm pré-requisitos específicos; `workspaces.get(id, { expand:
@@ -120,12 +122,13 @@ signatário no navegador. Consulte os [ramos de assinatura](docs/README.md#ramos
 | `client.envelopes` | Vários documentos aos mesmos signatários, um convite e uma cobrança |
 | `client.embed` | Origens e sessões de uso único para assinar dentro do seu app |
 | `client.scheduledSends` | Assignments e envelopes agendados |
+| `client.teams` | Times, membros, arquivamento de documentos e envelopes e alcance das credenciais |
 | `client.contracts` | Termos, famílias, renovação e encerramento de contratos |
 | `client.templates`, `client.tags`, `client.fields` | Conteúdo reutilizável e campos |
-| `client.workspaces`, `client.users` | Workspace, tema, uso do plano, política de notificações e preferências |
+| `client.workspaces`, `client.users` | Workspace, identidade da conta, tema, uso do plano, política de notificações e preferências |
 | `client.oauth` | Autorização OAuth 2.1, tokens e dados do usuário |
 | `client.webhooks`, `client.webhookVerifier` | Endpoints, entregas e autenticação de eventos |
-| `client.signerDocuments` | Fluxos por código e pelo workspace, inclusive interromper lembretes automáticos |
+| `client.signerDocuments` | Fluxos por código e pelo workspace, inclusive idioma e interrupção de lembretes automáticos |
 
 Veja a [referência por recurso](docs/README.md#referência-de-recursos) e o
 [mapa operação a operação](docs/API_COVERAGE.md). As declarações TypeScript e o JSDoc distribuídos

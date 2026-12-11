@@ -28,6 +28,9 @@ export class UserResource extends BaseResource {
      *   "government_id": null,
      *   "is_email_verified": true,
      *   "has_accepted_terms": true,
+     *   "is_mfa_enabled": false,
+     *   "is_password_set": true,
+     *   "language": "pt-BR",                 // "en", or null until chosen
      *   "created_at": "2026-06-03T03:54:16Z",
      *   "to_be_deleted_at": null
      * }

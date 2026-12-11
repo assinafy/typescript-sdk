@@ -1,5 +1,7 @@
 import type {
+    IAccountIdentity,
     IAccountUsage,
+    IUpdateAccountIdentityPayload,
     INotificationPolicy,
     IUpdateNotificationPolicyPayload,
     IAccountTheme,
@@ -204,11 +206,13 @@ export class WorkspaceResource extends BaseResource {
      * ```jsonc
      * {
      *   "plan": "Pro",                         // null without a current plan
+     *   "type": "plan",                        // or "custom_contract"
      *   "documents_renewal_date": "2026-12-11",
      *   "balances": {
      *     "documents": { "balance": 97, "limit": 100, "spent": 3 },
      *     "credits": { "balance": 12.5, "limit": null, "spent": 0.9 }   // null: unlimited / not cycle-limited
-     *   }
+     *   },
+     *   "features": [{ "id": "1000000000000000000000000006", "code": "Envelopes", "name": "Envelopes" }]
      * }
      * ```
      * @throws {ValidationError} If `accountId` is missing.
@@ -220,9 +224,110 @@ export class WorkspaceResource extends BaseResource {
      * ```
      */
     async getUsage(accountId: string): Promise<IAccountUsage> {
-        const id = this.requireId(accountId, 'Account ID');
         return this.call('Failed to fetch account usage', () =>
-            this.http.get(`/accounts/${this.pathSegment(id, 'Account ID')}/usage`),
+            this.http.get(`/accounts/${this.pathSegment(accountId, 'Account ID')}/usage`),
+        );
+    }
+
+    /**
+     * Read the person or company behind the workspace
+     * (`GET /accounts/{accountId}/customer`).
+     *
+     * Owners only, with an API key or user token; other members and OAuth
+     * applications get `403`.
+     *
+     * @param accountId - The workspace to read.
+     * @returns The identity; before one is saved every field, and every field
+     * of `address`, is `null`:
+     * ```jsonc
+     * {
+     *   "id": "1000000000000000000000000005",
+     *   "name": "Clínica Exemplo",            // the person, or the company's trading name
+     *   "taxpayer_id": "12345678000195",      // CPF or CNPJ
+     *   "phone_number": "48999999999",
+     *   "email": "contato@exemplo.com.br",
+     *   "municipal_inscription": null,
+     *   "state_inscription": "ISENTO",
+     *   "company": "Clínica Exemplo LTDA",    // legal name
+     *   "address": {
+     *     "line1": "Rua das Flores", "line2": "Sala 2", "house_number": "123",
+     *     "neighborhood": "Centro", "city": "Criciúma", "state": "SC", "postal_code": "88800-000"
+     *   },
+     *   "created_at": "2026-12-10T12:00:00Z",
+     *   "updated_at": "2026-12-10T12:00:00Z"
+     * }
+     * ```
+     * @throws {ValidationError} If `accountId` is missing.
+     * @throws {ApiError} `403` for a non-owner or an OAuth application token.
+     *
+     * @example
+     * ```ts
+     * const identity = await client.workspaces.getIdentity('acc_example');
+     * ```
+     */
+    async getIdentity(accountId: string): Promise<IAccountIdentity> {
+        return this.call('Failed to fetch account identity', () =>
+            this.http.get(`/accounts/${this.pathSegment(accountId, 'Account ID')}/customer`),
+        );
+    }
+
+    /**
+     * Save the person or company behind the workspace
+     * (`PUT /accounts/{accountId}/customer`).
+     *
+     * The first save needs `name`, `taxpayer_id`, `phone_number`, `email` and
+     * `address` (`line1`, `house_number`, `neighborhood`, `postal_code`); later
+     * saves send only the fields that change. Owners only, with an API key or
+     * user token.
+     *
+     * Request body:
+     * ```jsonc
+     * {
+     *   "name": "Clínica Exemplo",
+     *   "taxpayer_id": "12.345.678/0001-95",  // CPF (11 digits) or CNPJ (14, may be alphanumeric)
+     *   "phone_number": "48999999999",
+     *   "email": "contato@exemplo.com.br",
+     *   "company": "Clínica Exemplo LTDA",
+     *   "address": { "line1": "Rua das Flores", "house_number": "123", "neighborhood": "Centro", "postal_code": "88800-000" }
+     * }
+     * ```
+     *
+     * @param accountId - The workspace to update.
+     * @param payload - Identity fields; see {@link IUpdateAccountIdentityPayload}.
+     * Only those documented fields are sent; any other key is left out.
+     * @returns The saved {@link IAccountIdentity}, shaped as `getIdentity()` returns it:
+     * ```jsonc
+     * {
+     *   "id": "1000000000000000000000000005",
+     *   "name": "Clínica Exemplo",
+     *   "taxpayer_id": "12345678000195",
+     *   "phone_number": "48999999999",
+     *   "email": "contato@exemplo.com.br",
+     *   "address": { "line1": "Rua das Flores", "house_number": "123", "neighborhood": "Centro", "postal_code": "88800-000", … },
+     *   "updated_at": "2026-12-11T12:00:00Z"
+     *   // … the remaining AccountIdentity fields
+     * }
+     * ```
+     * @throws {ValidationError} If `accountId` is missing or the payload is not an object.
+     * @throws {ApiError} `400` for a missing or invalid field; `403` for a
+     * non-owner or an OAuth application token.
+     *
+     * @example
+     * ```ts
+     * await client.workspaces.updateIdentity('acc_example', { phone_number: '48999999999' });
+     * ```
+     */
+    async updateIdentity(accountId: string, payload: IUpdateAccountIdentityPayload): Promise<IAccountIdentity> {
+        assertRecord(payload, 'account identity payload');
+        // Only the documented fields: the API forwards a saved identity to the
+        // payment gateway, so a stray form field must not ride along.
+        const body = pickDefined(payload, IDENTITY_FIELDS);
+        if (payload.address !== undefined) {
+            assertRecord(payload.address, 'address');
+            body['address'] = pickDefined(payload.address, ADDRESS_FIELDS);
+        }
+        return this.call('Failed to update account identity', () =>
+            this.http.put(`/accounts/${this.pathSegment(accountId, 'Account ID')}/customer`, body),
         );
     }
 
@@ -467,7 +572,8 @@ export class WorkspaceResource extends BaseResource {
      * @throws {ValidationError} For an empty account id, an unknown
      * `granularity`, a missing daily month, or a month not formatted as `YYYY-MM`.
      * @throws {ApiError} `400` for an invalid `granularity` or `month`; `401`
-     * for invalid credentials; `403` when an OAuth token lacks `account:read`.
+     * for invalid credentials; `403` when an OAuth token lacks `account:read`,
+     * or, in a workspace with teams, for a member who does not see every team.
      *
      * @example
      * ```ts
@@ -626,4 +732,19 @@ function validateWorkspaceColor(value: unknown, name: string, nullable: boolean)
             `${name} must be exactly six hexadecimal characters without a leading #${nullable ? ', or null' : ''}`,
         );
     }
+}
+
+const IDENTITY_FIELDS = [
+    'name', 'taxpayer_id', 'phone_number', 'email', 'municipal_inscription', 'state_inscription', 'company',
+] as const;
+const ADDRESS_FIELDS = ['line1', 'line2', 'house_number', 'neighborhood', 'city', 'state', 'postal_code'] as const;
+
+/** Copy the listed keys that are set, reading each once. */
+function pickDefined(source: object, keys: readonly string[]): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+        const value = (source as Record<string, unknown>)[key];
+        if (value !== undefined) out[key] = value;
+    }
+    return out;
 }

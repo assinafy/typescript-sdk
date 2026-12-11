@@ -124,7 +124,8 @@ export interface IReviewIdentityVerificationPayload {
 export interface ISignerIdentityReview {
     id: string;
     status: IdentityVerificationStatus | AnyString;
-    provider: 'AssinafyVerify' | AnyString;
+    /** @deprecated No longer returned: which service checked the identity is not exposed. */
+    provider?: 'AssinafyVerify' | AnyString;
     verification_method: 'IdDocumentFaceMatchBasic' | AnyString;
     reason_codes: Array<{ code: string; description: string }>;
     evidence_available: boolean;
@@ -263,7 +264,16 @@ export interface ISigner {
     has_initial?: boolean;
     /** Only returned by `GET /signers/self`. */
     is_signature_reusable?: boolean;
+    /** Language of the signing page and messages; `null` until chosen. */
+    language?: SignerLanguage | null;
 }
+
+/**
+ * Language of the signing page and of the messages a signer or user receives:
+ * `pt-BR` or `en` as documented; open, since the API may return another
+ * language it supports.
+ */
+export type SignerLanguage = 'pt-BR' | 'en' | AnyString;
 
 /** Signer profile returned by the signer-code-authenticated `GET /signers/self`. */
 export interface ISignerSelf extends ISigner {
@@ -394,7 +404,11 @@ export interface ICreateAssignmentPayload {
     /** Camel-case legacy alias used by the quick-start docs. */
     signerIds?: string[];
     message?: string;
-    expires_at?: string;
+    /**
+     * Deadline: an ISO-8601 date (23:59 UTC that day) or date-time (UTC
+     * without an offset), or Unix seconds. `null`, `0`, `''` or omission: no deadline.
+     */
+    expires_at?: string | number | null;
     /**
      * Existing signer IDs that receive a copy of the signed document (not
      * email addresses). Sent on the wire as `copy_receiver_ids`, the field the
@@ -405,8 +419,11 @@ export interface ICreateAssignmentPayload {
     reminder?: AutomaticReminderFrequency | null;
     /** Field placement entries used when `method` is `collect`. */
     entries?: IAssignmentEntry[];
-    /** Refuse with `409 CreditCeilingExceeded`, creating and charging nothing, above this many credits. */
-    max_total_credits?: number;
+    /**
+     * Refuse with `409 CreditCeilingExceeded`, creating and charging nothing,
+     * above this many credits; `null` sets no ceiling.
+     */
+    max_total_credits?: number | null;
 }
 
 /**
@@ -549,11 +566,9 @@ export interface IScheduledSend {
 }
 
 /** An assignment request plus a send time from one hour to 90 days ahead. */
-export interface IScheduleAssignmentPayload extends Omit<ICreateAssignmentPayload, 'expires_at'> {
+export interface IScheduleAssignmentPayload extends ICreateAssignmentPayload {
     /** ISO date-time (no offset means UTC) or Unix seconds. */
     send_at: string | number;
-    /** Absolute deadline at least two hours after send_at; null means no deadline. */
-    expires_at?: string | number | null;
 }
 
 /** An envelope request plus its deferred send time. No Idempotency-Key is supported. */
@@ -721,6 +736,8 @@ export type WebhookEventType =
     | 'signature_requested'
     | 'signature_reminder_sent'
     | 'signature_request_delivery_failed'
+    | 'signature_request_delivered'
+    | 'signature_request_opened'
     | 'signer_created'
     | 'signer_email_verified'
     | 'signer_whatsapp_verified'
@@ -770,6 +787,8 @@ export interface IDocumentListItem {
     verification_code?: string | null;
     /** Public verification page; `null` until `certificated`. */
     verification_url?: string | null;
+    /** Team the document is filed under; `null` when the whole workspace sees it. */
+    team_id?: string | null;
     created_at: string;
     updated_at?: string;
     is_closed?: boolean;
@@ -995,6 +1014,8 @@ export interface IDocumentUploadResponse {
     }>;
     /** Tags attached to the document (inline `{ id, name, color }` shape). */
     tags?: IInlineTag[];
+    /** Team the document is filed under; `null` when the whole workspace sees it. */
+    team_id?: string | null;
     created_at: string;
     updated_at: string;
     is_closed: boolean;
@@ -1035,6 +1056,8 @@ export interface IDocumentDetailsResponse {
     pages: IPage[];
     /** Tags attached to the document (inline `{ id, name, color }` shape). */
     tags?: IInlineTag[];
+    /** Team the document is filed under; `null` when the whole workspace sees it. */
+    team_id?: string | null;
     created_at: string;
     updated_at: string;
     is_closed: boolean;
@@ -1517,6 +1540,11 @@ export interface ICreateDocumentFromTemplateOptions {
      */
     tags?: string[];
     /**
+     * File the document under a team: one the caller belongs to (an owner: any
+     * team). `null` or omission: no team, visible to the whole workspace.
+     */
+    team_id?: string | null;
+    /**
      * Refuse with `409 CreditCeilingExceeded` above this many credits. A cost
      * that rises after acceptance ends the document `failed` instead.
      */
@@ -1611,6 +1639,8 @@ export interface IAuthenticatedUser {
     is_mfa_enabled?: boolean;
     /** `false` for an account created through Google sign-in that never set a password. */
     is_password_set?: boolean;
+    /** The user's chosen language; `null` until chosen. */
+    language?: SignerLanguage | null;
     created_at: string;
     to_be_deleted_at: string | null;
 }
@@ -1778,6 +1808,8 @@ export type OAuthScope =
     | 'templates:write'
     | 'account:read'
     | 'webhooks:write'
+    | 'teams:read'
+    | 'teams:write'
     | 'openid'
     | 'profile'
     | 'email'
@@ -1942,10 +1974,22 @@ export interface IAccountUsageBalance {
     spent: number;
 }
 
+/** A plan feature, as listed by `GET /accounts/{accountId}/usage`. */
+export interface IAccountFeature {
+    id: string;
+    /** Stable feature code, e.g. `Envelopes`, `Embed`, `ContractTracking`, `Teams`. */
+    code: string;
+    name: string;
+}
+
 /** Plan and balances returned by `GET /accounts/{accountId}/usage`. */
 export interface IAccountUsage {
     /** Plan name; `null` when the subscription has no plan or it was retired. */
     plan: string | null;
+    /** `plan` for a subscription, `custom_contract` for a negotiated contract. */
+    type?: 'plan' | 'custom_contract' | AnyString;
+    /** Features the plan or contract includes (`Envelopes`, `Embed`, `Teams`, …). */
+    features?: IAccountFeature[];
     /** `YYYY-MM-DD` when the document allowance renews, or `null`. */
     documents_renewal_date: string | null;
     balances: {
@@ -2055,6 +2099,8 @@ export interface IEnvelope {
     counts: Record<string, number> | null;
     /** One entry per signer; `url` is `null` for embedded and WhatsApp-only signers. */
     signing_urls: ISigningUrl[];
+    /** Team the envelope and its documents are filed under; `null` for none. */
+    team_id?: string | null;
     created_at: string;
 }
 
@@ -2237,4 +2283,119 @@ export interface IDocumentDetailsOptions {
 export interface IDocumentRenderOptions {
     /** `certificated`: render as in the signed document (`404` until certified, `503` while pending). */
     artifact?: 'certificated';
+}
+
+/** Who sees a team's documents: its members (`team`) or only each document's sender (`sender`); owners see all. */
+export type TeamVisibility = 'team' | 'sender';
+
+/** A workspace team, as every team read and mutation returns it. */
+export interface ITeam {
+    id: string;
+    name: string;
+    visibility: TeamVisibility | AnyString;
+    /** Member user IDs. */
+    member_ids: string[];
+    created_at: string;
+    updated_at: string;
+}
+
+/** Body of `teams.create()`. */
+export interface ICreateTeamPayload {
+    /** Up to 64 characters. */
+    name: string;
+    /** Defaults to `team`. */
+    visibility?: TeamVisibility;
+}
+
+/** Body of `teams.update()`: only the fields that change. */
+export type IUpdateTeamPayload = Partial<ICreateTeamPayload>;
+
+/**
+ * A member's credentials in the workspace and whether each sees every team
+ * (`true`) or only what the member sees (`false`).
+ */
+export interface ITeamCredentialReach {
+    /** Whether the member's API key in this workspace sees every team; `false` without a key. */
+    api_key: boolean;
+    /** Their integrations' active OAuth grants to this workspace. */
+    oauth_grants: Array<{ id: string; client: string | null; workspace_wide: boolean }>;
+}
+
+/** Body of `teams.setCredentialReach()`: `true` widens to every team, `false` narrows. */
+export interface IUpdateCredentialReachPayload {
+    api_key?: boolean;
+    /** Grant ID → reach. */
+    oauth_grants?: Record<string, boolean>;
+}
+
+/** Result of `teams.addMembers()`. */
+export interface ITeamMembersResult {
+    team: ITeam;
+    /** One entry per added member; empty for an OAuth application. */
+    credentials: Array<ITeamCredentialReach & { user_id: string }>;
+}
+
+/** Counts returned by `teams.moveAll()`. */
+export interface ITeamMoveResult {
+    documents: number;
+    envelopes: number;
+}
+
+/** Postal address of an {@link IAccountIdentity}; every field `null` before one is saved. */
+export interface IAccountIdentityAddress {
+    line1: string | null;
+    line2: string | null;
+    house_number: string | null;
+    neighborhood: string | null;
+    city: string | null;
+    state: string | null;
+    postal_code: string | null;
+}
+
+/**
+ * The person or company behind a workspace, returned by
+ * `workspaces.getIdentity()`. Every field is `null` before one is saved.
+ */
+export interface IAccountIdentity {
+    resource?: string;
+    id: string | null;
+    /** Full name of the person, or the company's trading name. */
+    name: string | null;
+    /** CPF (11 digits) or CNPJ (14 characters; may be alphanumeric). */
+    taxpayer_id: string | null;
+    phone_number: string | null;
+    email: string | null;
+    municipal_inscription: string | null;
+    state_inscription: string | null;
+    /** The company's legal name. */
+    company: string | null;
+    address: IAccountIdentityAddress;
+    created_at: string | null;
+    updated_at?: string | null;
+}
+
+/**
+ * Body of `workspaces.updateIdentity()`. The first save needs `name`,
+ * `taxpayer_id`, `phone_number`, `email` and `address` (`line1`,
+ * `house_number`, `neighborhood`, `postal_code`); later saves send only what
+ * changes.
+ */
+export interface IUpdateAccountIdentityPayload {
+    name?: string;
+    taxpayer_id?: string;
+    phone_number?: string;
+    email?: string;
+    /** `null` clears a saved value; leaving a key out keeps it. */
+    municipal_inscription?: string | null;
+    state_inscription?: string | null;
+    company?: string | null;
+    address?: {
+        line1?: string;
+        line2?: string | null;
+        house_number?: string;
+        neighborhood?: string;
+        city?: string | null;
+        state?: string | null;
+        postal_code?: string;
+    };
 }

@@ -43,7 +43,7 @@ describe('assignment capacities and notification history', () => {
 
 describe('AssignmentResource identity verification', () => {
     const review: ISignerIdentityReview = {
-        id: 'verification-1', status: 'InReview', provider: 'AssinafyVerify',
+        id: 'verification-1', status: 'InReview',
         verification_method: 'IdDocumentFaceMatchBasic',
         reason_codes: [{ code: 'NAME_MISMATCH', description: 'Name differs' }],
         evidence_available: true, expected: { name: 'Example Signer', cpf: null },
@@ -300,6 +300,36 @@ describe('buildAssignmentPayload', () => {
         expect(() => buildAssignmentPayload({ method: 'collect', signers: ['a'] })).toThrow(
             ValidationError,
         );
+    });
+
+    test('collect may omit signers but must place a field; virtual still needs a signer', () => {
+        const fields = [{ signer_id: 's1', field_id: 'f1', display_settings: { left: 1, top: 2, width: 3, height: 4, fontSize: 12 } }];
+        expect(buildAssignmentPayload({ method: 'collect', entries: [{ page_id: 'p1', fields }] })).toEqual({
+            method: 'collect',
+            entries: [{ page_id: 'p1', fields }],
+        });
+        for (const payload of [
+            { method: 'collect' as const, signers: ['s1'], entries: [{ page_id: 'p1', fields: [] }] },
+            { method: 'collect' as const, entries: [] },
+            { method: 'collect' as const, entries: [{ page_id: 'p1', fields: [{ signer_id: 's1', field_id: 'f1' }] }] },
+            { method: 'collect' as const, signers: { id: 's1' } as never, entries: [{ page_id: 'p1', fields }] },
+            { method: 'collect' as const, signer_ids: 's1' as never, entries: [{ page_id: 'p1', fields }] },
+            { method: 'virtual' as const },
+        ]) {
+            expect(() => buildAssignmentPayload(payload)).toThrow(ValidationError);
+        }
+    });
+
+    test('expires_at takes a date, Unix seconds or null; max_total_credits may be null', () => {
+        expect(buildAssignmentPayload({ signers: ['s'], expires_at: 1_893_456_000 })['expires_at']).toBe(1_893_456_000);
+        const cleared = buildAssignmentPayload({ signers: ['s'], expires_at: null, max_total_credits: null });
+        expect(cleared).toEqual({ method: 'virtual', signers: [{ id: 's' }], expires_at: null });
+        // `0` and `''` also mean no deadline; `''` goes out as null.
+        expect(buildAssignmentPayload({ signers: ['s'], expires_at: 0 })['expires_at']).toBe(0);
+        expect(buildAssignmentPayload({ signers: ['s'], expires_at: '' })['expires_at']).toBeNull();
+        for (const expires_at of [-1, 1.5, 'tomorrow']) {
+            expect(() => buildAssignmentPayload({ signers: ['s'], expires_at })).toThrow(ValidationError);
+        }
     });
 
     test('rejects malformed collect entry trees', () => {
@@ -563,6 +593,19 @@ describe('AssignmentResource', () => {
             signers: [],
             entries: [{ page_id: 'page-1', fields: [] }],
         })).rejects.toThrow(/At least one signer/);
+    });
+
+    test('create sends a signer-less collect assignment as given', async () => {
+        const posted: unknown[] = [];
+        const resource = new AssignmentResource({
+            post: async (url: string, body: unknown) => {
+                posted.push([url, body]);
+                return { status: 200, data: { status: 200, message: '', data: { id: 'asg-1' } } };
+            },
+        } as unknown as AxiosInstance, 'acc');
+        const entries = [{ page_id: 'p1', fields: [{ signer_id: 's1', field_id: 'f1', display_settings: { left: 100, top: 100, width: 200, height: 60, fontSize: 12 } }] }];
+        await resource.create('doc-1', { method: 'collect', entries });
+        expect(posted).toEqual([['/documents/doc-1/assignments', { method: 'collect', entries }]]);
     });
 
     test('create and estimateCost refuse certificate collect requests before HTTP', async () => {

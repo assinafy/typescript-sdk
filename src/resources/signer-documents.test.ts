@@ -111,6 +111,7 @@ function mockHttp(): { http: AxiosInstance; calls: Array<{ method: string; url: 
             calls.push({ method: 'PUT', url, body, config });
             if (url.endsWith('/signers/confirm-data')) return ok(signerResponse);
             if (url === '/signers/accept-terms') return acknowledged();
+            if (url === '/signers/language') return ok({ language: 'en' });
             return ok([]);
         },
     } as unknown as AxiosInstance;
@@ -274,6 +275,21 @@ describe('SignerDocumentsResource — signer-access-code query auth', () => {
             config: { params: { 'signer-access-code': 'code-xyz' } },
         }]);
         await expect(resource.stopReminders(' ')).rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toHaveLength(1);
+    });
+
+    test('setLanguage PUTs the language with the code as a query param only', async () => {
+        const { http, calls } = mockHttp();
+        const resource = new SignerDocumentsResource(http);
+        expect(await resource.setLanguage('code-xyz', 'en')).toEqual({ language: 'en' });
+        expect(calls).toEqual([{
+            method: 'PUT',
+            url: '/signers/language',
+            body: { language: 'en' },
+            config: { params: { 'signer-access-code': 'code-xyz' } },
+        }]);
+        await expect(resource.setLanguage(' ', 'en')).rejects.toBeInstanceOf(ValidationError);
+        await expect(resource.setLanguage('code-xyz', '')).rejects.toBeInstanceOf(ValidationError);
         expect(calls).toHaveLength(1);
     });
 

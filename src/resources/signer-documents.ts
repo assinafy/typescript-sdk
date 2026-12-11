@@ -18,9 +18,11 @@ import type {
     IUploadSignatureOptions,
     Logger,
     SignatureImageType,
+    SignerLanguage,
 } from '../types';
 import { ValidationError } from '../errors';
 import {
+    assertNonEmptyString,
     assertRecord,
     cleanListParams,
     cleanParams,
@@ -720,6 +722,40 @@ export class SignerDocumentsResource extends BaseResource {
         const code = this.requireId(signerAccessCode, 'signer-access-code');
         return this.callVoid('Failed to stop automatic reminders', () =>
             this.http.put('/signers/stop-reminders', undefined, {
+                params: { 'signer-access-code': code },
+            }),
+        );
+    }
+
+    /**
+     * Choose the language of the signer's signing page and messages
+     * (`PUT /signers/language?signer-access-code=…`).
+     *
+     * Available before verification, so the signer can choose it on the first
+     * screen. It stays on the signer for their later requests in the same
+     * workspace. Request body: `{ "language": "en" }`; regional variants are
+     * accepted (`en-US` is saved as `en`).
+     *
+     * @param signerAccessCode - The signer's access code, from their signing link.
+     * @param language - `pt-BR` or `en`.
+     * @returns The saved language: `{ "language": "en" }`.
+     * @throws {ValidationError} If the code or `language` is blank.
+     * @throws {ApiError} `400` for an unsupported language, `401` for an invalid
+     * code, `410` once the code is closed (`SignerAccessClosed`).
+     *
+     * @example
+     * ```ts
+     * await client.signerDocuments.setLanguage(accessCode, 'en');
+     * ```
+     */
+    async setLanguage(
+        signerAccessCode: string,
+        language: SignerLanguage,
+    ): Promise<{ language: SignerLanguage }> {
+        const code = this.requireId(signerAccessCode, 'signer-access-code');
+        assertNonEmptyString(language, 'language');
+        return this.call('Failed to set signer language', () =>
+            this.http.put('/signers/language', { language }, {
                 params: { 'signer-access-code': code },
             }),
         );

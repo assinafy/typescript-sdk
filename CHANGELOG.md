@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-11
+
+### Added
+
+- `client.teams`: list, create, update and delete teams, add and remove
+  members, move everything a team holds, file a document or envelope under a
+  team (or none), and read or set how far a member's API key and OAuth grants
+  reach.
+- `documents.upload()` and `documents.createFromTemplate()` accept `team_id`;
+  documents and envelopes carry `team_id`.
+- `workspaces.getIdentity()` and `workspaces.updateIdentity()` read and save
+  the person or company behind a workspace.
+- `signerDocuments.setLanguage()` sets the signer's language (`pt-BR` or `en`)
+  with their access code; signers and the current user expose `language`.
+- Webhook event types `signature_request_delivered` and
+  `signature_request_opened`; `signature_request_delivery_failed` also covers
+  e-mail.
+- OAuth scopes `teams:read` and `teams:write`.
+- `workspaces.getUsage()` returns the plan `type` and its `features`.
+
+### Changed
+
+- Collect assignments may omit `signers` (the API takes them from the placed
+  fields) and must place at least one field, each with `display_settings`;
+  virtual assignments, scheduled assignments and cost estimates still require
+  signers. A `signers`, `signer_ids` or `signerIds` value that is not an array
+  is rejected.
+- Assignment creation accepts `expires_at` as Unix seconds or `null`, and
+  `max_total_credits: null`.
+- The endpoint map and manuals cover the 162-operation public API.
+- ESLint and the Node.js type definitions use their current compatible
+  releases; the GitHub Actions setup-node pin is updated.
+
+### Deprecated
+
+- `ISignerIdentityReview.provider` is no longer returned by the API.
+
 ## [4.1.0] - 2026-12-08
 
 ### Added
@@ -1192,7 +1229,8 @@ signer fields with `cpf` and `whatsapp_phone_number`.
 - High-level `uploadAndRequestSignatures` helper on `AssinafyClient`.
 - `PaginatedResult<T>` with parsed `X-Pagination-*` header meta.
 
-[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/assinafy/typescript-sdk/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/assinafy/typescript-sdk/compare/v4.0.2...v4.1.0
 [4.0.2]: https://github.com/assinafy/typescript-sdk/compare/v4.0.1...v4.0.2
 [4.0.1]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.0.1

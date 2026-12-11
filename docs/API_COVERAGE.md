@@ -2,7 +2,7 @@
 
 This ledger maps the official
 [`GET /v1/docs/openapi.json`](https://api.assinafy.com.br/v1/docs/openapi.json)
-contract to the public SDK API: 113 paths, 148 HTTP operations, and 62 component
+contract to the public SDK API: 123 paths, 162 HTTP operations, and 67 component
 schemas.
 
 All paths below include the `/v1` prefix shown by the OpenAPI document, except
@@ -16,10 +16,10 @@ Status meanings:
 - **Not exposed** — official route reserved for Assinafy's own pages and app:
   the embed session exchange and four session/password routes.
 - **Compatibility extension** — route retained for existing integrations but
-  absent from the current OpenAPI path set and excluded from the 148-operation
+  absent from the current OpenAPI path set and excluded from the 162-operation
   total.
 
-## Accounts — 13/13
+## Accounts — 15/15
 
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
@@ -34,6 +34,8 @@ Status meanings:
 | `DELETE` | `/v1/accounts/{accountId}/logo` | `client.workspaces.deleteLogo(accountId)` | Covered |
 | `GET` | `/v1/accounts/{accountId}/stats` | `client.workspaces.getStats(accountId, params?)` | Covered |
 | `GET` | `/v1/accounts/{accountId}/usage` | `client.workspaces.getUsage(accountId)` | Covered |
+| `GET` | `/v1/accounts/{accountId}/customer` | `client.workspaces.getIdentity(accountId)` | Covered |
+| `PUT` | `/v1/accounts/{accountId}/customer` | `client.workspaces.updateIdentity(accountId, payload)` | Covered |
 | `GET` | `/v1/accounts/{accountId}/notification-policy` | `client.workspaces.getNotificationPolicy(accountId)` | Covered |
 | `PUT` | `/v1/accounts/{accountId}/notification-policy` | `client.workspaces.updateNotificationPolicy(accountId, payload)` | Covered |
 
@@ -189,7 +191,7 @@ ordinary OAuth applications use the two SDK methods listed below.
 | `PUT` | `/v1/accounts/{accountId}/signers/{signerId}` | `client.signers.update(signerId, payload, accountId?)` | Covered |
 | `DELETE` | `/v1/accounts/{accountId}/signers/{signerId}` | `client.signers.delete(signerId, accountId?)` | Covered |
 
-## Signing and public flows — 25/25
+## Signing and public flows — 26/26
 
 All access-code methods in this section use the auth-free transport and reject
 a missing or blank code; they authenticate with the `signer-access-code` query
@@ -222,6 +224,7 @@ validation with a signer code (see Fields) also runs on the auth-free transport.
 | `PUT` | `/v1/documents/{documentId}/signers/confirm-data` | `client.signerDocuments.confirmData(documentId, accessCode, payload)` | Covered |
 | `PUT` | `/v1/signers/accept-terms` | `client.signerDocuments.acceptTerms(accessCode)` | Covered |
 | `PUT` | `/v1/signers/stop-reminders` | `client.signerDocuments.stopReminders(accessCode)` | Covered |
+| `PUT` | `/v1/signers/language` | `client.signerDocuments.setLanguage(accessCode, language)` | Covered |
 | `POST` | `/v1/signature` | `client.signerDocuments.uploadSignature(accessCode, image, options?)` | Covered |
 | `GET` | `/v1/signature/{signatureType}` | `client.signerDocuments.downloadSignature(accessCode, signatureType)` | Covered |
 | `GET` | `/v1/signers/{signerId}/documents` | `client.signerDocuments.list(signerId, accessCode, params?)` / `client.signerDocuments.listAsWorkspace(signerId, params?)` | Covered |
@@ -236,6 +239,22 @@ validation with a signer code (see Fields) also runs on the auth-free transport.
 | `POST` | `/v1/accounts/{accountId}/tags` | `client.tags.create(payload, accountId?)` | Covered |
 | `PUT` | `/v1/accounts/{accountId}/tags/{tagId}` | `client.tags.update(tagId, payload, accountId?)` | Covered |
 | `DELETE` | `/v1/accounts/{accountId}/tags/{tagId}` | `client.tags.delete(tagId, options?)` | Covered |
+
+## Teams — 11/11
+
+| Method | Path | SDK method | Status |
+| --- | --- | --- | --- |
+| `GET` | `/v1/accounts/{accountId}/teams` | `client.teams.list(accountId?)` | Covered |
+| `POST` | `/v1/accounts/{accountId}/teams` | `client.teams.create(payload, accountId?)` | Covered |
+| `PUT` | `/v1/accounts/{accountId}/teams/{teamId}` | `client.teams.update(teamId, payload, accountId?)` | Covered |
+| `DELETE` | `/v1/accounts/{accountId}/teams/{teamId}` | `client.teams.delete(teamId, options?, accountId?)` | Covered |
+| `POST` | `/v1/accounts/{accountId}/teams/{teamId}/members` | `client.teams.addMembers(teamId, userIds, accountId?)` | Covered |
+| `DELETE` | `/v1/accounts/{accountId}/teams/{teamId}/members/{userId}` | `client.teams.removeMember(teamId, userId, accountId?)` | Covered |
+| `PUT` | `/v1/accounts/{accountId}/teams/{teamId}/move` | `client.teams.moveAll(teamId, targetTeamId, accountId?)` | Covered |
+| `PUT` | `/v1/documents/{documentId}/team` | `client.teams.moveDocument(documentId, teamId)` | Covered |
+| `PUT` | `/v1/accounts/{accountId}/envelopes/{envelopeId}/team` | `client.teams.moveEnvelope(envelopeId, teamId, accountId?)` | Covered |
+| `GET` | `/v1/accounts/{accountId}/members/{userId}/credentials` | `client.teams.getCredentialReach(userId, accountId?)` | Covered |
+| `PUT` | `/v1/accounts/{accountId}/members/{userId}/credentials` | `client.teams.setCredentialReach(userId, payload, accountId?)` | Covered |
 
 ## Templates — 1/1 official
 
@@ -280,7 +299,7 @@ Five additional routes are documented separately under
 ## Template compatibility routes
 
 These routes are available to existing integrations but do not appear in the
-current OpenAPI path set. They are excluded from the official 148-operation
+current OpenAPI path set. They are excluded from the official 162-operation
 coverage count.
 
 | Method | Path | SDK method | Status |

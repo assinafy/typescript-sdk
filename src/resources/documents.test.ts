@@ -248,6 +248,25 @@ describe('DocumentResource', () => {
         ]);
     });
 
+    test('upload files the document under a team through a multipart team_id field', async () => {
+        const forms: FormData[] = [];
+        const ax = {
+            post: async (_url: string, body: FormData) => {
+                forms.push(body);
+                return { status: 200, data: { status: 200, data: { id: 'd1', team_id: 'team-1' } } };
+            },
+        } as unknown as AxiosInstance;
+        const resource = new DocumentResource(ax, 'acc');
+        const source = { buffer: Buffer.from('%PDF-1.4'), fileName: 'doc.pdf' };
+        await resource.upload(source, { team_id: 'team-1' });
+        await resource.upload(source);
+        // `null` (an unfiled document's own team_id) means no team, like omission.
+        await resource.upload(source, { team_id: null });
+        expect(forms.map((form) => form.get('team_id'))).toEqual(['team-1', null, null]);
+        await expect(resource.upload(source, { team_id: ' ' })).rejects.toBeInstanceOf(ValidationError);
+        expect(forms).toHaveLength(3);
+    });
+
     test('upload rejects unsupported or mismatched files before requesting', async () => {
         const { http, calls } = recordingHttp({ id: 'd1' });
         const resource = new DocumentResource(http, 'acc');
@@ -566,6 +585,7 @@ describe('DocumentResource.createFromTemplate', () => {
                     { field_id: 'field-1', value: 'Approved', internal_secret: 'do-not-send' },
                 ],
                 tags: ['agreements'],
+                team_id: 'team-1',
                 signers: [{ role_id: 'attacker', id: 'attacker' }],
                 internal_secret: 'do-not-send',
             } as never,
@@ -584,6 +604,7 @@ describe('DocumentResource.createFromTemplate', () => {
             expires_at: '2027-12-31',
             editor_fields: [{ field_id: 'field-1', value: 'Approved' }],
             tags: ['agreements'],
+            team_id: 'team-1',
         });
     });
 
@@ -730,13 +751,11 @@ describe('DocumentResource.createFromTemplate', () => {
                 ),
             ).rejects.toBeInstanceOf(ValidationError);
         }
-        await expect(
-            resource.createFromTemplate(
-                'tmpl1',
-                [{ role_id: 'role1', id: 'signer1' }],
-                { tags: [''] },
-            ),
-        ).rejects.toBeInstanceOf(ValidationError);
+        for (const options of [{ tags: [''] }, { team_id: '' }, { team_id: 7 as never }]) {
+            await expect(
+                resource.createFromTemplate('tmpl1', [{ role_id: 'role1', id: 'signer1' }], options),
+            ).rejects.toBeInstanceOf(ValidationError);
+        }
         await expect(
             resource.createFromTemplate(
                 'tmpl1',

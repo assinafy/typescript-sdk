@@ -265,7 +265,15 @@ export class WebhookResource extends BaseResource {
      *   },
      *   {
      *     "id": "signature_request_delivery_failed",
-     *     "description": "Triggered when WhatsApp reports that an invitation or a reminder to a Signer could not be delivered"
+     *     "description": "Triggered when WhatsApp or the e-mail service reports that an invitation or a reminder to a Signer could not be delivered"
+     *   },
+     *   {
+     *     "id": "signature_request_delivered",
+     *     "description": "Triggered when the e-mail service reports an e-mailed invitation or reminder delivered to a Signer; once per message"
+     *   },
+     *   {
+     *     "id": "signature_request_opened",
+     *     "description": "Triggered when an e-mailed invitation or reminder to a Signer is first opened, or a link in it clicked; once per message, and approximate"
      *   },
      *   {
      *     "id": "document_expiring",
@@ -280,11 +288,20 @@ export class WebhookResource extends BaseResource {
      * Reminder and deadline events (their `subject` is the Document):
      * - `signature_reminder_sent` — a reminder went out, alongside a
      *   `signature_requested`; `payload.notification_method` is `email` or `whatsapp`.
-     * - `signature_request_delivery_failed` — WhatsApp reported an invitation or
-     *   reminder as undeliverable.
      * - `document_expiring` — the deadline is under 24 hours away; pending
      *   signers were warned.
      * - `document_expired` — the deadline passed; the document status is `expired`.
+     *
+     * Delivery events (their `subject` is the Signer; sent once per message,
+     * for an envelope on the document the invitation went from):
+     * - `signature_request_delivery_failed` — WhatsApp or the e-mail service
+     *   reported an invitation or reminder as undeliverable (an e-mail bounced,
+     *   was rejected, or was marked as spam after delivery); the signer's
+     *   `notification_history` gives the `error_code`.
+     * - `signature_request_delivered` — an e-mail reached the signer's mailbox.
+     * - `signature_request_opened` — an e-mail was opened or a link in it
+     *   clicked; approximate, since prefetching or link scanners can count as
+     *   an opening. Neither e-mail event is listed in document activities.
      * @throws {ApiError} If the API rejects the request.
      *
      * @example
@@ -351,7 +368,8 @@ export class WebhookResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ApiError} `403` in a workspace with teams for a member who does
+     * not see every team, or when a role refuses it.
      *
      * @example
      * ```ts

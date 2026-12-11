@@ -33,6 +33,7 @@ import {
     assertCreditCeiling,
     assertDocumentArtifactName,
     assertExpirationDate,
+    assertNonEmptyString,
     assertRecord,
     cleanListParams,
     expandParam,
@@ -42,7 +43,7 @@ import {
     requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
-import type { DocumentUploadSource } from './upload';
+import type { DocumentUploadSource, UploadFormOptions } from './upload';
 import { withoutCredentials } from '../support/transport';
 import { validateAssignmentSignerOptions } from './assignments';
 
@@ -83,6 +84,11 @@ export interface IDocumentUploadOptions {
      * `'Contrato de Servico.pdf'`).
      */
     name?: string;
+    /**
+     * File the document under a team: one the caller belongs to (an owner: any
+     * team). Omitted or `null`: no team, visible to the whole workspace.
+     */
+    team_id?: string | null;
     /** Override the default account ID configured on the client. */
     accountId?: string;
 }
@@ -117,9 +123,11 @@ export class DocumentResource extends BaseResource {
      * return `400` while the document is still processing.
      *
      * @param source - The file to upload, as a file path or an in-memory buffer.
-     * @param options - Display name and account override.
+     * @param options - Display name, team and account override.
      * @param options.name - Multipart filename override; the API derives the
      * display name from it. The source file's extension is appended when absent.
+     * @param options.team_id - Team to file the document under (sent as a
+     * multipart field); `403 PlanRestricted` without the Teams feature.
      * @param options.accountId - Override the client's default workspace.
      * @returns The created document, freshly uploaded (`status: 'uploaded'`,
      * empty `pages` until `metadata_ready`). Response shape:
@@ -137,6 +145,7 @@ export class DocumentResource extends BaseResource {
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
+     *   "team_id": null,                     // team the document is filed under
      *   "pages": [],                          // populated once metadata_ready
      *   "created_at": "2026-07-19T17:24:43Z",
      *   "updated_at": "2026-07-19T17:24:44Z"
@@ -167,8 +176,10 @@ export class DocumentResource extends BaseResource {
     ): Promise<IDocumentUploadResponse> {
         assertRecord(options, 'document upload options');
         const accountId = this.accountId(options.accountId);
-        const formOptions: { name?: string } = {};
+        const formOptions: UploadFormOptions = {};
         if (options.name !== undefined) formOptions.name = options.name;
+        // `null`, like omission, files it under no team: no field is sent.
+        if (options.team_id !== undefined && options.team_id !== null) formOptions.team_id = options.team_id;
 
         const document = await this.uploadFile<IDocumentUploadResponse>(
             `/accounts/${this.pathSegment(accountId, 'Account ID')}/documents`,
@@ -218,6 +229,7 @@ export class DocumentResource extends BaseResource {
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
+     *   "team_id": null,                     // team the document is filed under
      *   "assignment": null,                  // an IAssignment once signatures are requested
      *   "pages": [
      *     {
@@ -281,6 +293,7 @@ export class DocumentResource extends BaseResource {
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
+     *   "team_id": null,                     // team the document is filed under
      *   "created_at": "2026-07-15T16:15:33Z",
      *   "updated_at": "2026-07-15T16:15:40Z"
      * }
@@ -351,6 +364,7 @@ export class DocumentResource extends BaseResource {
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
+     *   "team_id": null,                     // team the document is filed under
      *   "created_at": "2026-07-19T17:24:43Z",
      *   "updated_at": "2026-07-19T17:24:46Z"
      * }
@@ -410,6 +424,7 @@ export class DocumentResource extends BaseResource {
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
+     *   "team_id": null,                     // team the document is filed under
      *   "assignment": null,
      *   "pages": [
      *     {
@@ -841,6 +856,7 @@ export class DocumentResource extends BaseResource {
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
+     *   "team_id": null,                     // team the document is filed under
      *   "assignment": { "id": "100000…", "status": "rejected", "signers": [ … ] },
      *   "pages": [ … ],
      *   "created_at": "2026-07-19T17:24:43Z",
@@ -1117,7 +1133,7 @@ export class DocumentResource extends BaseResource {
      * `IdDocumentFaceMatchBasic` needs the ID Document + Face Match feature
      * and a valid CPF in `government_id`; estimate the per-signer fee first.
      * @param options - Optional `name`, `message`, `expires_at`,
-     * `editor_fields`, `tags`, `max_total_credits`, `idempotencyKey`.
+     * `editor_fields`, `tags`, `team_id`, `max_total_credits`, `idempotencyKey`.
      * @param options.name - Generated document display name.
      * @param options.message - Signing invitation message.
      * @param options.expires_at - ISO-8601 deadline: date-only (ends at 23:59
@@ -1125,6 +1141,7 @@ export class DocumentResource extends BaseResource {
      * date-time.
      * @param options.editor_fields - Template editor values as `{ field_id, value }` entries.
      * @param options.tags - Tag names attached to the generated document.
+     * @param options.team_id - Team to file the document under, or `null` for none.
      * @param options.max_total_credits - Credit ceiling: the API refuses with
      * `409 CreditCeilingExceeded` when the document would cost more. A cost
      * that rises after acceptance ends the document `failed` instead.
@@ -1197,6 +1214,7 @@ export class DocumentResource extends BaseResource {
         ) {
             throw new ValidationError('tags must be an array of non-empty tag names');
         }
+        if (options.team_id !== undefined && options.team_id !== null) assertNonEmptyString(options.team_id, 'team_id');
         assertCreditCeiling(options.max_total_credits);
         const config = idempotencyConfig(options.idempotencyKey);
         const tmplId = this.requireId(templateId, 'Template ID');
@@ -1209,6 +1227,7 @@ export class DocumentResource extends BaseResource {
         if (options.expires_at !== undefined) body['expires_at'] = options.expires_at;
         if (editorFields !== undefined) body['editor_fields'] = editorFields;
         if (options.tags !== undefined) body['tags'] = [...options.tags];
+        if (options.team_id !== undefined) body['team_id'] = options.team_id;
         if (options.max_total_credits !== undefined) body['max_total_credits'] = options.max_total_credits;
         this.logger.info('Creating document from template', { templateId: tmplId, accountId: accId });
         return this.call('Failed to create document from template', () =>
@@ -1406,6 +1425,7 @@ export class DocumentResource extends BaseResource {
      *   "decline_reason": null,
      *   "declined_by": null,
      *   "tags": [],
+     *   "team_id": null,                     // team the document is filed under
      *   "assignment": null,
      *   "pages": [],
      *   "created_at": "2026-07-19T17:24:43Z",

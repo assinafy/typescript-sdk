@@ -5,12 +5,12 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs) — plataforma
 brasileira de assinatura eletrônica de documentos.
 
-Mapeia as 148 operações do documento OpenAPI oficial (143 com métodos no SDK; a troca da sessão
+Mapeia as 162 operações do documento OpenAPI oficial (157 com métodos no SDK; a troca da sessão
 incorporada e quatro rotas de login/senha pertencem ao app da Assinafy):
 contas, aplicações OAuth 2.1,
-usuários, documentos, assignments, envelopes, assinatura incorporada, signatários, fluxos do lado
+usuários, documentos, assignments, envelopes, assinatura incorporada, times, signatários, fluxos do lado
 do signatário, gestão do ciclo de vida de contratos (CLM), templates, tags,
-campos, webhooks, identidade visual, uso do plano, política de notificações, estatísticas e o fluxo de alto nível
+campos, webhooks, identidade visual, identidade da conta, uso do plano, política de notificações, estatísticas e o fluxo de alto nível
 `uploadAndRequestSignatures`. Cinco rotas adicionais de gestão de templates usadas por integrações
 existentes e dois helpers de URL de navegador são mantidos por compatibilidade.
 
@@ -40,7 +40,7 @@ recurso. Leia na ordem na primeira vez; use como referência depois.
 [gestão do ciclo de vida de contratos](#gestão-do-ciclo-de-vida-de-contratos-clm) ·
 [ramos pagos de assinatura](#ramos-pagos-de-assinatura) · [envelopes](#envelopes) ·
 [assinatura incorporada](#assinatura-incorporada) · [templates](#templates) · [tags](#tags) ·
-[workspaces](#workspaces) · [definições de campo](#definições-de-campo) ·
+[workspaces](#workspaces) · [times](#times) · [definições de campo](#definições-de-campo) ·
 [usuário autenticado](#usuário-autenticado) · [webhooks](#webhooks)
 ([verificação](#verificação-de-webhooks)) ·
 [endpoints do signatário](#endpoints-do-signatário)
@@ -231,6 +231,8 @@ await client.oauth.getUserInfo(tokens.access_token);  // claims OIDC; exige `ope
 | `templates:write` | Criar e alterar templates |
 | `account:read` | Ler perfil, tema, logotipo, indicadores de documentos, assinatura e endpoints de webhook e os recursos de assinatura do workspace |
 | `webhooks:write` | Alterar a assinatura de webhook, gerenciar endpoints, reenviar e testar entregas e obter um novo segredo de assinatura |
+| `teams:read` | Listar os times do workspace |
+| `teams:write` | Criar, alterar e excluir times, gerenciar seus membros e mover o que um time guarda (apenas donos; nunca as credenciais de um membro) |
 | `openid` | Receber um `id_token` identificando o usuário |
 | `profile` | Ler o nome do usuário |
 | `email` | Ler o e-mail do usuário e se está verificado |
@@ -430,7 +432,7 @@ e não repita o envio em um laço.
 
 ## Cobertura de endpoints
 
-As 148 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 143 têm métodos
+As 162 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 157 têm métodos
 no SDK; a troca da sessão incorporada e quatro rotas de login/senha pertencem ao app da Assinafy.
 As rotas de dois fatores, login social e gerenciamento de chaves de API também pertencem ao app e
 não fazem parte da referência pública. A tabela abaixo
@@ -448,12 +450,13 @@ não fazem parte da referência pública. A tabela abaixo
 | `client.embed` | listOrigins, addOrigin, updateOrigin, deleteOrigin, createSession |
 | `client.templates` | create, list, get, update, delete, downloadPage |
 | `client.tags` | list, create, update, delete |
-| `client.workspaces` | create, list, get, update, delete, getTheme, downloadLogo, uploadLogo, deleteLogo, getStats, getUsage, getNotificationPolicy, updateNotificationPolicy |
+| `client.workspaces` | create, list, get, update, delete, getTheme, downloadLogo, uploadLogo, deleteLogo, getStats, getUsage, getIdentity, updateIdentity, getNotificationPolicy, updateNotificationPolicy |
+| `client.teams` | list, create, update, delete, addMembers, removeMember, moveAll, moveDocument, moveEnvelope, getCredentialReach, setCredentialReach |
 | `client.webhooks` | listEndpoints, createEndpoint, getEndpoint, updateEndpoint, deleteEndpoint, deleteEndpointByUrl, getEndpointSecret, rotateEndpointSecret, testEndpoint, register, get, inactivate, listEventTypes, listDispatches, retryDispatch |
 | `client.fields` | create, list, get, update, delete, validate, validateMultiple, listTypes |
 | `client.oauth` | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
 | `client.users` | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences |
-| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
+| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, setLanguage, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
 | `client.webhookVerifier` | verifySignature, extractEvent, getEventType, getEventData |
 
 Todo wrapper HTTP tem tipos de requisição e resposta verificados pelo TypeScript e JSDoc por método,
@@ -1043,6 +1046,10 @@ await client.assignments.create(documentId, {
 });
 
 // Campos de `collect` usam pixels da imagem de página a 150 DPI, medidos do canto superior esquerdo.
+// Pelo menos um campo, cada um com display_settings, é obrigatório; `signers` pode ser omitido (a
+// API os obtém do signer_id dos campos), mas estimateCost() e scheduledSends.createAssignment()
+// sempre os exigem. `expires_at` também aceita segundos Unix ou null,
+// e `max_total_credits`, null.
 await client.assignments.create(documentId, {
   method: 'collect',
   signers: [{ id: signerId }],
@@ -1437,8 +1444,16 @@ await client.workspaces.getStats(accountId, {
 
 // Medidor do plano (não disponível a aplicações OAuth): balance null = ilimitado.
 const uso = await client.workspaces.getUsage(accountId);
-// → { plan: 'Pro', documents_renewal_date: '2026-12-11',
-//     balances: { documents: { balance, limit, spent }, credits: { balance, limit, spent } } }
+// → { plan: 'Pro', type: 'plan', documents_renewal_date: '2026-12-11',
+//     balances: { documents: { balance, limit, spent }, credits: { balance, limit, spent } },
+//     features: [{ id, code: 'Envelopes', name }, …] }
+
+// A pessoa ou empresa por trás do workspace (donos; só chave de API ou token de usuário).
+const identidade = await client.workspaces.getIdentity(accountId); // todos os campos null até salvar
+// O primeiro envio exige name, taxpayer_id, phone_number, email e address
+// (line1, house_number, neighborhood, postal_code); depois, envie só o que muda, e null limpa
+// um campo opcional como company ou address.line2.
+await client.workspaces.updateIdentity(accountId, { phone_number: '48999999999' });
 
 // Alertas do workspace, definidos pelos donos; false silencia o alerta para todos.
 const politica = await client.workspaces.getNotificationPolicy(accountId); // { editable, owners_receive_all, events }
@@ -1448,6 +1463,41 @@ await client.workspaces.delete(accountId);
 // `force` cancela uma assinatura paga ativa como parte da exclusão da conta. Não
 // é um atalho geral para outras restrições de exclusão.
 await client.workspaces.delete(contaRestrita, { force: true });
+```
+
+### Times
+
+Times separam o que cada um vê no workspace. Um documento ou envelope arquivado num time é visto
+pelos seus membros (ou, com `visibility: 'sender'`, só por quem o enviou) e pelos donos; sem time,
+todos o veem. Criar times, adicionar membros e arquivar num time exigem o recurso Teams do plano
+(`403 PlanRestricted`); listar, remover e tirar itens de um time, nunca. A gestão de times é só
+dos donos; aplicações OAuth precisam de `teams:read` / `teams:write`.
+
+```ts
+const time = await client.teams.create({ name: 'Jurídico', visibility: 'team' });
+await client.teams.update(time.id, { name: 'Jurídico e compliance' });
+const { credentials } = await client.teams.addMembers(time.id, [userId]);
+await client.teams.removeMember(time.id, userId);
+
+// Arquive trabalho novo no time, ou mova o existente (null: nenhum time).
+await client.documents.upload({ filePath: './nda.pdf' }, { team_id: time.id });
+await client.documents.createFromTemplate(templateId, signatarios, { team_id: time.id });
+await client.teams.moveDocument(documentId, time.id);
+await client.teams.moveEnvelope(envelopeId, null); // apenas donos
+await client.teams.moveAll(time.id, null);         // → { documents: 12, envelopes: 2 }
+
+// Um time que ainda guarda itens responde 409, a menos que se diga para onde vão.
+await client.teams.delete(time.id, { team_id: null });
+```
+
+Por padrão, a chave de API de um membro e as concessões OAuth dos apps dele veem o que o membro vê.
+Um dono pode ampliar uma credencial para todos os times (recurso Teams) ou restringi-la de novo,
+com chave de API ou token de usuário:
+
+```ts
+const alcance = await client.teams.getCredentialReach(userId);
+// → { api_key: false, oauth_grants: [{ id, client: 'Example CRM', workspace_wide: false }] }
+await client.teams.setCredentialReach(userId, { api_key: true, oauth_grants: { [grantId]: true } });
 ```
 
 ### Definições de campo
@@ -1625,7 +1675,9 @@ Os valores por evento são:
 | `document_processing_failed` | `Account` | `Document` | `error_message` |
 | `signature_requested` | `User` | `Document` | `signer_email`, `signer_full_name` ou `signer_whatsapp_phone_number`, conforme o canal |
 | `signature_reminder_sent` | `Document` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` |
-| `signature_request_delivery_failed` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`whatsapp`) |
+| `signature_request_delivery_failed` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`whatsapp` ou `email`) |
+| `signature_request_delivered` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`email`) |
+| `signature_request_opened` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`email`) |
 | `signer_created` | `User` | `Signer` | `signer_full_name` |
 | `signer_email_verified` | `Signer` | `Document` | `signer_email` |
 | `signer_whatsapp_verified` | `Signer` | `Document` | `signer_whatsapp_phone_number` |
@@ -1652,8 +1704,13 @@ não-`2xx`, timeouts e falhas de conexão contam como entregas falhas. `assignme
 propriedade `integration` antes de entregar.
 
 `signature_reminder_sent` acompanha `signature_requested` a cada lembrete enviado.
-`signature_request_delivery_failed` informa um convite ou lembrete por WhatsApp que não pôde ser
-entregue. `document_expiring` dispara uma vez por prazo, quando faltam menos de 24 horas e os
+`signature_request_delivery_failed` informa um convite ou lembrete que o WhatsApp ou o serviço de
+e-mail não conseguiu entregar (devolução, recusa ou marcação como spam após a entrega); o
+`notification_history` do signatário traz o `error_code`. `signature_request_delivered` e
+`signature_request_opened` informam um convite ou lembrete por e-mail que chegou à caixa de entrada
+ou foi aberto (aproximado: pré-carregamento e verificadores de links podem contar como abertura);
+cada um é enviado uma vez por mensagem e não aparece nas atividades do documento.
+`document_expiring` dispara uma vez por prazo, quando faltam menos de 24 horas e os
 signatários pendentes foram avisados; `document_expired` dispara quando o prazo passou e o status
 virou `expired`. Lembretes e os dois eventos de prazo trazem o próprio documento como `subject`.
 Assine esses eventos explicitamente; o conjunto padrão não os inclui.
@@ -1707,7 +1764,9 @@ devolver só o status dele e as demais rotas respondem `410`. O código de um en
 dos documentos do envelope.
 
 ```ts
-await client.signerDocuments.self(accessCode);
+await client.signerDocuments.self(accessCode); // inclui language: 'pt-BR' | 'en' | null
+// Idioma da tela de assinatura e das mensagens; disponível antes da verificação e mantido no signatário.
+await client.signerDocuments.setLanguage(accessCode, 'en'); // { language: 'en' }
 await client.signerDocuments.verifyEmail({ signerAccessCode: accessCode, verificationCode: '123456' });
 
 await client.signerDocuments.getCurrent(signerId, accessCode, { expand: ['envelope'] });

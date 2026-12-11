@@ -222,7 +222,8 @@ export class TagResource extends BaseResource {
      * @param options.accountId - Override the client's default workspace.
      * @returns `{ deleted: true }` when the tag was deleted.
      * @throws {ValidationError} If `tagId` is missing, or no account ID is available.
-     * @throws {ApiError} `404` if the tag does not exist; `409` with `code`
+     * @throws {ApiError} `403` in a workspace with teams for a member who does
+     * not see every team, or when a role refuses it; `404` if the tag does not exist; `409` with `code`
      * `TagInUse` if the tag is still in use and `force` was not set (retry with
      * `{ force: true }` to detach and delete).
      *

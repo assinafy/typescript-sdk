@@ -102,6 +102,12 @@ describe('ScheduledSendResource', () => {
             () => resource.createAssignment('d', null as never),
             () => resource.createEnvelope(null as never),
             () => resource.createAssignment('d', { signers: [], send_at: 1_800_000_000 }),
+            // Scheduling prices the request, so collect must name its signers too.
+            () => resource.createAssignment('d', {
+                method: 'collect',
+                send_at: 1_800_000_000,
+                entries: [{ page_id: 'p', fields: [{ signer_id: 's', field_id: 'f', display_settings: { left: 1, top: 2, width: 3, height: 4, fontSize: 12 } }] }],
+            }),
             () => resource.createAssignment('d', { signers: ['s'], send_at: 1_800_000_000, expires_at: -1 }),
             () => resource.createAssignment('d', { signers: ['s'], send_at: 1_800_000_000, reminder: 'monthly' as never }),
             () => resource.createAssignment('d', { send_at: 1_800_000_000, signers: [{ id: 's', verification_method: 'Email', notification_methods: ['Whatsapp'] }] }),

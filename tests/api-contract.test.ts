@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = '363161f124817e7d9675866f3a9e56a7e9ac31244ff288b0418dc24f6350526f';
+const EXPECTED_CONTRACT_FINGERPRINT = 'd202a1822b5f9855d42a22a91c5b27013bb4604a252f0c8104055bbf792e7dd5';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -38,6 +38,21 @@ interface OpenApiDocument {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** A named component schema of the spec. */
+function schemaOf(spec: OpenApiDocument, name: string): unknown {
+    return at(spec, 'components', 'schemas', name);
+}
+
+/** An operation's JSON request-body schema. */
+function requestSchema(spec: OpenApiDocument, path: string, method: string): unknown {
+    return at(spec, 'paths', path, method, 'requestBody', 'content', 'application/json', 'schema');
+}
+
+/** The keys of an object, or none. */
+function keysOf(value: unknown): string[] {
+    return isRecord(value) ? Object.keys(value) : [];
 }
 
 function at(value: unknown, ...segments: Array<string | number>): unknown {
@@ -494,6 +509,8 @@ function validateProductionStructure(spec: OpenApiDocument): number {
                 'templates:write',
                 'account:read',
                 'webhooks:write',
+                'teams:read',
+                'teams:write',
                 'openid',
                 'profile',
                 'email',
@@ -556,7 +573,74 @@ function validateProductionStructure(spec: OpenApiDocument): number {
         'DocumentStatsRow notification/verification counters changed',
     );
     validateSigningSurfaces(spec, requireValue);
+    validateTeamsAndIdentity(spec, requireValue);
     return checked;
+}
+
+/** Teams, team filing, account identity, signer language and delivery events. */
+function validateTeamsAndIdentity(
+    spec: OpenApiDocument,
+    requireValue: (condition: unknown, message: string) => void,
+): void {
+    const teams = '/v1/accounts/{accountId}/teams';
+    const nullableTeam = (path: string, method: string): boolean =>
+        sameMembers(at(requestSchema(spec, path, method), 'required'), ['team_id'])
+            && sameMembers(at(requestSchema(spec, path, method), 'properties', 'team_id', 'type'), ['string', 'null']);
+
+    requireValue(
+        sameMembers(keysOf(at(schemaOf(spec, 'Team'), 'properties')),
+            ['id', 'name', 'visibility', 'member_ids', 'created_at', 'updated_at'])
+            && sameMembers(at(schemaOf(spec, 'Team'), 'properties', 'visibility', 'enum'), ['team', 'sender'])
+            && sameMembers(keysOf(at(schemaOf(spec, 'TeamCredentialReach'), 'properties')), ['user_id', 'api_key', 'oauth_grants'])
+            && sameMembers(at(requestSchema(spec, teams, 'post'), 'required'), ['name'])
+            && sameMembers(at(requestSchema(spec, `${teams}/{teamId}/members`, 'post'), 'required'), ['user_ids'])
+            && at(parameter(spec, `${teams}/{teamId}`, 'delete', 'team_id'), 'allowEmptyValue') === true,
+        'team shape, creation, membership or deletion target changed',
+    );
+    requireValue(
+        nullableTeam(`${teams}/{teamId}/move`, 'put')
+            && nullableTeam('/v1/documents/{documentId}/team', 'put')
+            && nullableTeam('/v1/accounts/{accountId}/envelopes/{envelopeId}/team', 'put')
+            && at(requestSchema(spec, '/v1/accounts/{accountId}/members/{userId}/credentials', 'put'),
+                'properties', 'oauth_grants', 'additionalProperties', 'type') === 'boolean',
+        'team moves or credential reach bodies changed',
+    );
+    requireValue(
+        at(spec, 'paths', '/v1/accounts/{accountId}/documents', 'post', 'requestBody', 'content',
+            'multipart/form-data', 'schema', 'properties', 'team_id', 'type') === 'string'
+            && isRecord(at(requestSchema(spec, '/v1/accounts/{accountId}/templates/{templateId}/documents', 'post'), 'properties', 'team_id'))
+            && isRecord(at(schemaOf(spec, 'Document'), 'properties', 'team_id'))
+            && isRecord(at(schemaOf(spec, 'DocumentEnvelope'), 'properties', 'team_id')),
+        'documents and envelopes must carry team_id',
+    );
+    requireValue(
+        sameMembers(keysOf(at(schemaOf(spec, 'AccountIdentity'), 'properties')), [
+            'id', 'name', 'taxpayer_id', 'phone_number', 'email', 'municipal_inscription',
+            'state_inscription', 'company', 'address', 'created_at', 'updated_at',
+        ])
+            && sameMembers(keysOf(at(requestSchema(spec, '/v1/accounts/{accountId}/customer', 'put'), 'properties')), [
+                'name', 'taxpayer_id', 'phone_number', 'email', 'municipal_inscription',
+                'state_inscription', 'company', 'address',
+            ]),
+        'account identity shape or update body changed',
+    );
+    requireValue(
+        sameMembers(at(requestSchema(spec, '/v1/signers/language', 'put'), 'properties', 'language', 'enum'), ['pt-BR', 'en'])
+            && Array.isArray(at(spec, 'paths', '/v1/signers/language', 'put', 'security', 0, 'signerAccessCode'))
+            && sameMembers(at(schemaOf(spec, 'Signer'), 'properties', 'language', 'enum'), ['pt-BR', 'en']),
+        'signer language selection changed',
+    );
+    requireValue(
+        sameMembers(at(schemaOf(spec, 'AccountUsage'), 'properties', 'type', 'enum'), ['plan', 'custom_contract'])
+            && isRecord(at(schemaOf(spec, 'AccountUsage'), 'properties', 'features'))
+            && at(schemaOf(spec, 'SignerIdentityReview'), 'properties', 'provider') === undefined,
+        'account usage or identity review shape changed',
+    );
+    requireValue(
+        ['signature_request_delivery_failed', 'signature_request_delivered', 'signature_request_opened']
+            .every((event) => isRecord(at(spec, 'webhooks', event))),
+        'delivery webhook events changed (update WebhookEventType)',
+    );
 }
 
 /** Contracts behind envelopes, embedded signing, signer reads and refusal codes. */
@@ -564,25 +648,21 @@ function validateSigningSurfaces(
     spec: OpenApiDocument,
     requireValue: (condition: unknown, message: string) => void,
 ): void {
-    const schema = (name: string): unknown => at(spec, 'components', 'schemas', name);
-    const keys = (value: unknown): string[] => (isRecord(value) ? Object.keys(value) : []);
-    const jsonBody = (path: string, method: string): unknown =>
-        at(spec, 'paths', path, method, 'requestBody', 'content', 'application/json', 'schema');
 
     const envelopes = '/v1/accounts/{accountId}/envelopes';
     requireValue(
-        sameMembers(keys(at(schema('EnvelopeCreateRequest'), 'properties')),
+        sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties')),
             ['name', 'message', 'reminder', 'max_total_credits', 'signers', 'documents'])
-            && sameMembers(keys(at(schema('EnvelopeCreateRequest'), 'properties', 'signers', 'items', 'properties')),
+            && sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'signers', 'items', 'properties')),
                 ['id', 'verification_method', 'notification_methods', 'embedded'])
-            && sameMembers(keys(at(schema('EnvelopeDocumentRequest'), 'properties')),
+            && sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeDocumentRequest'), 'properties')),
                 ['id', 'method', 'entries', 'signer_ids', 'expires_at', 'copy_receiver_ids'])
-            && at(schema('EnvelopeCreateRequest'), 'properties', 'signers', 'maxItems') === 20
-            && at(schema('EnvelopeCreateRequest'), 'properties', 'documents', 'maxItems') === 20,
+            && at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'signers', 'maxItems') === 20
+            && at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'documents', 'maxItems') === 20,
         'envelope creation body changed',
     );
     requireValue(
-        at(schema('EnvelopeDocumentRequest'), 'properties', 'entries', 'items', 'properties', 'fields', 'minItems') === undefined,
+        at(schemaOf(spec, 'EnvelopeDocumentRequest'), 'properties', 'entries', 'items', 'properties', 'fields', 'minItems') === undefined,
         'collect envelope pages must allow an empty fields list',
     );
     requireValue(
@@ -591,7 +671,7 @@ function validateSigningSurfaces(
             ['original', 'certificated', 'certificate-page', 'pades', 'bundle'],
         )
             && sameMembers(at(parameter(spec, envelopes, 'get', 'status'), 'schema', 'enum'), ['open', 'closed'])
-            && sameMembers(keys(at(jsonBody(`${envelopes}/{envelopeId}`, 'patch'), 'properties')),
+            && sameMembers(keysOf(at(requestSchema(spec, `${envelopes}/{envelopeId}`, 'patch'), 'properties')),
                 ['name', 'message', 'document_ids']),
         'envelope artifacts, filters or update body changed',
     );
@@ -601,15 +681,24 @@ function validateSigningSurfaces(
             `${path} must accept an Idempotency-Key header`,
         );
     }
+    const assignmentBody = requestSchema(spec, '/v1/documents/{documentId}/assignments', 'post');
     requireValue(
-        at(jsonBody('/v1/documents/{documentId}/assignments', 'post'), 'properties', 'max_total_credits', 'type') === 'number'
-            && at(jsonBody('/v1/documents/{documentId}/assignments', 'post'), 'properties', 'signers', 'items',
-                'properties', 'embedded', 'type') === 'boolean',
-        'assignment creation must accept max_total_credits and embedded signers',
+        sameMembers(at(assignmentBody, 'properties', 'max_total_credits', 'type'), ['number', 'null'])
+            && at(assignmentBody, 'properties', 'signers', 'items', 'properties', 'embedded', 'type') === 'boolean',
+        'assignment creation must accept a nullable max_total_credits and embedded signers',
     );
-    const assignmentReminder = at(jsonBody('/v1/documents/{documentId}/assignments', 'post'),
+    requireValue(
+        // `signers` is optional so a collect assignment can take them from its fields.
+        at(assignmentBody, 'required') === undefined
+            && sameMembers(
+                (at(assignmentBody, 'properties', 'expires_at', 'oneOf') as unknown[] | undefined)?.map((option) => at(option, 'type')),
+                ['string', 'integer', 'null'],
+            ),
+        'assignment creation must keep signers optional and accept date, Unix-time or null deadlines',
+    );
+    const assignmentReminder = at(requestSchema(spec, '/v1/documents/{documentId}/assignments', 'post'),
         'properties', 'reminder', 'enum');
-    const envelopeReminder = at(schema('EnvelopeCreateRequest'), 'properties', 'reminder', 'enum');
+    const envelopeReminder = at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'reminder', 'enum');
     requireValue(
         Array.isArray(assignmentReminder)
             && assignmentReminder.length === 3
@@ -632,20 +721,20 @@ function validateSigningSurfaces(
         'stopping automatic reminders must use signer-code authentication and no body',
     );
     requireValue(
-        sameMembers(at(jsonBody('/v1/accounts/{accountId}/embed-origins', 'post'), 'required'), ['origin'])
-            && sameMembers(keys(at(schema('EmbedSession'), 'properties')), ['url', 'expires_at'])
+        sameMembers(at(requestSchema(spec, '/v1/accounts/{accountId}/embed-origins', 'post'), 'required'), ['origin'])
+            && sameMembers(keysOf(at(schemaOf(spec, 'EmbedSession'), 'properties')), ['url', 'expires_at'])
             && isRecord(at(spec, 'paths', '/v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/embed-sessions', 'post')),
         'embedded signing origins or sessions changed',
     );
     requireValue(
-        sameMembers(keys(at(schema('NotificationPolicyEvents'), 'properties')), [
+        sameMembers(keysOf(at(schemaOf(spec, 'NotificationPolicyEvents'), 'properties')), [
             'DocumentCompleted', 'SignerDeclined', 'DocumentCancelled', 'DocumentAboutToExpire',
             'DocumentExpired', 'DocumentExpirationReset', 'DocumentProcessingFailed',
             'TemplateProcessingFailed', 'SignerWhatsappFailed', 'ContractRenewalNotice',
             'ContractExpiring', 'ContractExpired', 'ContractRenewed', 'SignerViewed',
             'SignerSigned', 'SignerIdentityReviewRequired',
         ])
-            && sameMembers(keys(at(schema('PushPreferences'), 'properties')), [
+            && sameMembers(keysOf(at(schemaOf(spec, 'PushPreferences'), 'properties')), [
                 'SignerViewed', 'SignerSigned', 'DocumentCompleted', 'SignerDeclined',
                 'DocumentAboutToExpire', 'DocumentExpired', 'SignerIdentityReviewRequired',
                 'SignerWhatsappFailed',
@@ -653,7 +742,7 @@ function validateSigningSurfaces(
         'notification policy or push preference keys changed',
     );
     requireValue(
-        sameMembers(at(schema('Account'), 'properties', 'signing_features', 'required'), [
+        sameMembers(at(schemaOf(spec, 'Account'), 'properties', 'signing_features', 'required'), [
             'DigitalCertificate', 'VerificationIdDocumentFaceMatchBasic', 'WhatsappNotification',
             'Embed',
         ])
@@ -661,7 +750,7 @@ function validateSigningSurfaces(
         'account signing features changed',
     );
     requireValue(
-        at(jsonBody('/v1/accounts/{accountId}/webhooks/endpoints/{endpointId}/secret/rotate', 'post'),
+        at(requestSchema(spec, '/v1/accounts/{accountId}/webhooks/endpoints/{endpointId}/secret/rotate', 'post'),
             'properties', 'keep_previous', 'type') === 'boolean'
             && isRecord(at(spec, 'paths', '/v1/accounts/{accountId}/webhooks/endpoints/{endpointId}/test', 'post')),
         'webhook secret rotation overlap or test delivery changed',
@@ -676,15 +765,15 @@ function validateSigningSurfaces(
         'signing and document read expansions changed',
     );
     requireValue(
-        sameMembers(keys(at(jsonBody('/v1/documents/{documentId}/signers/confirm-data', 'put'), 'properties')),
+        sameMembers(keysOf(at(requestSchema(spec, '/v1/documents/{documentId}/signers/confirm-data', 'put'), 'properties')),
             ['email', 'whatsapp_phone_number', 'has_accepted_terms'])
-            && sameMembers(at(schema('SigningDocument'), 'required'),
+            && sameMembers(at(schemaOf(spec, 'SigningDocument'), 'required'),
                 ['id', 'name', 'status', 'current_signer', 'is_signer_access_closed', 'certified_copy']),
         'signer confirm-data body or signing document shape changed',
     );
     requireValue(
-        at(schema('ErrorEnvelope'), 'properties', 'code', 'type') === 'string'
-            && sameMembers(at(schema('ErrorEnvelope'), 'properties', 'errors', 'items', 'required'), ['field', 'code', 'message']),
+        at(schemaOf(spec, 'ErrorEnvelope'), 'properties', 'code', 'type') === 'string'
+            && sameMembers(at(schemaOf(spec, 'ErrorEnvelope'), 'properties', 'errors', 'items', 'required'), ['field', 'code', 'message']),
         'error envelope code or field errors changed',
     );
 }

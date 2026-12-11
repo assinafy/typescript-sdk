@@ -5,7 +5,7 @@
 Official TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs), with Node.js
 and Bun support, complete types, and ESM/CJS builds.
 
-The SDK maps all 148 operations in the published OpenAPI document (143 with methods; the embed
+The SDK maps all 162 operations in the published OpenAPI document (157 with methods; the embed
 session exchange and four login/password routes belong to the Assinafy app), plus compatibility extensions
 maintained by the API. The complete reference, including payloads, responses, errors, and examples
 for every resource, is in the **[English manual](docs/README.en.md)**.
@@ -104,6 +104,8 @@ factories.
 7. Track contract terms with `client.contracts`; defer a request with `client.scheduledSends`
    and monitor its `pending`, `sent` or `failed` state; cancel a document and keep it with
    `client.documents.cancel()`.
+8. Split what each group sees with `client.teams` (Teams plan feature) and file documents with
+   `team_id` on upload.
 
 WhatsApp, ID-document and face biometrics, ICP-Brasil digital certificates, and per-account
 `Bypass` verification have specific prerequisites; `workspaces.get(id, { expand:
@@ -120,12 +122,13 @@ in their browser. See the [signing branches](docs/README.en.md#paid-signing-bran
 | `client.envelopes` | Several documents to the same signers, one invitation and one charge |
 | `client.embed` | Embed origins and single-use sessions for in-app signing |
 | `client.scheduledSends` | Deferred assignments and envelopes |
+| `client.teams` | Teams, members, document and envelope filing, and credential reach |
 | `client.contracts` | Terms, families, renewals, and contract termination |
 | `client.templates`, `client.tags`, `client.fields` | Reusable content and fields |
-| `client.workspaces`, `client.users` | Workspace, branding, usage, notification policy, and preferences |
+| `client.workspaces`, `client.users` | Workspace, account identity, branding, usage, notification policy, and preferences |
 | `client.oauth` | OAuth 2.1 authorization, tokens, and user info |
 | `client.webhooks`, `client.webhookVerifier` | Endpoints, deliveries, and event authentication |
-| `client.signerDocuments` | Signer-code and workspace flows, including stopping automatic reminders |
+| `client.signerDocuments` | Signer-code and workspace flows, including language and stopping automatic reminders |
 
 See the [resource reference](docs/README.en.md#resource-reference) and the
 [operation-by-operation map](docs/API_COVERAGE.md). The TypeScript declarations and JSDoc shipped

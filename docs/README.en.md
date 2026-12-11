@@ -4,11 +4,11 @@
 
 TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs) — a Brazilian digital signature platform.
 
-Maps all 148 operations in the current official OpenAPI document (143 with SDK
+Maps all 162 operations in the current official OpenAPI document (157 with SDK
 methods; the embed session exchange and four login/password routes belong to the Assinafy app):
 accounts, OAuth 2.1 applications, users, documents, assignments,
-envelopes, embedded signing, signers, signer-side flows, contract lifecycle
-management (CLM), templates, tags, fields, webhooks, branding, plan usage,
+envelopes, embedded signing, teams, signers, signer-side flows, contract lifecycle
+management (CLM), templates, tags, fields, webhooks, branding, account identity, plan usage,
 notification policy, statistics, and
 the high-level `uploadAndRequestSignatures` workflow. Five additional
 template-management routes used by existing integrations and two legacy browser
@@ -43,7 +43,7 @@ afterwards.
 [contract lifecycle management](#contract-lifecycle-management-clm) ·
 [paid signing branches](#paid-signing-branches) · [envelopes](#envelopes) ·
 [embedded signing](#embedded-signing) · [templates](#templates) ·
-[tags](#tags) · [workspaces](#workspaces) ·
+[tags](#tags) · [workspaces](#workspaces) · [teams](#teams) ·
 [field definitions](#field-definitions) ·
 [the current user](#authenticated-user) · [webhooks](#webhooks)
 ([verification](#webhook-verification)) ·
@@ -239,6 +239,8 @@ await client.oauth.getUserInfo(tokens.access_token); // OIDC claims; needs `open
 | `templates:write` | Create and change templates |
 | `account:read` | Read the workspace's profile, theme, logo, document KPIs, webhook subscription and endpoints, and which signing features it can use |
 | `webhooks:write` | Change the webhook subscription, manage endpoints, re-send and test deliveries, and obtain a new signing secret |
+| `teams:read` | List the workspace's teams |
+| `teams:write` | Create, change and delete teams, manage their members, and move what a team holds (owners only; never a member's credentials) |
 | `openid` | Receive an `id_token` identifying the user |
 | `profile` | Read the user's name |
 | `email` | Read the user's email and whether it is verified |
@@ -447,8 +449,8 @@ Email token requests can return `429` during a two-minute cooldown; inspect
 
 ## Endpoint coverage
 
-All 148 operations documented at https://api.assinafy.com.br/v1/docs are
-mapped: 143 have SDK methods; the embed session exchange and four login/password
+All 162 operations documented at https://api.assinafy.com.br/v1/docs are
+mapped: 157 have SDK methods; the embed session exchange and four login/password
 routes belong to the Assinafy app. Two-factor, social-login and API-key-management
 routes are app-only too and are absent from the public reference. The table below is the resource-level summary; the detailed operation
 ledger is in [API_COVERAGE.md](API_COVERAGE.md).
@@ -464,12 +466,13 @@ ledger is in [API_COVERAGE.md](API_COVERAGE.md).
 | `client.embed`        | listOrigins, addOrigin, updateOrigin, deleteOrigin, createSession |
 | `client.templates`    | create, list, get, update, delete, downloadPage                                                                                                                                                                                        |
 | `client.tags`         | list, create, update, delete                                                                                                                                                                                                                       |
-| `client.workspaces`   | create, list, get, update, delete, getTheme, downloadLogo, uploadLogo, deleteLogo, getStats, getUsage, getNotificationPolicy, updateNotificationPolicy |
+| `client.workspaces`   | create, list, get, update, delete, getTheme, downloadLogo, uploadLogo, deleteLogo, getStats, getUsage, getIdentity, updateIdentity, getNotificationPolicy, updateNotificationPolicy |
+| `client.teams`        | list, create, update, delete, addMembers, removeMember, moveAll, moveDocument, moveEnvelope, getCredentialReach, setCredentialReach |
 | `client.webhooks`     | listEndpoints, createEndpoint, getEndpoint, updateEndpoint, deleteEndpoint, deleteEndpointByUrl, getEndpointSecret, rotateEndpointSecret, testEndpoint, register, get, inactivate, listEventTypes, listDispatches, retryDispatch |
 | `client.fields`       | create, list, get, update, delete, validate, validateMultiple, listTypes                                                                                                                                                                           |
 | `client.oauth`        | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
 | `client.users`        | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences |
-| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopyFromLink, sign, decline |
+| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, setLanguage, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
 | `client.webhookVerifier` | verifySignature, extractEvent, getEventType, getEventData |
 
 Every HTTP wrapper has TypeScript-checked request/response shapes and
@@ -1091,6 +1094,10 @@ await client.assignments.create(documentId, {
 });
 
 // Collect fields use 150-DPI page-image pixels measured from the upper-left.
+// At least one field, each with display_settings, is required; `signers` may be
+// left out (the API takes them from the fields' signer_id), but estimateCost()
+// and scheduledSends.createAssignment() always need them.
+// `expires_at` also takes Unix seconds or null, and `max_total_credits` null.
 await client.assignments.create(documentId, {
   method: 'collect',
   signers: [{ id: signerId }],
@@ -1483,8 +1490,16 @@ await client.workspaces.getStats(accountId, {
 
 // Plan meter (not for OAuth applications): balances null = unlimited.
 const usage = await client.workspaces.getUsage(accountId);
-// → { plan: 'Pro', documents_renewal_date: '2026-12-11',
-//     balances: { documents: { balance, limit, spent }, credits: { balance, limit, spent } } }
+// → { plan: 'Pro', type: 'plan', documents_renewal_date: '2026-12-11',
+//     balances: { documents: { balance, limit, spent }, credits: { balance, limit, spent } },
+//     features: [{ id, code: 'Envelopes', name }, …] }
+
+// The person or company behind the workspace (owners; API key or user token only).
+const identity = await client.workspaces.getIdentity(accountId); // every field null until saved
+// The first save needs name, taxpayer_id, phone_number, email and address
+// (line1, house_number, neighborhood, postal_code); later saves send only changes,
+// and null clears an optional field such as company or address.line2.
+await client.workspaces.updateIdentity(accountId, { phone_number: '48999999999' });
 
 // Workspace-wide alerts, set by owners; false silences an alert for everyone.
 const policy = await client.workspaces.getNotificationPolicy(accountId); // { editable, owners_receive_all, events }
@@ -1494,6 +1509,42 @@ await client.workspaces.delete(accountId);
 // `force` cancels an active paid subscription as part of account deletion. It
 // is not a general bypass for unrelated deletion restrictions.
 await client.workspaces.delete(restrictedAccountId, { force: true });
+```
+
+### Teams
+
+Teams split what a workspace sees. A document or envelope filed under a team is
+seen by its members (or, with `visibility: 'sender'`, only by its sender) and by
+owners; one under no team is seen by everyone. Creating teams, adding members
+and filing into a team need the Teams plan feature (`403 PlanRestricted`);
+listing, removing and taking items out never do. Team management is
+owners-only; OAuth applications need `teams:read` / `teams:write`.
+
+```ts
+const team = await client.teams.create({ name: 'Legal', visibility: 'team' });
+await client.teams.update(team.id, { name: 'Legal and compliance' });
+const { credentials } = await client.teams.addMembers(team.id, [userId]);
+await client.teams.removeMember(team.id, userId);
+
+// File new work under the team, or move existing work (null: no team).
+await client.documents.upload({ filePath: './nda.pdf' }, { team_id: team.id });
+await client.documents.createFromTemplate(templateId, signers, { team_id: team.id });
+await client.teams.moveDocument(documentId, team.id);
+await client.teams.moveEnvelope(envelopeId, null); // owners only
+await client.teams.moveAll(team.id, null);         // → { documents: 12, envelopes: 2 }
+
+// A team that still holds items answers 409 unless told where they go.
+await client.teams.delete(team.id, { team_id: null });
+```
+
+By default, a member's API key and their apps' OAuth grants see what the member
+sees. An owner can widen a credential to every team (Teams feature) or narrow it
+again, with an API key or user token:
+
+```ts
+const reach = await client.teams.getCredentialReach(userId);
+// → { api_key: false, oauth_grants: [{ id, client: 'Example CRM', workspace_wide: false }] }
+await client.teams.setCredentialReach(userId, { api_key: true, oauth_grants: { [grantId]: true } });
 ```
 
 ### Field definitions
@@ -1677,7 +1728,9 @@ Event-specific values are:
 | `document_processing_failed` | `Account` | `Document` | `error_message` |
 | `signature_requested` | `User` | `Document` | `signer_email`, `signer_full_name`, or `signer_whatsapp_phone_number`, according to channel |
 | `signature_reminder_sent` | `Document` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` |
-| `signature_request_delivery_failed` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`whatsapp`) |
+| `signature_request_delivery_failed` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`whatsapp` or `email`) |
+| `signature_request_delivered` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`email`) |
+| `signature_request_opened` | `Signer` | `Document` | `signer_full_name`, `signer_email`, `signer_whatsapp_phone_number`, `notification_method` (`email`) |
 | `signer_created` | `User` | `Signer` | `signer_full_name` |
 | `signer_email_verified` | `Signer` | `Document` | `signer_email` |
 | `signer_whatsapp_verified` | `Signer` | `Document` | `signer_whatsapp_phone_number` |
@@ -1705,8 +1758,14 @@ guaranteed ordering. For account entities, Assinafy removes the `integration`
 property before delivery.
 
 `signature_reminder_sent` accompanies `signature_requested` for each reminder
-that went out. `signature_request_delivery_failed` reports a WhatsApp
-invitation or reminder that could not be delivered. `document_expiring` fires
+that went out. `signature_request_delivery_failed` reports an invitation or
+reminder that WhatsApp or the e-mail service could not deliver (a bounce, a
+rejection, or a spam report after delivery); the signer's
+`notification_history` gives the `error_code`. `signature_request_delivered`
+and `signature_request_opened` report an e-mailed invitation or reminder that
+reached the mailbox or was opened (approximate: prefetching and link scanners
+can count as an opening); each is sent once per message and is not listed in
+document activities. `document_expiring` fires
 once per deadline when it is less than 24 hours away and the remaining signers
 were warned; `document_expired` fires when the deadline passed and the status
 became `expired`. Reminders and both deadline events carry the document itself
@@ -1763,7 +1822,9 @@ reads then return only the signer's status and every other route answers `410`.
 An envelope code opens each of the envelope's documents.
 
 ```ts
-await client.signerDocuments.self(accessCode);
+await client.signerDocuments.self(accessCode); // includes language: 'pt-BR' | 'en' | null
+// The signing page and messages language; available before verification and kept on the signer.
+await client.signerDocuments.setLanguage(accessCode, 'en'); // { language: 'en' }
 await client.signerDocuments.verifyEmail({ signerAccessCode: accessCode, verificationCode: '123456' });
 
 await client.signerDocuments.getCurrent(signerId, accessCode, { expand: ['envelope'] });

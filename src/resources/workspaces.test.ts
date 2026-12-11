@@ -404,12 +404,24 @@ describe('WorkspaceResource plan, usage and notification policy', () => {
         const resource = new WorkspaceResource(http);
         await resource.get('acc', { expand: 'signing_features' });
         await resource.getUsage('acc');
+        await resource.getIdentity('acc');
+        // Undocumented form fields (here `observation`) never reach the payment gateway.
+        // An explicit null clears a saved value and must reach the wire.
+        const form = { phone_number: '48999999999', company: null, observation: 'internal', address: { postal_code: '88800-000', line2: null, note: 'x' } };
+        await resource.updateIdentity('acc', form);
         await resource.getNotificationPolicy('acc');
         await resource.updateNotificationPolicy('acc', { events: { SignerViewed: false }, owners_receive_all: true });
         await resource.updateNotificationPolicy('acc', { owners_receive_all: false });
         expect(calls).toEqual([
             { method: 'GET', url: '/accounts/acc', config: { params: { expand: 'signing_features' } } },
             { method: 'GET', url: '/accounts/acc/usage', config: undefined },
+            { method: 'GET', url: '/accounts/acc/customer', config: undefined },
+            {
+                method: 'PUT',
+                url: '/accounts/acc/customer',
+                body: { phone_number: '48999999999', company: null, address: { line2: null, postal_code: '88800-000' } },
+                config: undefined,
+            },
             { method: 'GET', url: '/accounts/acc/notification-policy', config: undefined },
             {
                 method: 'PUT',
@@ -428,6 +440,10 @@ describe('WorkspaceResource plan, usage and notification policy', () => {
             () => resource.get('acc', { expand: 'members' as never }),
             () => resource.get('acc', null as never),
             () => resource.getUsage(''),
+            () => resource.getIdentity(' '),
+            () => resource.updateIdentity('acc', null as never),
+            () => resource.updateIdentity('', { name: 'Example' }),
+            () => resource.updateIdentity('acc', { address: 'Rua das Flores' as never }),
             () => resource.getNotificationPolicy(' '),
             () => resource.updateNotificationPolicy('acc', {}),
             () => resource.updateNotificationPolicy('acc', null as never),

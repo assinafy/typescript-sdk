@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ValidationError } from '../errors';
-import { assertRecord } from '../utils';
+import { assertNonEmptyString, assertRecord } from '../utils';
 
 /** Maximum upload size accepted by the API (hard limit, 25 MB). */
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -173,7 +173,7 @@ function toUploadFileName(name: string, extension: string): string {
 
 /**
  * Build the `multipart/form-data` body shared by document and template uploads:
- * a single `file` part.
+ * a `file` part and, for documents, an optional `team_id` field.
  *
  * The resource's display `name` is taken from the **filename of the `file`
  * part** — the API derives it from there and ignores any separate `name` field
@@ -189,15 +189,24 @@ function toUploadFileName(name: string, extension: string): string {
 export function buildUploadForm(
     buffer: Buffer,
     fileName: string,
-    options: { name?: string } = {},
+    options: UploadFormOptions = {},
 ): FormData {
     assertRecord(options, 'upload form options');
     if (options.name !== undefined && (typeof options.name !== 'string' || !options.name.trim())) {
         throw new ValidationError('Upload name must be a non-empty string');
     }
+    if (options.team_id !== undefined) assertNonEmptyString(options.team_id, 'team_id');
     const { extension, contentType } = uploadFormat(fileName);
     const partName = options.name === undefined ? fileName : toUploadFileName(options.name, extension);
     // `buildFileForm` preserves the Buffer's byteOffset/byteLength window so a
     // pooled Buffer cannot expose neighboring bytes in the multipart part.
-    return buildFileForm(buffer, partName, contentType);
+    const form = buildFileForm(buffer, partName, contentType);
+    if (options.team_id !== undefined) form.append('team_id', options.team_id);
+    return form;
+}
+
+/** Multipart fields beside the file: the display name and, for documents, the team. */
+export interface UploadFormOptions {
+    name?: string;
+    team_id?: string;
 }

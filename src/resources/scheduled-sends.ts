@@ -6,6 +6,7 @@ import type {
     PaginatedResult,
 } from '../types';
 import { assertNonEmptyString, assertRecord, assertTimestamp, cleanListParams } from '../utils';
+import { ValidationError } from '../errors';
 import { BaseResource } from './base';
 import { buildAssignmentPayload } from './assignments';
 import { buildEnvelopePayload } from './envelopes';
@@ -28,7 +29,9 @@ export class ScheduledSendResource extends BaseResource {
      * @param payload - The same signing request as `assignments.create()` plus its send time.
      * @param payload.send_at - ISO date-time (no offset means UTC) or Unix seconds, one hour to 90 days ahead.
      * @param payload.method - `virtual` (default) or `collect`.
-     * @param payload.signers - Contacts and their verification, notification, capacity and ordering options.
+     * @param payload.signers - Contacts and their verification, notification,
+     * capacity and ordering options. Required for both methods: the request is
+     * priced when scheduled, and pricing needs the signers.
      * @param payload.signer_ids - Compatibility alias for signer IDs.
      * @param payload.signerIds - Compatibility alias for signer IDs.
      * @param payload.entries - Required field placements for `collect`.
@@ -65,13 +68,12 @@ export class ScheduledSendResource extends BaseResource {
     async createAssignment(documentId: string, payload: IScheduleAssignmentPayload): Promise<IScheduledSend> {
         assertRecord(payload, 'scheduled assignment');
         assertTimestamp(payload.send_at, 'send_at');
-        const { expires_at, ...assignment } = payload;
-        const body = buildAssignmentPayload(assignment);
-        body['send_at'] = payload.send_at;
-        if (expires_at !== undefined) {
-            if (expires_at !== null) assertTimestamp(expires_at, 'expires_at');
-            body['expires_at'] = expires_at;
+        const body = buildAssignmentPayload(payload);
+        // Scheduling prices the request now, and pricing always needs the signers.
+        if (body['signers'] === undefined) {
+            throw new ValidationError('At least one signer is required to schedule an assignment');
         }
+        body['send_at'] = payload.send_at;
         return this.call('Failed to schedule assignment', () =>
             this.http.post(`/documents/${this.pathSegment(documentId, 'Document ID')}/scheduled-sends`, body),
         );

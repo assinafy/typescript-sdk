@@ -5,7 +5,7 @@ import { createNoopLogger, createSafeLogger, handleAssinafyResponse, toSdkError 
 import { readHeader } from '../support/headers';
 import { encodePathSegment } from '../support/path';
 import { buildUploadForm, loadSource, MAX_UPLOAD_BYTES, validateUpload } from './upload';
-import type { DocumentUploadSource } from './upload';
+import type { DocumentUploadSource, UploadFormOptions } from './upload';
 import { applySdkTransportDefaults } from '../support/transport';
 
 /** Content-Type required by the document and template upload endpoints. */
@@ -110,14 +110,14 @@ export abstract class BaseResource {
      *
      * @param path - Account-scoped endpoint to POST to.
      * @param source - The file, as a file path or in-memory buffer.
-     * @param formOptions - `name` (display name).
+     * @param formOptions - `name` (display name) and, for documents, `team_id`.
      * @param labels - `errorLabel` for the request failure, `missingId` for a
      * `2xx` that returned no id.
      */
     protected async uploadFile<T extends { id?: string }>(
         path: string,
         source: DocumentUploadSource,
-        formOptions: { name?: string },
+        formOptions: UploadFormOptions,
         labels: { errorLabel: string; missingId: string },
     ): Promise<T> {
         const { buffer, fileName } = await loadSource(source, { maxBytes: MAX_UPLOAD_BYTES });
