@@ -22,7 +22,6 @@ import type {
 import { ValidationError } from '../errors';
 import {
     assertCreditCeiling,
-    assertExpirationDate,
     assertTimestamp,
     assertRecord,
     cleanListParams,
@@ -128,11 +127,11 @@ export function validateAssignmentSignerOptions(
         ) {
             throw new ValidationError(`${label} has invalid notification_methods`);
         }
-        if (methods.length !== 1) {
-            throw new ValidationError(`${label} allows exactly one notification method`);
+        if (methods.length > 1) {
+            throw new ValidationError(`${label} allows at most one notification method`);
         }
         const verification = signer.verification_method;
-        if (typeof verification === 'string') {
+        if (methods.length === 1 && typeof verification === 'string') {
             const allowed = ALLOWED_NOTIFICATION_METHODS[verification];
             if (allowed && !allowed.has(methods[0] as string)) {
                 throw new ValidationError(
@@ -817,10 +816,9 @@ export class AssignmentResource extends BaseResource {
      * Estimate the cost (in credits/documents) of creating the assignment
      * (`POST /documents/{documentId}/assignments/estimate-cost`).
      *
-     * Unlike {@link AssignmentResource.create}, estimate signer entries contain
-     * only `verification_method` / `notification_methods` (or `{}` for the
-     * default Email channel). {@link buildAssignmentEstimatePayload} projects
-     * exactly the fields permitted by the estimate schema.
+     * Estimate signers need no IDs. Use `{}` for email, or set
+     * `verification_method` and `notification_methods`. Optional `step` and
+     * `sign_as` are validated as on creation and do not change the price.
      * `DigitalCertificate` remains subject to the feature and identity
      * requirements. It is valid only with `method: 'virtual'`; the SDK refuses
      * to quote a certificate/`collect` request because that assignment cannot
@@ -911,7 +909,8 @@ export class AssignmentResource extends BaseResource {
      *
      * Sends `{ expires_at }` verbatim; the key itself is required by the
      * contract. Use an ISO-8601 date, a date-time with or without an offset,
-     * or `null` to remove the expiration. Date-only values end at 23:59 UTC;
+     * or Unix seconds. Null, zero or empty text clears the deadline.
+     * Date-only values end at 23:59 UTC;
      * date-times without offsets are UTC. `null` is intentionally not stripped
      * from the body.
      *
@@ -925,7 +924,7 @@ export class AssignmentResource extends BaseResource {
      * @param documentId - The document the assignment belongs to.
      * @param assignmentId - The assignment to update.
      * @param expiresAt - New expiry as an ISO-8601 date or date-time string,
-     * or `null` to remove the expiration.
+     * Unix seconds, or `null`, zero or empty text to remove the expiration.
      * @returns The updated {@link IAssignment} — the same full shape
      * {@link AssignmentResource.create} returns (`signers`, `items`, `summary`,
      * `signing_urls`), with `expires_at` reflecting the new value:
@@ -956,7 +955,7 @@ export class AssignmentResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If `documentId` or `assignmentId` is missing.
-     * @throws {ApiError} `400`/`404` if the assignment cannot be updated.
+     * @throws {ApiError} `400`/`404` if the assignment cannot be updated. After a `503`, read the document before retrying because the deadline may already be saved.
      *
      * @example
      * ```ts
@@ -969,11 +968,11 @@ export class AssignmentResource extends BaseResource {
     async resetExpiration(
         documentId: string,
         assignmentId: string,
-        expiresAt: string | null,
+        expiresAt: string | number | null,
     ): Promise<IAssignment> {
         const docId = this.requireId(documentId, 'Document ID');
         const asgId = this.requireId(assignmentId, 'Assignment ID');
-        if (expiresAt !== null) assertExpirationDate(expiresAt, 'expiresAt');
+        if (expiresAt !== null && expiresAt !== '') assertTimestamp(expiresAt, 'expiresAt');
         // `null` is meaningful here ("no expiration"), so don't strip it.
         return this.call('Failed to update assignment expiration', () =>
             this.http.put(

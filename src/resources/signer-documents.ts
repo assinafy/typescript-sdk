@@ -1231,7 +1231,7 @@ export class SignerDocumentsResource extends BaseResource {
     }
 
     /**
-     * Download the certified copy from a sent link (`GET /signers/downloads/{token}`).
+     * Download a sent copy (`GET /signers/downloads/{token}` or `GET /signers/downloads/{token}/pades`).
      *
      * The token is the last path segment of the link in the completion and
      * re-send messages; it is a credential. Links last 7 days (completion) or
@@ -1320,8 +1320,9 @@ export class SignerDocumentsResource extends BaseResource {
      * @param assignmentId - The assignment within that document.
      * @param signerAccessCode - The signer's access code, from their signing link.
      * @param entries - Array of {@link ISignFieldEntry} (`itemId`, `fieldId`,
-     *   `pageId`, `value`) — the body sent to the API; `[]` for a virtual
-     *   assignment, whose body the API ignores.
+     *   `pageId`, optional `value`). Send a boolean for checkboxes, the exact label for
+     *   a choice and text or a finite number for numeric fields. Null or omission
+     *   leaves an optional item empty. Use `[]` for a virtual assignment.
      * @returns The assignment as the signer reads it in their document list:
      *   no `signing_urls`, only this signer's `items`, and the other parties'
      *   contact details and ID number `null`. The SDK keeps it as a
@@ -1415,18 +1416,19 @@ export class SignerDocumentsResource extends BaseResource {
                     || !entry.fieldId.trim()
                     || typeof entry.pageId !== 'string'
                     || !entry.pageId.trim()
-                    || typeof entry.value !== 'string',
+                    || (entry.value != null && typeof entry.value !== 'string'
+                        && typeof entry.value !== 'boolean' && !Number.isFinite(entry.value)),
             )
         ) {
             throw new ValidationError(
-                'entries must be an array of itemId, fieldId, pageId, and string value',
+                'entries must be an array of itemId, fieldId, pageId, and an optional text, boolean, finite number or null value',
             );
         }
         const body = entries.map((entry) => ({
             itemId: entry.itemId,
             fieldId: entry.fieldId,
             pageId: entry.pageId,
-            value: entry.value,
+            ...(entry.value === undefined ? {} : { value: entry.value }),
         }));
         return this.call<Record<string, unknown>>('Failed to sign document', () =>
             this.http.post(

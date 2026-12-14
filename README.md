@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs), com suporte
 a Node.js e Bun, tipos completos e builds ESM/CJS.
 
-O SDK mapeia as 162 operações do OpenAPI publicado (157 com métodos; a troca da sessão incorporada
+O SDK mapeia as 163 operações do OpenAPI publicado (158 com métodos; a troca da sessão incorporada
 e quatro rotas de login/senha pertencem ao app da Assinafy), além das
 extensões de compatibilidade mantidas
 pela API. A referência completa, com payloads, respostas, erros e exemplos de cada recurso, está no
@@ -27,11 +27,12 @@ bun add @assinafy/sdk
 ## Início rápido
 
 ```ts
-import { AssinafyClient } from '@assinafy/sdk';
+import { AssinafyClient, type WebhookHeaders } from '@assinafy/sdk';
 
 const client = new AssinafyClient({
   apiKey: process.env.ASSINAFY_API_KEY!,
   accountId: process.env.ASSINAFY_ACCOUNT_ID!,
+  webhookSecret: process.env.ASSINAFY_WEBHOOK_SECRET!,
 });
 
 const resultado = await client.uploadAndRequestSignatures({
@@ -43,11 +44,30 @@ const resultado = await client.uploadAndRequestSignatures({
     },
   ],
   message: 'Por favor, assine este contrato',
-  reminder: 'weekly',
 });
 
-console.log(resultado.document.id, resultado.assignment.id);
+// Guarde esses IDs no servidor. Execute o handler quando o webhook chegar.
+const documentId = resultado.document.id;
+const assignmentId = resultado.assignment.id;
+
+async function baixarAssinado(rawBody: Buffer, headers: WebhookHeaders) {
+  const verifier = client.webhookVerifier;
+  if (!verifier.verifySignature(rawBody, headers)) throw new Error('Assinatura inválida');
+  const event = verifier.extractEvent(rawBody);
+  if (event?.event !== 'document_ready' || event.object?.['id'] !== documentId) return;
+  const documento = await client.documents.details(documentId);
+  if (documento.status !== 'certificated') return;
+  return client.documents.download(documentId);
+}
 ```
+
+Ative a assinatura do webhook `document_ready` e guarde o segredo do endpoint no servidor.
+Passe o corpo bruto e os cabeçalhos para `baixarAssinado`. Evite processar entregas repetidas pelo
+`webhook-id` e salve o PDF devolvido como `Buffer` junto aos IDs da solicitação.
+
+Se precisar excluir apenas um rascunho sem solicitação, use
+`client.documents.delete(documentId, { unassigned_only: true })`. Uma solicitação existente gera
+`409 DocumentAssigned` e permanece ativa.
 
 O helper envia o PDF, cria ou reaproveita os signatários e solicita as assinaturas. Para controlar
 cada etapa separadamente, siga o [fluxo completo do documento](docs/README.md#ciclo-de-vida-do-documento).
@@ -124,7 +144,7 @@ signatário no navegador. Consulte os [ramos de assinatura](docs/README.md#ramos
 | `client.scheduledSends` | Assignments e envelopes agendados |
 | `client.teams` | Times, membros, arquivamento de documentos e envelopes e alcance das credenciais |
 | `client.contracts` | Termos, famílias, renovação e encerramento de contratos |
-| `client.templates`, `client.tags`, `client.fields` | Conteúdo reutilizável e campos |
+| `client.templates`, `client.tags`, `client.fields` | Conteúdo reutilizável, caixas de seleção e campos de escolha única |
 | `client.workspaces`, `client.users` | Workspace, identidade da conta, tema, uso do plano, política de notificações e preferências |
 | `client.oauth` | Autorização OAuth 2.1, tokens e dados do usuário |
 | `client.webhooks`, `client.webhookVerifier` | Endpoints, entregas e autenticação de eventos |

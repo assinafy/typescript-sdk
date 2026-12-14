@@ -168,6 +168,7 @@ export class WorkspaceResource extends BaseResource {
      *     "VerificationIdDocumentFaceMatchBasic": true,
      *     "WhatsappNotification": true,
      *     "VerificationBypass": false,
+     *     "Teams": true,
      *     "Embed": true
      *   },
      *   "created_at": "2026-05-12T18:05:11Z"

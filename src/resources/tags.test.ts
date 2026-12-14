@@ -30,10 +30,12 @@ describe('TagResource', () => {
         } as unknown as AxiosInstance;
         await new TagResource(ax, 'acc').list({
             search: 'contract',
+            expand: ['in_use', 'documents_count'],
             internal_secret: 'do-not-send',
         } as never);
         expect(url).toBe('/accounts/acc/tags');
-        expect(params).toEqual({ search: 'contract' });
+        expect(params).toEqual({ search: 'contract', expand: 'in_use,documents_count' });
+        await expect(tags.list({ expand: ['unknown' as never] })).rejects.toBeInstanceOf(ValidationError);
     });
 
     test('list forwards page and per-page and keeps the array return', async () => {

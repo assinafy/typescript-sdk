@@ -626,6 +626,24 @@ describe('SignerDocumentsResource — signer-access-code query auth', () => {
         expect(result).toEqual({ signed: true });
     });
 
+    test('sign preserves checkbox, numeric, choice and empty values', async () => {
+        const { http, calls } = mockHttp();
+        const resource = new SignerDocumentsResource(http);
+        const item = { itemId: 'i1', fieldId: 'f1', pageId: 'p1' };
+        const entries = [item, ...[true, false, 0, 'Monthly', null].map((value, i) => ({
+            ...item, itemId: 'item-' + i, value,
+        }))];
+        await resource.sign('doc', 'asg', 'code', entries);
+        expect(calls[0]?.url).toBe('/documents/doc/assignments/asg');
+        expect(paramsOf(calls[0])).toEqual({ 'signer-access-code': 'code' });
+        expect(calls[0]?.body).toStrictEqual(entries);
+        for (const value of [NaN, Infinity, {}, []]) {
+            await expect(resource.sign('doc', 'asg', 'code', [{ ...item, value: value as never }]))
+                .rejects.toBeInstanceOf(ValidationError);
+        }
+        expect(calls).toHaveLength(1);
+    });
+
     test('bulk and field signing reject malformed entries before requesting', async () => {
         const { http, calls } = mockHttp();
         const resource = new SignerDocumentsResource(http);

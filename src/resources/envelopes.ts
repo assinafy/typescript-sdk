@@ -56,7 +56,7 @@ export class EnvelopeResource extends BaseResource {
      * @param params.page - One-based page number.
      * @param params.per-page - Page size: 20 by default, at most 50.
      * @param accountId - Override the client's default account ID.
-     * @returns Envelopes and pagination metadata:
+     * @returns Envelopes and pagination metadata. Read-only members receive no `signing_urls`.
      * ```jsonc
      * {
      *   "data": [{
@@ -121,7 +121,7 @@ export class EnvelopeResource extends BaseResource {
      * @param accountId - Override the client's default account ID.
      * @returns The envelope: its documents in order (`position`), each with its
      * status and signers, the per-status `counts` and one `signing_urls` entry
-     * per signer. Same shape as each item of {@link EnvelopeResource.list}.
+     * per signer unless the member is read-only. Same shape as each item of {@link EnvelopeResource.list}.
      * @throws {ValidationError} If an ID is missing or invalid.
      * @throws {ApiError} `403` for a token without `documents:read`, `404` for an
      * unknown envelope.
@@ -640,8 +640,10 @@ function buildEnvelopeDocument(document: unknown, label: string): Record<string,
     if (method === 'collect' && !entries?.length) {
         throw new ValidationError(`${label}.entries is required for collect documents`);
     }
-    if (input.expires_at !== undefined && input.expires_at !== null) {
-        assertTimestamp(input.expires_at, `${label}.expires_at`);
+    if (input.expires_at != null && input.expires_at !== '') {
+        // Envelope deadlines also accept fractional seconds, truncated by the API.
+        const seconds = typeof input.expires_at === 'number' ? Math.floor(input.expires_at) : input.expires_at;
+        assertTimestamp(seconds, `${label}.expires_at`);
     }
 
     const projected: Record<string, unknown> = {

@@ -669,7 +669,6 @@ function installCredentialOriginGuard(http: AxiosInstance, baseURL: string): voi
 }
 
 const SOCKET_OVERRIDES = ['socketPath', 'transport', 'lookup'] as const;
-const RETRYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'DELETE']);
 
 /**
  * Retry HTTP 429 (Too Many Requests) responses a bounded number of times,
@@ -711,23 +710,21 @@ function installRateLimitRetry(http: AxiosInstance, maxRetries: number, logger: 
 
 function isRetryableRequest(config: InternalAxiosRequestConfig): boolean {
     const method = (config.method ?? 'GET').toUpperCase();
-    if (method === 'GET' && isSignerViewRequest(config.url)) return false;
+    if (method === 'GET') {
+        if (!config.url) return false;
+        try {
+            const path = new URL(config.url, 'https://sdk.invalid').pathname.replace(/\/+$/u, '');
+            return path !== '/sign' && path !== '/v1/sign';
+        } catch {
+            // An unparseable URL cannot be ruled out as a signer view.
+            return false;
+        }
+    }
     // Only POST routes deduplicate an Idempotency-Key (envelope and template
     // document creation); PUT and PATCH change credentials, legal state and
     // notifications, so a key never opts them in.
     if (method === 'POST') {
         return Boolean(readHeader(config.headers as unknown as Record<string, unknown>, 'idempotency-key')?.trim());
     }
-    return RETRYABLE_METHODS.has(method);
+    return method === 'HEAD' || method === 'OPTIONS' || method === 'DELETE';
 }
-
-function isSignerViewRequest(url: string | undefined): boolean {
-    if (!url) return false;
-    try {
-        const path = new URL(url, 'https://sdk.invalid').pathname.replace(/\/+$/u, '');
-        return path === '/sign' || path === '/v1/sign';
-    } catch {
-        return false;
-    }
-}
-

@@ -51,8 +51,10 @@ export class FieldsResource extends BaseResource {
      * Request body (`application/json`):
      * ```jsonc
      * {
-     *   "type": "text",
-     *   "name": "Reference",
+     *   "type": "choice",
+     *   "name": "Plan",
+     *   "choices": ["Monthly", "Yearly"],
+     *   "display": "radio",
      *   "regex": null,
      *   "is_required": true,
      *   "is_active": true
@@ -62,16 +64,20 @@ export class FieldsResource extends BaseResource {
      * @param payload - The field to create. `type` and `name` are required;
      *   `type` must be one of the platform field types (see
      *   {@link FieldsResource.listTypes}); `regex` may be a string or `null`.
-     *   `is_required` and the compatibility extension `is_active` default to
-     *   `true` when omitted.
+     *   `is_required` and `is_active` default to true. A required checkbox must be ticked.
+     * @param payload.choices - Required for `choice`. Use 2–20 distinct Windows-1252 labels of 1–100
+     * characters without outer spaces, control characters, angle brackets or HTML entities.
+     * @param payload.display - `radio` or `menu` (default, also for null).
      * @param accountId - Override the client's default account ID.
      * @returns The created field definition. Response shape:
      * ```jsonc
      * {
      *   "resource": "field_definition",
      *   "id": "1000000000000000000000000013",
-     *   "name": "Employee CPF",
-     *   "type": "cpf",
+     *   "name": "Plan",
+     *   "type": "choice",
+     *   "choices": ["Monthly", "Yearly"],
+     *   "display": "radio",
      *   "regex": null,
      *   "is_pre_defined": false,
      *   "is_active": true,
@@ -81,29 +87,26 @@ export class FieldsResource extends BaseResource {
      *   "is_visible": true
      * }
      * ```
-     * @throws {ValidationError} If `type` or `name` is missing, or no account
-     * ID is available.
+     * @throws {ValidationError} For missing name, type, account ID, required choices
+     * or malformed field options.
      * @throws {ApiError} If the API rejects the request (e.g. `400` invalid type).
      *
      * @example
      * ```ts
      * const field = await client.fields.create({
-     *   name: 'Employee CPF',
-     *   type: 'cpf',
+     *   name: 'Plan', type: 'choice', choices: ['Monthly', 'Yearly'], display: 'radio',
      *   is_required: true,
      * });
      * ```
      */
     async create(payload: ICreateFieldPayload, accountId?: string): Promise<IFieldDefinition> {
-        assertRecord(payload, 'field payload');
-        assertNonEmptyString(payload.type, 'field type');
-        assertNonEmptyString(payload.name, 'field name');
-        validateFieldPayload(payload);
+        const body = fieldBody(payload);
+        assertNonEmptyString(body.type, 'field type');
+        assertNonEmptyString(body.name, 'field name');
+        if (body.type === 'choice' && !body.choices) {
+            throw new ValidationError('A choice field requires choices');
+        }
         const id = this.accountId(accountId);
-        const body: ICreateFieldPayload = { type: payload.type, name: payload.name };
-        if (payload.regex !== undefined) body.regex = payload.regex;
-        if (payload.is_required !== undefined) body.is_required = payload.is_required;
-        if (payload.is_active !== undefined) body.is_active = payload.is_active;
         return this.call('Failed to create field definition', () =>
             this.http.post(`/accounts/${this.pathSegment(id, 'Account ID')}/fields`, body),
         );
@@ -174,8 +177,10 @@ export class FieldsResource extends BaseResource {
      * {
      *   "resource": "field_definition",
      *   "id": "1000000000000000000000000013",
-     *   "name": "Employee CPF",
-     *   "type": "cpf",
+     *   "name": "Plan",
+     *   "type": "choice",
+     *   "choices": ["Monthly", "Yearly"],
+     *   "display": "radio",
      *   "regex": null,
      *   "is_pre_defined": false,
      *   "is_active": true,
@@ -210,17 +215,17 @@ export class FieldsResource extends BaseResource {
      * Request body (`application/json`):
      * ```jsonc
      * {
-     *   "name": "Customer reference",
+     *   "name": "Employee CPF (renamed)",
      *   "regex": null,
      *   "is_active": true
      * }
      * ```
      *
      * @param fieldId - The field definition to update.
-     * @param payload - Fields are `name`, nullable `regex`, and `is_active`;
-     * `type` and `is_required` are compatibility extensions. A pre-defined
-     * field (`is_pre_defined: true`) takes only `is_active`; the API silently
-     * drops its other keys.
+     * @param payload - Any subset of the creation fields. Pre-defined fields take only `is_active`.
+     * @param payload.choices - Replacement labels as in {@link FieldsResource.create}.
+     * Existing assignments retain the choices offered when sent.
+     * @param payload.display - `radio`, `menu` or null to reset to a menu.
      * @param accountId - Override the client's default account ID.
      * @returns The updated field definition. Response shape:
      * ```jsonc
@@ -248,7 +253,7 @@ export class FieldsResource extends BaseResource {
      * ```ts
      * await client.fields.update('1000000000000000000000000013', {
      *   name: 'Employee CPF (renamed)',
-     *   is_active: false,
+     *   is_active: true,
      * });
      * ```
      */
@@ -257,18 +262,9 @@ export class FieldsResource extends BaseResource {
         payload: IUpdateFieldPayload,
         accountId?: string,
     ): Promise<IFieldDefinition> {
-        assertRecord(payload, 'field payload');
-        if (payload.type !== undefined) assertNonEmptyString(payload.type, 'field type');
-        if (payload.name !== undefined) assertNonEmptyString(payload.name, 'field name');
-        validateFieldPayload(payload);
+        const body = fieldBody(payload);
         const id = this.accountId(accountId);
         const fid = this.requireId(fieldId, 'Field ID');
-        const body: IUpdateFieldPayload = {};
-        if (payload.type !== undefined) body.type = payload.type;
-        if (payload.name !== undefined) body.name = payload.name;
-        if (payload.regex !== undefined) body.regex = payload.regex;
-        if (payload.is_required !== undefined) body.is_required = payload.is_required;
-        if (payload.is_active !== undefined) body.is_active = payload.is_active;
         return this.call('Failed to update field definition', () =>
             this.http.put(
                 `/accounts/${this.pathSegment(id, 'Account ID')}/fields/${this.pathSegment(fid, 'Field ID')}`,
@@ -487,19 +483,49 @@ export class FieldsResource extends BaseResource {
     }
 }
 
-function validateFieldPayload(payload: ICreateFieldPayload | IUpdateFieldPayload): void {
-    if (
-        payload.regex !== undefined
-        && payload.regex !== null
-        && typeof payload.regex !== 'string'
-    ) {
-        throw new ValidationError('regex must be a string or null');
+function fieldBody(payload: IUpdateFieldPayload): IUpdateFieldPayload {
+    assertRecord(payload, 'field payload');
+    const { type, name, regex, choices, display } = payload;
+    const body: IUpdateFieldPayload = {};
+    if (type !== undefined) {
+        assertNonEmptyString(type, 'field type');
+        body.type = type;
+    }
+    if (name !== undefined) {
+        assertNonEmptyString(name, 'field name');
+        body.name = name;
+    }
+    if (regex !== undefined) {
+        if (regex !== null && typeof regex !== 'string') throw new ValidationError('regex must be a string or null');
+        body.regex = regex;
+    }
+    if (choices !== undefined) {
+        if (!Array.isArray(choices) || choices.length < 2 || choices.length > 20
+            || new Set(choices).size !== choices.length) {
+            throw new ValidationError('choices must contain 2 to 20 distinct labels');
+        }
+        // The API checks HTML entities and certificate encoding.
+        for (const label of choices) {
+            if (typeof label !== 'string' || !label || label !== label.trim()
+                || [...label].length > 100 || /[\p{Cc}<>]/u.test(label)) {
+                throw new ValidationError('Each choice must be plain text of 1 to 100 characters without outer spaces');
+            }
+        }
+        body.choices = choices;
+    }
+    if (display !== undefined) {
+        if (display !== null && display !== 'menu' && display !== 'radio') {
+            throw new ValidationError('display must be menu, radio or null');
+        }
+        body.display = display;
     }
     for (const key of ['is_required', 'is_active'] as const) {
-        if (payload[key] !== undefined && typeof payload[key] !== 'boolean') {
-            throw new ValidationError(`${key} must be a boolean`);
-        }
+        const value = payload[key];
+        if (value === undefined) continue;
+        if (typeof value !== 'boolean') throw new ValidationError(`${key} must be a boolean`);
+        body[key] = value;
     }
+    return body;
 }
 
 function validateSignerAccessCode(value: unknown): void {

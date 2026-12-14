@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = 'd202a1822b5f9855d42a22a91c5b27013bb4604a252f0c8104055bbf792e7dd5';
+const EXPECTED_CONTRACT_FINGERPRINT = 'f7a95bb70b014a64f6ae6559124cc3923f1c7566dd05f03b75cf4c8b38767d52';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -69,7 +69,7 @@ function at(value: unknown, ...segments: Array<string | number>): unknown {
     return current;
 }
 
-function sameMembers(value: unknown, expected: readonly string[]): boolean {
+function sameMembers(value: unknown, expected: readonly (string | null)[]): boolean {
     return Array.isArray(value)
         && value.length === expected.length
         && expected.every((item) => value.includes(item));
@@ -151,6 +151,40 @@ function validateProductionStructure(spec: OpenApiDocument): number {
     requireValue(
         at(spec, 'components', 'parameters', 'PerPage', 'schema', 'maximum') === 50,
         'list page size must be capped at 50 (MAX_LIST_PAGE_SIZE)',
+    );
+
+    requireValue(
+        at(parameter(spec, '/v1/documents/{documentId}', 'delete', 'unassigned_only'), 'schema', 'type') === 'boolean',
+        'document deletion must support the unassigned_only guard',
+    );
+    const pades = at(spec, 'paths', '/v1/signers/downloads/{token}/pades', 'get');
+    requireValue(
+        sameMembers(at(pades, 'security'), [])
+            && at(pades, 'responses', '200', 'content', 'application/pdf', 'schema', 'format') === 'binary'
+            && isRecord(at(pades, 'responses', '302')) && isRecord(at(pades, 'responses', '404')),
+        'sent PAdES links must return a PDF, expired-link redirect or missing-artifact error',
+    );
+    const fields = '/v1/accounts/{accountId}/fields';
+    for (const body of [requestSchema(spec, fields, 'post'), requestSchema(spec, fields + '/{fieldId}', 'put')]) {
+        requireValue(
+            at(body, 'properties', 'choices', 'items', 'type') === 'string'
+                && sameMembers(at(body, 'properties', 'display', 'enum'), ['menu', 'radio', null]),
+            'choice fields must accept labels and a nullable layout',
+        );
+    }
+    const signItem = at(requestSchema(spec, '/v1/documents/{documentId}/assignments/{assignmentId}', 'post'), 'items');
+    const variants = at(signItem, 'properties', 'value', 'oneOf');
+    requireValue(
+        sameMembers(at(signItem, 'required'), ['itemId', 'fieldId', 'pageId'])
+            && Array.isArray(variants)
+            && sameMembers(variants.flatMap((variant) => at(variant, 'type')), ['string', 'null', 'number', 'boolean']),
+        'collect signing must accept optional text, numeric, boolean or null values',
+    );
+    const scheduledAuth = at(spec, 'paths', '/v1/accounts/{accountId}/scheduled-sends', 'get', 'security');
+    requireValue(
+        Array.isArray(scheduledAuth)
+            && scheduledAuth.some((entry) => sameMembers(at(entry, 'oauth2'), ['documents:read', 'documents:write'])),
+        'listing scheduled sends requires both document scopes',
     );
 
     const documentArtifacts = at(
@@ -589,7 +623,7 @@ function validateTeamsAndIdentity(
 
     requireValue(
         sameMembers(keysOf(at(schemaOf(spec, 'Team'), 'properties')),
-            ['id', 'name', 'visibility', 'member_ids', 'created_at', 'updated_at'])
+            ['resource', 'id', 'name', 'visibility', 'member_ids', 'created_at', 'updated_at'])
             && sameMembers(at(schemaOf(spec, 'Team'), 'properties', 'visibility', 'enum'), ['team', 'sender'])
             && sameMembers(keysOf(at(schemaOf(spec, 'TeamCredentialReach'), 'properties')), ['user_id', 'api_key', 'oauth_grants'])
             && sameMembers(at(requestSchema(spec, teams, 'post'), 'required'), ['name'])
@@ -615,7 +649,7 @@ function validateTeamsAndIdentity(
     );
     requireValue(
         sameMembers(keysOf(at(schemaOf(spec, 'AccountIdentity'), 'properties')), [
-            'id', 'name', 'taxpayer_id', 'phone_number', 'email', 'municipal_inscription',
+            'resource', 'id', 'name', 'taxpayer_id', 'phone_number', 'email', 'municipal_inscription',
             'state_inscription', 'company', 'address', 'created_at', 'updated_at',
         ])
             && sameMembers(keysOf(at(requestSchema(spec, '/v1/accounts/{accountId}/customer', 'put'), 'properties')), [
@@ -744,7 +778,7 @@ function validateSigningSurfaces(
     requireValue(
         sameMembers(at(schemaOf(spec, 'Account'), 'properties', 'signing_features', 'required'), [
             'DigitalCertificate', 'VerificationIdDocumentFaceMatchBasic', 'WhatsappNotification',
-            'Embed',
+            'Embed', 'Teams',
         ])
             && at(parameter(spec, '/v1/accounts/{accountId}', 'get', 'expand'), 'in') === 'query',
         'account signing features changed',

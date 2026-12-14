@@ -5,7 +5,7 @@
 Official TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs), with Node.js
 and Bun support, complete types, and ESM/CJS builds.
 
-The SDK maps all 162 operations in the published OpenAPI document (157 with methods; the embed
+The SDK maps all 163 operations in the published OpenAPI document (158 with methods; the embed
 session exchange and four login/password routes belong to the Assinafy app), plus compatibility extensions
 maintained by the API. The complete reference, including payloads, responses, errors, and examples
 for every resource, is in the **[English manual](docs/README.en.md)**.
@@ -26,11 +26,12 @@ bun add @assinafy/sdk
 ## Quick start
 
 ```ts
-import { AssinafyClient } from '@assinafy/sdk';
+import { AssinafyClient, type WebhookHeaders } from '@assinafy/sdk';
 
 const client = new AssinafyClient({
   apiKey: process.env.ASSINAFY_API_KEY!,
   accountId: process.env.ASSINAFY_ACCOUNT_ID!,
+  webhookSecret: process.env.ASSINAFY_WEBHOOK_SECRET!,
 });
 
 const result = await client.uploadAndRequestSignatures({
@@ -42,11 +43,29 @@ const result = await client.uploadAndRequestSignatures({
     },
   ],
   message: 'Please sign this contract',
-  reminder: 'weekly',
 });
 
-console.log(result.document.id, result.assignment.id);
+// Store these IDs server-side. Run the handler when the webhook arrives.
+const documentId = result.document.id;
+const assignmentId = result.assignment.id;
+
+async function downloadSigned(rawBody: Buffer, headers: WebhookHeaders) {
+  const verifier = client.webhookVerifier;
+  if (!verifier.verifySignature(rawBody, headers)) throw new Error('Invalid signature');
+  const event = verifier.extractEvent(rawBody);
+  if (event?.event !== 'document_ready' || event.object?.['id'] !== documentId) return;
+  const document = await client.documents.details(documentId);
+  if (document.status !== 'certificated') return;
+  return client.documents.download(documentId);
+}
 ```
+
+Enable signed deliveries for `document_ready` and store the endpoint secret on the server.
+Pass the raw body and headers to `downloadSigned`. Deduplicate deliveries by `webhook-id`
+and save the returned PDF `Buffer` with the request IDs.
+
+To delete only an unassigned draft, use `client.documents.delete(documentId, { unassigned_only: true })`.
+An existing assignment stays active and the API returns `409 DocumentAssigned`.
 
 The helper uploads the PDF, creates or reuses the signers, and requests their signatures. To
 control each step independently, follow the [complete document flow](docs/README.en.md#document-lifecycle).

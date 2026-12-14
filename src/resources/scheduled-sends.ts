@@ -12,8 +12,9 @@ import { buildAssignmentPayload } from './assignments';
 import { buildEnvelopePayload } from './envelopes';
 
 /**
- * Deferred assignment/envelope requests. All routes,
- * including listing, need `documents:write` for OAuth applications. Requests
+ * Deferred assignment/envelope requests. OAuth requires `documents:write`
+ * throughout and also `documents:read` for listing. Creating a schedule needs
+ * an active paid plan or contract. Existing schedules survive plan changes. Requests
  * are checked when scheduled, and checked and charged again when sent. The
  * server checks due sends every five minutes. No mutation is automatically
  * retried and no Idempotency-Key is supported.
@@ -126,7 +127,7 @@ export class ScheduledSendResource extends BaseResource {
     /**
      * List scheduled sends (`GET /accounts/{accountId}/scheduled-sends`).
      *
-     * Newest first, in every state. Requires `documents:write`, because failure
+     * Newest first, in every state. Requires `documents:read` and `documents:write`, because failure
      * reasons can expose balance and workspace membership information.
      * @param params - Optional document filter and pagination.
      * @param params.document_id - Return only sends containing this document.
@@ -206,7 +207,8 @@ export class ScheduledSendResource extends BaseResource {
      * `409` if no longer pending or `CreditCeilingExceeded`; `429`
      * (`FreePlanEmailLimit`) when the free plan's daily signer e-mail limit has
      * no room for the invitations now: `Retry-After` gives the seconds until it
-     * has (often hours), and nothing is charged.
+     * has (often hours), and nothing is charged. A `503` while checking the
+     * limit leaves the send pending and uncharged.
      * @example
      * ```ts
      * const sent = await client.scheduledSends.sendNow(scheduled.id);

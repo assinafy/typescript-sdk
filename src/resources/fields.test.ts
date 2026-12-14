@@ -72,6 +72,31 @@ describe('FieldsResource', () => {
         expect(calls[0]).toEqual({ method: 'POST', url: '/accounts/acc/fields', body: { type: 'text', name: 'My Field' }, config: undefined });
     });
 
+    test('sends choice labels, radio layout and an explicit menu reset', async () => {
+        const { http, calls } = mockHttp();
+        const fields = new FieldsResource(http, 'acc');
+        const field = { type: 'choice', name: 'Plan', choices: ['Monthly', 'Yearly'], display: 'radio' as const };
+        await fields.create(field);
+        const update = { choices: ['Quarterly', 'Yearly'], display: null, is_required: false };
+        await fields.update('f1', update);
+        expect(calls).toEqual([
+            { method: 'POST', url: '/accounts/acc/fields', body: field, config: undefined },
+            { method: 'PUT', url: '/accounts/acc/fields/f1', body: update },
+        ]);
+    });
+
+    test('rejects malformed choices before dispatch', async () => {
+        const { http, calls } = mockHttp();
+        const fields = new FieldsResource(http, 'acc');
+        await expect(fields.create({ name: 'Plan', type: 'choice' })).rejects.toBeInstanceOf(ValidationError);
+        for (const choices of [null, 'one', ['a'], ['a', 'a'], ['a', 2], ['a', ' b'], ['a', 'b\nc'],
+            ['a', 'b'.repeat(101)], Array.from({ length: 21 }, (_, i) => String(i))]) {
+            await expect(fields.update('f1', { choices: choices as never })).rejects.toBeInstanceOf(ValidationError);
+        }
+        await expect(fields.update('f1', { display: 'list' as never })).rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toHaveLength(0);
+    });
+
     test('list propagates include_inactive / include_standard params', async () => {
         const { http, calls } = mockHttp();
         const fields = new FieldsResource(http, 'acc');
@@ -140,13 +165,14 @@ describe('FieldsResource', () => {
         const fields = new FieldsResource(http, 'acc');
         await fields.update('f1', {
             name: 'Updated',
+            regex: null,
             is_active: false,
             internal_secret: 'do-not-send',
         } as never);
         expect(calls[0]).toEqual({
             method: 'PUT',
             url: '/accounts/acc/fields/f1',
-            body: { name: 'Updated', is_active: false },
+            body: { name: 'Updated', regex: null, is_active: false },
         });
     });
 

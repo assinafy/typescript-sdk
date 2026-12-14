@@ -350,6 +350,7 @@ export function assertExpirationDate(value: unknown, label: string): asserts val
  * (`send_at`, scheduled and envelope-document `expires_at`).
  */
 export function assertTimestamp(value: unknown, label: string): void {
+    if (typeof value === 'string' && /^\d+$/u.test(value)) value = Number(value);
     if (typeof value === 'number') {
         if (!Number.isSafeInteger(value) || value < 0) {
             throw new ValidationError(`${label} must be a non-negative Unix time in seconds`);

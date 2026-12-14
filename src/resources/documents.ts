@@ -32,7 +32,7 @@ import { ApiError, ValidationError } from '../errors';
 import {
     assertCreditCeiling,
     assertDocumentArtifactName,
-    assertExpirationDate,
+    assertTimestamp,
     assertNonEmptyString,
     assertRecord,
     cleanListParams,
@@ -809,21 +809,29 @@ export class DocumentResource extends BaseResource {
      * cannot be deleted on its own: cancel the envelope.
      *
      * @param documentId - The document to delete.
-     * @returns Nothing; resolves when the document is deleted.
-     * @throws {ValidationError} If `documentId` is missing.
+     * @param options - Optional deletion guard.
+     * @param options.unassigned_only - Set true to refuse deletion if an assignment exists.
+     * A pending scheduled send does not count as an assignment. Cancel it separately first.
+     * @returns Nothing. The SDK discards the acknowledgement (`data: []`).
+     * @throws {ValidationError} If the ID is missing or the guard is not a boolean.
      * @throws {ApiError} `400` if the document is not in a deletable status;
      * `403` when a role or OAuth scope refuses it; `404` if it does not exist;
-     * `409` (`EnvelopeOpen`) while its envelope has an open document.
+     * `409` for `EnvelopeOpen` or `DocumentAssigned` when the guard prevents deletion.
      *
      * @example
      * ```ts
-     * await client.documents.delete('doc-1');
+     * await client.documents.delete('doc-1', { unassigned_only: true });
      * ```
      */
-    async delete(documentId: string): Promise<void> {
-        const id = this.requireId(documentId, 'Document ID');
+    async delete(documentId: string, options: { unassigned_only?: boolean } = {}): Promise<void> {
+        assertRecord(options, 'document delete options');
+        const { unassigned_only } = options;
+        if (unassigned_only !== undefined && typeof unassigned_only !== 'boolean') {
+            throw new ValidationError('unassigned_only must be a boolean');
+        }
+        const config = unassigned_only === undefined ? undefined : { params: { unassigned_only } };
         return this.callVoid('Failed to delete document', () =>
-            this.http.delete(`/documents/${this.pathSegment(id, 'Document ID')}`),
+            this.http.delete(`/documents/${this.pathSegment(documentId, 'Document ID')}`, config),
         );
     }
 
@@ -1138,7 +1146,7 @@ export class DocumentResource extends BaseResource {
      * @param options.message - Signing invitation message.
      * @param options.expires_at - ISO-8601 deadline: date-only (ends at 23:59
      * UTC), date-time without an offset (treated as UTC), or an offset-aware
-     * date-time.
+     * date-time. Unix seconds are also accepted. Null, zero or empty text sets no deadline.
      * @param options.editor_fields - Template editor values as `{ field_id, value }` entries.
      * @param options.tags - Tag names attached to the generated document.
      * @param options.team_id - Team to file the document under, or `null` for none.
@@ -1203,7 +1211,7 @@ export class DocumentResource extends BaseResource {
         if (options.message !== undefined && typeof options.message !== 'string') {
             throw new ValidationError('message must be a string');
         }
-        if (options.expires_at !== undefined) assertExpirationDate(options.expires_at, 'expires_at');
+        if (options.expires_at != null && options.expires_at !== '') assertTimestamp(options.expires_at, 'expires_at');
         const editorFields = options.editor_fields === undefined
             ? undefined
             : normaliseTemplateEditorFields(options.editor_fields);

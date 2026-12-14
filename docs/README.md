@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs) — plataforma
 brasileira de assinatura eletrônica de documentos.
 
-Mapeia as 162 operações do documento OpenAPI oficial (157 com métodos no SDK; a troca da sessão
+Mapeia as 163 operações do documento OpenAPI oficial (158 com métodos no SDK; a troca da sessão
 incorporada e quatro rotas de login/senha pertencem ao app da Assinafy):
 contas, aplicações OAuth 2.1,
 usuários, documentos, assignments, envelopes, assinatura incorporada, times, signatários, fluxos do lado
@@ -259,9 +259,11 @@ administração nunca são alcançáveis por um token OAuth, quaisquer que sejam
 try {
   await conectado.documents.upload({ filePath: './contrato.pdf' });
 } catch (erro) {
-  if (erro instanceof ApiError && erro.challenge?.error === 'insufficient_scope') {
-    // Reconecte pedindo erro.challenge.scope — por exemplo 'documents:write'.
+  if (erro instanceof ApiError && (erro.code === 'InsufficientScope' ||
+      erro.challenge?.error === 'insufficient_scope')) {
+    // Confira erro.challenge?.scope ou a permissão indicada em erro.message.
   }
+  throw erro;
 }
 ```
 
@@ -272,8 +274,8 @@ try {
 | Refresh token reutilizado ou expirado | `OAuthError` `invalid_grant` | A conexão inteira acabou; peça para reconectar |
 | `client_id`/segredo errado, app desativado | `OAuthError` `invalid_client` | Corrija a configuração; repetir não resolve |
 | Token expirado ou revogado | `ApiError` `401` | Renove; se falhar, peça para reconectar |
-| Falta de permissão | `ApiError` `403` com `challenge.error === 'insufficient_scope'` | Reconecte pedindo `challenge.scope` |
-| `403` sem challenge | `ApiError` `403` | Outro workspace, ou área que OAuth não alcança |
+| Falta de permissão | `ApiError` `403` com `InsufficientScope` ou challenge `insufficient_scope` | Habilite a permissão no app e reconecte com o escopo indicado no cabeçalho ou na mensagem. Apps OAuth não recebem `account:write`. |
+| Outros erros `403` | `ApiError` `403` | Outro workspace, ou área que OAuth não alcança |
 
 Refresh tokens **rotacionam**: cada renovação devolve um novo e aposenta o anterior, e reutilizar um
 token aposentado encerra a conexão inteira. Persista o novo valor antes de usar a resposta, trate um
@@ -384,7 +386,8 @@ const envelopeAgendado = await client.scheduledSends.createEnvelope({
 });
 ```
 
-Os cinco métodos, inclusive a listagem, exigem OAuth `documents:write`.
+Criar agendamentos exige plano pago ativo ou contrato. Os agendamentos existentes continuam válidos após a mudança de plano.
+Com OAuth, os cinco métodos exigem `documents:write`. A listagem exige também `documents:read`.
 `list()` retorna `{ data: IScheduledSend[], meta }`. Cancelamento e envio imediato
 retornam o mesmo objeto de estado, com `processed_at` e `assignment_id` ou
 `envelope_id` após o envio. Se o envio imediato for recusado, o agendamento
@@ -432,7 +435,7 @@ e não repita o envio em um laço.
 
 ## Cobertura de endpoints
 
-As 162 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 157 têm métodos
+As 163 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 158 têm métodos
 no SDK; a troca da sessão incorporada e quatro rotas de login/senha pertencem ao app da Assinafy.
 As rotas de dois fatores, login social e gerenciamento de chaves de API também pertencem ao app e
 não fazem parte da referência pública. A tabela abaixo
@@ -865,6 +868,9 @@ permanecem. Retorna o documento. Um documento que não está pendente responde `
 aberto responde `409` com `ApiError.code` `EnvelopeOpen` (cancele o envelope ou tire o documento
 dele); depois que todos os signatários assinaram, responde `409` `DocumentClosed`.
 `documents.delete()` executa o mesmo cancelamento antes de apagar um documento pendente.
+Para evitar o cancelamento, use `client.documents.delete(id, { unassigned_only: true })`.
+Se já houver uma solicitação, a API responde `409 DocumentAssigned`. Cancele agendamentos
+pendentes separadamente antes de excluir um rascunho.
 
 As URLs de página e de artefato embutidas nas respostas JSON continuam exigindo a mesma autenticação
 de conta das operações de download. Prefira `documents.downloadPage()` e `documents.download()`,
@@ -1081,6 +1087,7 @@ await client.assignments.estimateCost(documentId, { signers: [{}] }); // Email p
 // }
 
 await client.assignments.resetExpiration(documentId, assignmentId, '2027-06-30T00:00:00Z');
+// A criação por template e a alteração de prazo também aceitam segundos Unix.
 // A chave `expires_at` é exigida pelo contrato; envie `null` para remover a expiração.
 // Valores só com data terminam às 23:59 UTC; data/hora sem offset é UTC.
 await client.assignments.resetExpiration(documentId, assignmentId, null);
@@ -1118,7 +1125,7 @@ que faltar é inferido. Sem nenhum dos dois, ambos assumem `Email`.
 | Verificação | Como o signatário prova quem é | Notificação permitida | Custo por signatário |
 | --- | --- | --- | --- |
 | `Email` *(padrão)* | Código de uso único (OTP) por e-mail | `Email` | Gratuito |
-| `Whatsapp` | Código de uso único (OTP) por WhatsApp | `Whatsapp` | 0,45 crédito (a notificação), só em planos pagos |
+| `Whatsapp` | Código de uso único (OTP) por WhatsApp | `Whatsapp` | Custo conforme o plano, só em planos pagos |
 | `DigitalCertificate` | O signatário assina com o **próprio certificado ICP-Brasil — A1 ou A3 —** pela extensão Web PKI, gerando uma assinatura **PAdES qualificada**; exige `method: 'virtual'` | `Email` **ou** `Whatsapp` (ou `Bypass`) | Consulte a estimativa atual |
 | `IdDocumentFaceMatchBasic` | Documento de identidade, foto e prova de vida em sessão hospedada | `Email` **ou** `Whatsapp` (ou `Bypass`) | Consulte `estimateCost()` |
 | `Bypass` | Sem código: seu app já autenticou o signatário. Habilitado por conta pela Assinafy | `Email`, `Whatsapp` **ou** `Bypass` (não envia convite) | A notificação |
@@ -1126,15 +1133,16 @@ que faltar é inferido. Sem nenhum dos dois, ambos assumem `Email`.
 Confira o que o plano permite antes de oferecer um método:
 `(await client.workspaces.get(accountId, { expand: 'signing_features' })).signing_features`
 traz `DigitalCertificate`, `VerificationIdDocumentFaceMatchBasic`, `WhatsappNotification`,
-`VerificationBypass` e `Embed`; um recurso `false` responde `403` com
+`Embed`, `Teams` e, quando disponível, `VerificationBypass`; um recurso `false` responde `403` com
 `ApiError.code === 'PlanRestricted'`.
 
-Apenas um método de notificação por signatário. O SDK recusa uma combinação inválida antes da
+Cada signatário usa um método de notificação. Omita `notification_methods` ou envie `[]`
+para a API escolher o canal pela verificação. Sem os dois métodos, o padrão é e-mail. O SDK recusa uma combinação inválida antes da
 requisição; a API responderia `400`.
 
 #### Verificação e notificação por WhatsApp
 
-Disponível apenas em assinaturas pagas, a 0,45 crédito por notificação. Crie um signatário só com
+O WhatsApp exige plano pago. Consulte o custo em `assignments.estimateCost()`. Crie um signatário só com
 telefone (ou adicione telefone a um existente) e peça o canal `Whatsapp` explicitamente:
 
 ```ts
@@ -1254,6 +1262,7 @@ const envelope = await client.envelopes.create(
 );
 // IEnvelope: { id, name, message, documents: [{ id, position, name, status, artifacts,
 //   signers: [{ id, full_name, email, whatsapp_phone_number, completed, signed_at }] }],
+// Membros com acesso somente de leitura não recebem signing_urls.
 //   counts: { pending_signature: 2 }, signing_urls: [{ signer_id, url, embedded }], created_at }
 
 await client.envelopes.resendNotification(envelope.id, anaId); // um lembrete para todos os documentos
@@ -1502,16 +1511,29 @@ await client.teams.setCredentialReach(userId, { api_key: true, oauth_grants: { [
 
 ### Definições de campo
 
-Tipos de campo personalizados usados por assignments com método `collect`.
+Em `collect`, use as opções do item da solicitação. Alterar a definição só muda as opções das
+próximas solicitações. Um campo `choice` aceita de 2 a 20 textos distintos de 1 a 100 caracteres
+Windows-1252, sem espaços nas pontas, caracteres de controle, sinais de menor ou maior ou
+entidades HTML. Use `menu` (padrão) ou `radio`. Envie `display: null` para voltar ao menu.
+
+```ts
+const plano = await client.fields.create({
+  name: 'Plano', type: 'choice', choices: ['Mensal', 'Anual'], display: 'radio',
+});
+const resultado = await client.fields.validate(plano.id, 'Mensal');
+// { type: 'choice', success: true, error_message: '' }
+```
+
+Em `signerDocuments.sign()`, cada item tem `{ itemId, fieldId, pageId, value? }`.
+Envie o texto exato da opção, um booleano para `checkbox` ou um número ou texto para campos numéricos.
+Uma caixa obrigatória exige `true`. Omita o valor ou envie `null` para deixar um item opcional em branco.
 
 ```ts
 await client.fields.create({ type: 'text', name: 'Número do contrato' });
 await client.fields.list({ include_inactive: true, include_standard: true });
 await client.fields.get(fieldId);
 await client.fields.update(fieldId, { name: 'Nome atualizado' });
-await client.fields.delete(fieldId);
-
-// Usa credenciais do workspace; signerAccessCode é uma query legada opcional.
+// O código do signatário segue sozinho. Omita-o para usar as credenciais do workspace.
 await client.fields.validate(fieldId, '400.676.228-36', { signerAccessCode });
 
 // Valida vários valores de uma vez
@@ -1525,6 +1547,7 @@ await client.fields.validateMultiple(
 
 // Catálogo de todos os tipos de campo reconhecidos pela plataforma
 await client.fields.listTypes();
+await client.fields.delete(fieldId);
 ```
 
 ### Usuário autenticado
@@ -1793,6 +1816,7 @@ const logo = await client.signerDocuments.downloadLogo(accessCode); // Buffer; 4
 await client.signerDocuments.resendCertifiedCopy(accessCode); // { available, notification_method, resends_left, sent_to }
 // A partir do link dessa mensagem (token = último segmento do caminho):
 const certificado = await client.signerDocuments.downloadCertifiedCopy(token); // 302 → ApiError quando expirado
+const pades = await client.signerDocuments.downloadCertifiedCopy(token, 'pades'); // 404 se indisponível
 await client.signerDocuments.resendCertifiedCopyFromLink(token);
 
 // Gestão da imagem de assinatura ({ reuse: true } guarda para documentos futuros)

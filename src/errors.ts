@@ -91,10 +91,9 @@ export class ApiError extends AssinafyError {
      *
      * A `403` whose challenge is `{ error: 'insufficient_scope', scope: '…' }`
      * means the OAuth token is valid but was never granted that permission:
-     * send the user through the authorization flow again asking for the scope
-     * named in `scope`. A `403` without a challenge has a different cause —
-     * another workspace, the user's role, the plan (`code: 'PlanRestricted'`),
-     * or a surface OAuth tokens never reach — and reconnecting will not fix it.
+     * enable the permission in the app before reconnecting. Some operations
+     * return `code: 'InsufficientScope'` with the missing permission in `message`
+     * alone. OAuth apps cannot obtain `account:write`.
      *
      * @example
      * ```ts

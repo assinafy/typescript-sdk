@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-14
+
+### Added
+
+- Define single-choice fields with `choices` and a `menu` or `radio` layout.
+  Signing accepts checkbox booleans, numeric values and empty optional items.
+- Use `documents.delete(id, { unassigned_only: true })` to prevent deletion
+  from cancelling an existing assignment.
+- Request tag usage counts with `tags.list({ expand })` and check team
+  availability through `signing_features.Teams`.
+
+### Fixed
+
+- Automatic retries skip GET requests when the URL cannot be parsed.
+- An empty notification list now lets the API infer the channel.
+- Template creation and expiration resets accept Unix seconds and clearing
+  values. Envelope deadlines also accept fractional seconds.
+- Envelope reads account for omitted `signing_urls` for read-only members.
+  Check for the property before using a link.
+
 ## [4.2.0] - 2026-12-11
 
 ### Added

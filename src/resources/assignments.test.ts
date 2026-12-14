@@ -297,6 +297,7 @@ describe('buildAssignmentPayload', () => {
     });
 
     test('requires entries for collect requests', () => {
+        expect(() => buildAssignmentEstimatePayload({ method: 'collect', signers: [{}] })).toThrow(ValidationError);
         expect(() => buildAssignmentPayload({ method: 'collect', signers: ['a'] })).toThrow(
             ValidationError,
         );
@@ -317,6 +318,23 @@ describe('buildAssignmentPayload', () => {
             { method: 'virtual' as const },
         ]) {
             expect(() => buildAssignmentPayload(payload)).toThrow(ValidationError);
+        }
+    });
+
+    test('an empty notification list lets the API infer the verification channel', () => {
+        const signer = { verification_method: 'Whatsapp' as const, notification_methods: [] };
+        expect(buildAssignmentPayload({ signers: [{ id: 's', ...signer }] })['signers']).toEqual([{ id: 's', ...signer }]);
+        expect(buildAssignmentEstimatePayload({ signers: [signer] })['signers']).toEqual([signer]);
+    });
+
+    test('resetExpiration accepts Unix seconds and clearing values', async () => {
+        const { http, calls } = recordingHttp();
+        const resource = new AssignmentResource(http);
+        for (const expires_at of [1_893_456_000, '1893456000', '0', 0, '']) {
+            await resource.resetExpiration('doc', 'asg', expires_at);
+            expect(calls.at(-1)).toMatchObject({
+                method: 'PUT', url: '/documents/doc/assignments/asg/reset-expiration', body: { expires_at },
+            });
         }
     });
 

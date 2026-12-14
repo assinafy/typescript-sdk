@@ -67,7 +67,7 @@ export type AssignmentMethod = 'virtual' | 'collect';
  * answers `400`. `embedded` signers use `Email`, `Whatsapp` or `Bypass`.
  *
  * Send neither field to get `Email`/`Email`; send one and the other is
- * inferred from it.
+ * inferred from it. An empty notification list also requests inference.
  */
 export type AssignmentVerificationMethod =
     | 'Email'
@@ -193,7 +193,7 @@ export interface AssinafyClientOptions {
      * Max automatic retries on HTTP 429 (rate limit), honoring `Retry-After`.
      * Automatic retries are limited to replay-safe GET, HEAD, OPTIONS, and
      * DELETE requests. `GET /sign` is excluded because it records a signer
-     * view. An explicit `Idempotency-Key` opts other requests into SDK replay;
+     * view. An explicit `Idempotency-Key` opts POST requests into SDK replay;
      * callers must confirm server-side deduplication for the target route.
      * Defaults to `2`. Set to `0` to disable retrying.
      */
@@ -577,7 +577,7 @@ export interface IScheduleEnvelopePayload extends ICreateEnvelopePayload {
     send_at: string | number;
 }
 
-/** Filters for scheduled sends; listing requires documents:write for OAuth apps. */
+/** Filters for scheduled sends; listing requires both documents:read and documents:write for OAuth apps. */
 export interface IScheduledSendListParams extends Pick<IListParams, 'page' | 'per-page' | 'per_page'> {
     document_id?: string;
 }
@@ -1532,7 +1532,8 @@ export interface ITemplateCostSigner {
 export interface ICreateDocumentFromTemplateOptions {
     name?: string;
     message?: string;
-    expires_at?: string;
+    /** ISO date/date-time or Unix seconds. Null, zero or empty text sets no deadline. */
+    expires_at?: string | number | null;
     editor_fields?: Array<{ field_id: string; value: string }>;
     /**
      * Tag names to attach to the new document. Names that don't exist yet are
@@ -1677,6 +1678,9 @@ export interface IFieldDefinition {
     type: string;
     regex?: string | null;
     is_pre_defined?: boolean;
+    /** An assignment item keeps the labels offered when it was sent. */
+    choices?: string[];
+    display?: 'menu' | 'radio';
     is_active: boolean;
     is_required?: boolean;
     is_standard?: boolean;
@@ -1688,22 +1692,17 @@ export interface IFieldDefinition {
 export interface ICreateFieldPayload {
     type: string;
     name: string;
+    /** Required for choice fields. Supply 2–20 distinct plain-text labels of up to 100 characters. */
+    choices?: string[];
+    /** Choice layout. Omitting it on create or sending null selects a dropdown. */
+    display?: 'menu' | 'radio' | null;
     regex?: string | null;
     is_required?: boolean;
-    /** Compatibility extension. */
     is_active?: boolean;
 }
 
-/** Payload for updating a field definition. */
-export interface IUpdateFieldPayload {
-    /** Compatibility extension. */
-    type?: string;
-    name?: string;
-    regex?: string | null;
-    /** Compatibility extension. */
-    is_required?: boolean;
-    is_active?: boolean;
-}
+/** Only supplied keys change. Pre-defined fields accept only is_active. */
+export type IUpdateFieldPayload = Partial<ICreateFieldPayload>;
 
 /** Field type description returned by `GET /field-types`. */
 export interface IFieldType {
@@ -1746,7 +1745,8 @@ export interface ISignFieldEntry {
     itemId: string;
     fieldId: string;
     pageId: string;
-    value: string;
+    /** Exact choice label, checkbox boolean, number or text. Omit or send null for an empty optional field. */
+    value?: string | number | boolean | null;
 }
 
 /**
@@ -1754,6 +1754,11 @@ export interface ISignFieldEntry {
  * and `color` is an optional 6-char hex string (without the leading `#`).
  */
 export interface ITag {
+    /** Usage details returned when expanded. */
+    in_use?: boolean;
+    documents_count?: number;
+    templates_count?: number;
+    default_for_templates_count?: number;
     resource?: string;
     id: string;
     name: string;
@@ -1951,10 +1956,12 @@ export interface IAccountSigningFeatures {
     /** The `Whatsapp` notification method, and therefore `Whatsapp` verification. */
     WhatsappNotification: boolean;
     /** The `Bypass` verification method, enabled per account by Assinafy. */
-    VerificationBypass: boolean;
+    VerificationBypass?: boolean;
     /** Embedded signing: embed origins, `embedded` signers and embed sessions. */
     Embed: boolean;
-    [feature: string]: boolean;
+    /** Team management and filing documents under a team. */
+    Teams?: boolean;
+    [feature: string]: boolean | undefined;
 }
 
 /** Plan limits returned on the workspace read. */
@@ -2097,8 +2104,8 @@ export interface IEnvelope {
     documents: IEnvelopeDocument[];
     /** Documents per status code (only statuses present); `null` once it lists no document. */
     counts: Record<string, number> | null;
-    /** One entry per signer; `url` is `null` for embedded and WhatsApp-only signers. */
-    signing_urls: ISigningUrl[];
+    /** Omitted for read-only members. Embedded and WhatsApp-only signers have a null URL. */
+    signing_urls?: ISigningUrl[];
     /** Team the envelope and its documents are filed under; `null` for none. */
     team_id?: string | null;
     created_at: string;
@@ -2290,6 +2297,7 @@ export type TeamVisibility = 'team' | 'sender';
 
 /** A workspace team, as every team read and mutation returns it. */
 export interface ITeam {
+    resource?: string;
     id: string;
     name: string;
     visibility: TeamVisibility | AnyString;

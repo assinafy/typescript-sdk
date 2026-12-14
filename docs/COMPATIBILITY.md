@@ -271,6 +271,8 @@ stored six-character value without it. Unknown tag names are not the normal
 attachment input; create or list the tag first and send its ID. An empty array
 passed to `replaceTags` detaches every tag. The SDK sends the supplied strings
 unchanged; it does not retry a successful mutation or translate names to IDs.
+Use `tags.list({ expand: ['in_use', 'documents_count', 'templates_count', 'default_for_templates_count'] })`
+for usage details. Team visibility affects document counts.
 
 ## Account branding fields
 
@@ -285,13 +287,13 @@ official operations.
 active paid subscription as part of account deletion. It is not a general
 override for unrelated deletion restrictions.
 
-## Field-definition extensions
+## Field definitions
 
-The official field-create body defines `type`, `name`, nullable `regex`, and
-`is_required`; update defines `name`, nullable `regex`, and `is_active`. The SDK
-also retains `is_active` on create and `type` or `is_required` on update for
-API versions that accept them. New code should prefer the operation-specific
-official fields.
+Create requires `type` and `name`. Create and update accept nullable `regex`,
+`is_required`, `is_active`, `choices` and `display`. Pre-defined fields allow
+only `is_active` changes. A choice field requires 2–20 distinct labels.
+The layout defaults to `menu` and can be set to `radio`. Updating the labels
+leaves existing assignment items with the choices originally offered.
 
 Field validation authenticates with the workspace credentials or with a signer
 access code. With `signerAccessCode`, `fields.validate()` and
@@ -424,7 +426,9 @@ documentId })`, and `expand: ['envelope']` names the envelope.
 viewed the assignment. The SDK therefore excludes this request from automatic
 HTTP 429 replay.
 
-`sign()` sends an array of `{ itemId, fieldId, pageId, value }` for collect
+A checkbox takes a boolean, a choice takes an exact label, and numeric items
+accept numbers or text. Null or omission leaves an optional field empty.
+`sign()` sends an array of `{ itemId, fieldId, pageId, value? }` for collect
 assignments, or `[]` for a virtual assignment, whose entries the API ignores. A virtual signer must confirm their data
 before signing and should use `signMultiple()`, which accepts only virtual
 documents. Certificate signers cannot use `sign()`; they complete the
@@ -440,13 +444,15 @@ it reusable on later documents. Other media types remain a deprecated overload. 
 ## Uploads and expiration reset
 
 Document and template upload accept PDF, DOC, DOCX or ODT, at most 25 MB and
-2,000 pages. The multipart body carries only the `file` part; its filename keeps
+2,000 pages. The multipart body carries `file` and, on document uploads, optional
+`team_id`. The filename keeps
 the real extension, which the API uses to recognise the format.
 
 Assignment expiration accepts an ISO-8601 date (ending at 23:59 UTC), a
-date-time without an offset (UTC), or an offset-aware date-time. The
+date-time without an offset (UTC), an offset-aware date-time or Unix seconds. The
 reset-expiration schema requires the `expires_at` key itself; send `null` to
-remove the expiration. The SDK always sends that key.
+remove the expiration. The SDK always sends that key. After a `503`, read the
+document before trying again because the deadline may already have changed.
 
 ## Resend-cost responses
 

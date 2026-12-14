@@ -225,6 +225,7 @@ describe('AssinafyClient', () => {
         await expect(
             http.get('https://api.assinafy.com.br/v1/documents/statuses'),
         ).resolves.toMatchObject({ status: 200 });
+        await expect(http.get('https://[')).rejects.toBeInstanceOf(ValidationError);
         await expect(http.get('https://attacker.invalid/collect')).rejects.toBeInstanceOf(
             ValidationError,
         );
@@ -576,7 +577,7 @@ describe('AssinafyClient', () => {
         expect(calls).toBe(1);
     });
 
-    test('never retries GET /sign because reading it records a signer view', async () => {
+    test('never replays a signer view or an unrecognizable GET after a 429', async () => {
         const client = new AssinafyClient({ maxRetries: 2 });
         const ax = (client as unknown as { publicAxiosInstance: AxiosInstance })
             .publicAxiosInstance;
@@ -592,12 +593,12 @@ describe('AssinafyClient', () => {
             });
         };
 
-        await expect(
-            ax.get('/sign?signer-access-code=code', {
+        for (const url of ['/sign?signer-access-code=code', '/v1/sign/', 'https://[']) {
+            await expect(ax.get(url, {
                 headers: { 'Idempotency-Key': 'unsupported-for-this-route' },
-            }),
-        ).rejects.toMatchObject({ response: { status: 429 } });
-        expect(calls).toBe(1);
+            })).rejects.toMatchObject({ response: { status: 429 } });
+        }
+        expect(calls).toBe(3);
     });
 
     test('retains rate-limit retries on signer-code requests', async () => {

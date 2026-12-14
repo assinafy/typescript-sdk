@@ -238,6 +238,7 @@ describe('public resource transports', () => {
         await http.get('https://api.example.com/start', { adapter: [adapter] });
         await http.get('https://api.example.com/start', { adapter: namedHttp });
         expect(seen).toEqual([0, 0, 0]);
+        await expect(http.get('/start', { adapter: 'unknown' })).rejects.toThrow('Unknown adapter');
     });
 
     test('keeps same-origin redirects on axios\'s own http adapter', async () => {

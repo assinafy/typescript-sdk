@@ -45,6 +45,18 @@ describe('document cancellation', () => {
 });
 
 describe('DocumentResource', () => {
+    test('template deadlines allow Unix seconds or no expiration', async () => {
+        const { http, calls } = recordingHttp({ id: 'doc' });
+        const documents = new DocumentResource(http, 'acc');
+        const signers = [{ role_id: 'role', id: 's' }];
+        for (const expires_at of [1_893_456_000, null, '']) {
+            await documents.createFromTemplate('tpl', signers, { expires_at });
+            expect(calls.at(-1)).toMatchObject({
+                method: 'POST', url: '/accounts/acc/templates/tpl/documents', body: { signers, expires_at },
+            });
+        }
+    });
+
     let mockAxios: AxiosInstance;
     let docs: DocumentResource;
 
@@ -1056,6 +1068,23 @@ describe('DocumentResource public request contracts', () => {
         const result: void = await new DocumentResource(http, 'acc').delete('doc-1');
         expect(url).toBe('/documents/doc-1');
         expect(result).toBeUndefined();
+    });
+
+    test('guarded deletion only sends the explicit unassigned_only flag', async () => {
+        const { http, calls } = recordingHttp([]);
+        const resource = new DocumentResource(http);
+        for (const options of [null, { unassigned_only: 'true' }, { unassigned_only: 1 }]) {
+            await expect(resource.delete('doc', options as never)).rejects.toBeInstanceOf(ValidationError);
+        }
+        expect(calls).toHaveLength(0);
+        await resource.delete('doc/1', { unassigned_only: true });
+        await resource.delete('doc', { unassigned_only: false });
+        await resource.delete('doc');
+        expect(calls).toEqual([
+            { method: 'DELETE', url: '/documents/doc%2F1', config: { params: { unassigned_only: true } } },
+            { method: 'DELETE', url: '/documents/doc', config: { params: { unassigned_only: false } } },
+            { method: 'DELETE', url: '/documents/doc', config: undefined },
+        ]);
     });
 
     test('addTags posts a non-empty tag-id array and returns the attached tags', async () => {

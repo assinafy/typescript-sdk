@@ -206,14 +206,14 @@ describe('EnvelopeResource', () => {
 
     test('forwards document expires_at as ISO text, Unix seconds or null, and refuses other values', async () => {
         const { resource, calls } = mockHttp();
-        const accepted = ['2027-01-15', '2027-01-15T12:00:00', '2027-01-15T12:00:00-03:00', 1_800_000_000, 0, null];
+        const accepted = ['2027-01-15', '2027-01-15T12:00:00', '2027-01-15T12:00:00-03:00', 1_800_000_000, 1_800_000_000.5, 0, '', null];
         for (const expires_at of accepted) {
             await resource.addDocument('env-1', { id: 'd1', signer_ids: ['s1'], expires_at });
         }
         expect(calls.map((call) => call.body)).toEqual(accepted.map((expires_at) => ({
             id: 'd1', method: 'virtual', signer_ids: ['s1'], expires_at,
         })));
-        for (const expires_at of [-1, 1.5, NaN, Infinity, '', 'tomorrow', '2027-02-29', true, {}, []]) {
+        for (const expires_at of [-1, NaN, Infinity, 'tomorrow', '2027-02-29', true, {}, []]) {
             await expect(resource.addDocument('env-1', { id: 'd1', signer_ids: ['s1'], expires_at: expires_at as never }))
                 .rejects.toBeInstanceOf(ValidationError);
             await expect(resource.create({

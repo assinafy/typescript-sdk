@@ -587,6 +587,7 @@ describe('OAuthResource token endpoints', () => {
             () => oauth.exchangeCode(null as never),
             () => oauth.exchangeCode({ ...exchange, code: '' }),
             () => oauth.exchangeCode({ ...exchange, codeVerifier: 'short' }),
+            () => oauth.exchangeCode({ ...exchange, redirectUri: '   ' }),
             () => oauth.exchangeCode({ ...exchange, redirectUri: 'http://myapp.example.com/cb' }),
             () => oauth.exchangeCode({ ...exchange, clientId: '' }),
             () => oauth.exchangeCode({ ...exchange, clientSecret: '' }),

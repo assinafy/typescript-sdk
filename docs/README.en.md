@@ -4,7 +4,7 @@
 
 TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs) — a Brazilian digital signature platform.
 
-Maps all 162 operations in the current official OpenAPI document (157 with SDK
+Maps all 163 operations in the current official OpenAPI document (158 with SDK
 methods; the embed session exchange and four login/password routes belong to the Assinafy app):
 accounts, OAuth 2.1 applications, users, documents, assignments,
 envelopes, embedded signing, teams, signers, signer-side flows, contract lifecycle
@@ -268,9 +268,11 @@ administration are never reachable with an OAuth token, whatever its scopes.
 try {
   await connected.documents.upload({ filePath: './contract.pdf' });
 } catch (error) {
-  if (error instanceof ApiError && error.challenge?.error === 'insufficient_scope') {
-    // Reconnect asking for error.challenge.scope, e.g. 'documents:write'.
+  if (error instanceof ApiError && (error.code === 'InsufficientScope' ||
+      error.challenge?.error === 'insufficient_scope')) {
+    // Check error.challenge?.scope or the permission named in error.message.
   }
+  throw error;
 }
 ```
 
@@ -281,8 +283,8 @@ try {
 | Refresh token replayed or expired | `OAuthError` `invalid_grant` | The whole connection ended; ask the user to reconnect |
 | Wrong `client_id` / secret, app disabled | `OAuthError` `invalid_client` | Fix configuration; retrying will not help |
 | Token expired or revoked | `ApiError` `401` | Refresh; if that fails, reconnect |
-| Missing permission | `ApiError` `403` with `challenge.error === 'insufficient_scope'` | Reconnect requesting `challenge.scope` |
-| `403` without a challenge | `ApiError` `403` | Another workspace, or a surface OAuth cannot reach |
+| Missing permission | `ApiError` `403` with `InsufficientScope` or an `insufficient_scope` challenge | Enable the permission in the app, then reconnect with the scope named in the challenge or message. OAuth apps cannot obtain `account:write`. |
+| Other `403` errors | `ApiError` `403` | Another workspace, or a surface OAuth cannot reach |
 
 Refresh tokens **rotate**: every refresh returns a new one and retires the old
 one, and replaying a retired token ends the entire connection. Persist the new
@@ -400,7 +402,8 @@ const envelopeSend = await client.scheduledSends.createEnvelope({
 });
 ```
 
-All five methods, including listing, require OAuth `documents:write`.
+Creating a schedule requires an active paid plan or contract. Existing schedules survive plan changes.
+OAuth requires `documents:write` for all five methods and also `documents:read` for listing.
 `list()` returns `{ data: IScheduledSend[], meta }`. Cancellation and immediate
 dispatch return the same state object, with `processed_at` and the created
 `assignment_id` or `envelope_id` when sent. A refused immediate dispatch leaves
@@ -449,8 +452,8 @@ Email token requests can return `429` during a two-minute cooldown; inspect
 
 ## Endpoint coverage
 
-All 162 operations documented at https://api.assinafy.com.br/v1/docs are
-mapped: 157 have SDK methods; the embed session exchange and four login/password
+All 163 operations documented at https://api.assinafy.com.br/v1/docs are
+mapped: 158 have SDK methods; the embed session exchange and four login/password
 routes belong to the Assinafy app. Two-factor, social-login and API-key-management
 routes are app-only too and are absent from the public reference. The table below is the resource-level summary; the detailed operation
 ledger is in [API_COVERAGE.md](API_COVERAGE.md).
@@ -901,7 +904,9 @@ document. A document that is not pending answers `400`; one of an open
 envelope answers `409` with `ApiError.code` `EnvelopeOpen` (cancel the envelope
 or take the document out of it); once every signer has signed it answers `409`
 `DocumentClosed`. `documents.delete()` runs the same cancel first for a pending
-document, then deletes it.
+document, then deletes it. To avoid cancelling an assignment, call
+`client.documents.delete(id, { unassigned_only: true })`. An assigned document returns
+`409 DocumentAssigned`. Cancel pending schedules separately before deleting a draft.
 
 Page and artifact URLs embedded in JSON responses still require the same
 account authentication as their download operations. Prefer
@@ -1128,6 +1133,7 @@ await client.assignments.estimateCost(documentId, { signers: [{}] }); // default
 //   has_sufficient_resources: true, blocking_reason: null, message: null
 // }
 
+// Template creation and deadline resets also accept Unix seconds.
 await client.assignments.resetExpiration(documentId, assignmentId, '2027-06-30T00:00:00Z');
 // The `expires_at` key is required by the contract; send `null` to remove the expiration.
 // Date-only values end at 23:59 UTC; date-times without an offset are UTC.
@@ -1166,7 +1172,7 @@ to `Email`.
 | Verification | How the signer proves who they are | Allowed notification | Cost per signer |
 | --- | --- | --- | --- |
 | `Email` *(default)* | One-time code (OTP) by email | `Email` | Free |
-| `Whatsapp` | One-time code (OTP) by WhatsApp | `Whatsapp` | 0.45 credit (the notification), paid plans only |
+| `Whatsapp` | One-time code (OTP) by WhatsApp | `Whatsapp` | Plan-specific notification cost, paid plans only |
 | `DigitalCertificate` | The signer signs with their **own ICP-Brasil certificate — A1 or A3 —** through the Web PKI extension, producing a **qualified PAdES signature**; requires `method: 'virtual'` | `Email` **or** `Whatsapp` (or `Bypass`) | Use the current estimate |
 | `IdDocumentFaceMatchBasic` | Hosted identity-document, face and liveness verification | `Email` **or** `Whatsapp` (or `Bypass`) | Use `estimateCost()` |
 | `Bypass` | No code: your app has already authenticated the signer. Enabled per account by Assinafy | `Email`, `Whatsapp` **or** `Bypass` (sends no invitation) | The notification |
@@ -1174,16 +1180,16 @@ to `Email`.
 Check what the plan allows before offering a method:
 `(await client.workspaces.get(accountId, { expand: 'signing_features' })).signing_features`
 holds `DigitalCertificate`, `VerificationIdDocumentFaceMatchBasic`,
-`WhatsappNotification`, `VerificationBypass` and `Embed`; a `false` feature
+`WhatsappNotification`, `Embed`, `Teams` and, where available, `VerificationBypass`; a `false` feature
 answers `403` with `ApiError.code === 'PlanRestricted'`.
 
-Exactly one notification method per signer. The SDK rejects an invalid
+Each signer uses one notification method. Omitting `notification_methods` or passing `[]`
+lets the API infer it. With neither method set, the default is email. The SDK rejects an invalid
 combination before the request; the API would answer `400`.
 
 #### WhatsApp verification and notification
 
-WhatsApp is available only on paid subscriptions and costs 0.45 credit per
-notification. Create a phone-only signer or add a phone to an existing signer,
+WhatsApp requires a paid subscription. Use `assignments.estimateCost()` for the current fee. Create a phone-only signer or add a phone to an existing signer,
 then request the `Whatsapp` channel explicitly:
 
 ```ts
@@ -1296,6 +1302,7 @@ const envelope = await client.envelopes.create(
 );
 // IEnvelope: { id, name, message, documents: [{ id, position, name, status, artifacts,
 //   signers: [{ id, full_name, email, whatsapp_phone_number, completed, signed_at }] }],
+// Read-only members receive no signing_urls.
 //   counts: { pending_signature: 2 }, signing_urls: [{ signer_id, url, embedded }], created_at }
 
 await client.envelopes.resendNotification(envelope.id, anaId); // one reminder for every document
@@ -1549,16 +1556,29 @@ await client.teams.setCredentialReach(userId, { api_key: true, oauth_grants: { [
 
 ### Field definitions
 
-Custom field types used by `collect`-method assignments.
+For a `collect` assignment, use the labels on the assignment item. Editing the definition
+changes the options for future assignments. A `choice` takes 2–20 distinct Windows-1252 labels
+of 1–100 characters without outer spaces, control characters, angle brackets or HTML entities.
+Use `menu` (default) or `radio`. Sending `display: null` resets the menu.
+
+```ts
+const plan = await client.fields.create({
+  name: 'Plan', type: 'choice', choices: ['Monthly', 'Yearly'], display: 'radio',
+});
+const check = await client.fields.validate(plan.id, 'Monthly');
+// { type: 'choice', success: true, error_message: '' }
+```
+
+For `signerDocuments.sign()`, each entry is `{ itemId, fieldId, pageId, value? }`.
+Send an exact label for a choice, a boolean for a checkbox and a number or text for a numeric
+field. Required checkboxes must be true. Omit the value or send null for an empty optional item.
 
 ```ts
 await client.fields.create({ type: 'text', name: 'Contract Number' });
 await client.fields.list({ include_inactive: true, include_standard: true });
 await client.fields.get(fieldId);
 await client.fields.update(fieldId, { name: 'Updated Name' });
-await client.fields.delete(fieldId);
-
-// Workspace credentials apply; signerAccessCode is an optional legacy query.
+// A signer code is sent alone. Omit it to use workspace credentials.
 await client.fields.validate(fieldId, '400.676.228-36', { signerAccessCode });
 
 // Validate multiple values at once
@@ -1572,6 +1592,7 @@ await client.fields.validateMultiple(
 
 // Catalog of every field type the platform recognises
 await client.fields.listTypes();
+await client.fields.delete(fieldId);
 ```
 
 ### Authenticated user
@@ -1851,6 +1872,7 @@ const logo = await client.signerDocuments.downloadLogo(accessCode); // Buffer; 4
 await client.signerDocuments.resendCertifiedCopy(accessCode); // { available, notification_method, resends_left, sent_to }
 // From the link in that message (token = its last path segment):
 const certified = await client.signerDocuments.downloadCertifiedCopy(token); // 302 → ApiError when expired
+const pades = await client.signerDocuments.downloadCertifiedCopy(token, 'pades'); // 404 if unavailable
 await client.signerDocuments.resendCertifiedCopyFromLink(token);
 
 // Signature image management ({ reuse: true } persists it for future documents)

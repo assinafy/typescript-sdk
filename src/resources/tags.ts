@@ -1,7 +1,10 @@
 import type { ICreateTagPayload, IDeleteTagResponse, ITag, IUpdateTagPayload } from '../types';
 import { ValidationError } from '../errors';
-import { assertNonEmptyString, assertRecord, cleanListParams } from '../utils';
+import { assertNonEmptyString, assertRecord, cleanListParams, expandParam } from '../utils';
 import { BaseResource } from './base';
+
+const TAG_EXPANSIONS = ['in_use', 'documents_count', 'templates_count', 'default_for_templates_count'] as const;
+const TAG_EXPANSION_SET = new Set(TAG_EXPANSIONS);
 
 /**
  * Workspace-scoped tags used to label documents and templates.
@@ -27,6 +30,7 @@ export class TagResource extends BaseResource {
      *
      * @param params - Optional filters and paging.
      * @param params.search - Optional case-insensitive tag-name substring.
+     * @param params.expand - Usage details to include. Document counts and `in_use` reflect team visibility.
      * @param params.page - Page number, starting at 1.
      * @param params.per-page - Tags per page (default 20; a larger value than
      * 50 answers 50).
@@ -37,6 +41,7 @@ export class TagResource extends BaseResource {
      *   {
      *     "id": "1000000000000000000000000015",
      *     "name": "Contracts",
+     *     "in_use": true,                // when requested in expand
      *     "color": "ff8800",              // 6-char hex, no leading '#'
      *     "created_at": "2026-07-18T19:03:45Z",
      *     "updated_at": "2026-07-18T19:03:45Z"
@@ -56,7 +61,7 @@ export class TagResource extends BaseResource {
      * @example
      * ```ts
      * const firstPage = await client.tags.list();
-     * const contracts = await client.tags.list({ search: 'contract' });
+     * const contracts = await client.tags.list({ search: 'contract', expand: ['in_use'] });
      *
      * const all: ITag[] = [];
      * for (let page = 1; ; page++) {
@@ -67,7 +72,12 @@ export class TagResource extends BaseResource {
      * ```
      */
     async list(
-        params: { search?: string; page?: number; 'per-page'?: number } = {},
+        params: {
+            search?: string;
+            page?: number;
+            'per-page'?: number;
+            expand?: Array<typeof TAG_EXPANSIONS[number]>;
+        } = {},
         accountId?: string,
     ): Promise<ITag[]> {
         assertRecord(params, 'tag list parameters');
@@ -78,6 +88,7 @@ export class TagResource extends BaseResource {
         return this.call('Failed to list tags', () =>
             this.http.get(`/accounts/${this.pathSegment(id, 'Account ID')}/tags`, {
                 params: cleanListParams({
+                    ...expandParam(params.expand, TAG_EXPANSION_SET),
                     search: params.search,
                     page: params.page,
                     'per-page': params['per-page'],

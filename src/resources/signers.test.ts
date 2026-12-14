@@ -24,6 +24,14 @@ describe('SignerResource', () => {
         await expect(signerResource.update('', { full_name: 'Test' })).rejects.toThrow(ValidationError);
     });
 
+    test('rejects missing signer payloads before dispatch', async () => {
+        const { http, calls } = recordingHttp();
+        const resource = new SignerResource(http, 'acc');
+        await expect(resource.create(null as never)).rejects.toBeInstanceOf(ValidationError);
+        await expect(resource.update('s', null as never)).rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toHaveLength(0);
+    });
+
     test('validates partial updates before making a request', async () => {
         let called = false;
         const http = {
