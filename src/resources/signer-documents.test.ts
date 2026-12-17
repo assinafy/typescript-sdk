@@ -134,6 +134,28 @@ describe('SignerDocumentsResource', () => {
         expect(calls).toHaveLength(0);
     });
 
+    test('reads the scroll requirement and sends declarations only as query parameters', async () => {
+        const { http, calls } = mockHttp();
+        const resource = new SignerDocumentsResource(http);
+        await resource.getAssignment('code', { expand: ['envelope', 'require_scroll_to_end'] });
+        await resource.sign('d', 'a', 'code', [], { scrolledToEnd: true });
+        await resource.signMultiple(['d'], 'code', { scrolledToEnd: false });
+        expect(calls).toEqual([
+            { method: 'GET', url: '/sign',
+                config: { params: { 'signer-access-code': 'code', expand: 'envelope,require_scroll_to_end' } } },
+            { method: 'POST', url: '/documents/d/assignments/a', body: [],
+                config: { params: { 'signer-access-code': 'code', scrolled_to_end: true } } },
+            { method: 'PUT', url: '/signers/documents/sign-multiple', body: { document_ids: ['d'] },
+                config: { params: { 'signer-access-code': 'code', scrolled_to_end: false } } },
+        ]);
+        calls.length = 0;
+        for (const bad of [null, true, { scrolledToEnd: 'true' }, { scrolledToEnd: 1 }]) {
+            await expect(resource.sign('d', 'a', 'code', [], bad as never)).rejects.toBeInstanceOf(ValidationError);
+            await expect(resource.signMultiple(['d'], 'code', bad as never)).rejects.toBeInstanceOf(ValidationError);
+        }
+        expect(calls).toHaveLength(0);
+    });
+
     test('getCurrent requires both IDs', async () => {
         const { http } = mockHttp();
         const r = new SignerDocumentsResource(http);

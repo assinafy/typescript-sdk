@@ -532,7 +532,7 @@ describe('DocumentResource.createFromTemplate', () => {
             },
         } as unknown as AxiosInstance, 'acc');
         const descriptor = {
-            role_id: 'signature-role',
+            role_id: 'signature-role', sign_as: 'Witness' as const,
             verification_method: 'DigitalCertificate' as const,
             notification_methods: ['Email'] as ['Email'],
         };
@@ -729,6 +729,7 @@ describe('DocumentResource.createFromTemplate', () => {
                 },
             ],
             [{ role_id: 'role1', id: 'signer1', step: 0 }],
+            [{ role_id: 'role1', id: 'signer1', sign_as: 'party' }],
         ];
 
         for (const signers of invalid) {
@@ -814,7 +815,7 @@ describe('DocumentResource.estimateCostFromTemplate', () => {
         } as unknown as AxiosInstance;
         await new DocumentResource(ax, 'acc').estimateCostFromTemplate(
             'tmpl1',
-            [{ role_id: 'role1', id: 'ignored', step: 2 } as never],
+            [{ role_id: 'role1', id: 'ignored', embedded: true, step: 2 } as never],
         );
         expect(body).toEqual({ signers: [{ role_id: 'role1', step: 2 }] });
         await expect(new DocumentResource(ax, 'acc').estimateCostFromTemplate(
@@ -825,6 +826,8 @@ describe('DocumentResource.estimateCostFromTemplate', () => {
 
     test('requires at least one valid template role for cost estimation', async () => {
         const resource = new DocumentResource({} as AxiosInstance, 'acc');
+        await expect(resource.estimateCostFromTemplate('tmpl1', [{ role_id: 'r', sign_as: 'party' as never }]))
+            .rejects.toBeInstanceOf(ValidationError);
         await expect(resource.estimateCostFromTemplate('tmpl1', [])).rejects.toThrow(
             ValidationError,
         );

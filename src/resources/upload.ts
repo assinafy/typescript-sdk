@@ -173,7 +173,7 @@ function toUploadFileName(name: string, extension: string): string {
 
 /**
  * Build the `multipart/form-data` body shared by document and template uploads:
- * a `file` part and, for documents, an optional `team_id` field.
+ * a `file` part and an optional `team_id` field.
  *
  * The resource's display `name` is taken from the **filename of the `file`
  * part** — the API derives it from there and ignores any separate `name` field
@@ -195,18 +195,19 @@ export function buildUploadForm(
     if (options.name !== undefined && (typeof options.name !== 'string' || !options.name.trim())) {
         throw new ValidationError('Upload name must be a non-empty string');
     }
-    if (options.team_id !== undefined) assertNonEmptyString(options.team_id, 'team_id');
+    const teamId = options.team_id;
+    if (teamId != null) assertNonEmptyString(teamId, 'team_id');
     const { extension, contentType } = uploadFormat(fileName);
     const partName = options.name === undefined ? fileName : toUploadFileName(options.name, extension);
     // `buildFileForm` preserves the Buffer's byteOffset/byteLength window so a
     // pooled Buffer cannot expose neighboring bytes in the multipart part.
     const form = buildFileForm(buffer, partName, contentType);
-    if (options.team_id !== undefined) form.append('team_id', options.team_id);
+    if (teamId != null) form.append('team_id', teamId);
     return form;
 }
 
-/** Multipart fields beside the file: the display name and, for documents, the team. */
+/** Multipart fields beside the file: the display name and the team. */
 export interface UploadFormOptions {
     name?: string;
-    team_id?: string;
+    team_id?: string | null;
 }

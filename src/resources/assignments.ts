@@ -1,6 +1,7 @@
 import type {
     IAssignment,
     IAssignmentEntry,
+    IAssignmentCostSigner,
     IAssignmentListParams,
     IAssignmentListResponse,
     ICostEstimate,
@@ -22,6 +23,7 @@ import type {
 import { ValidationError } from '../errors';
 import {
     assertCreditCeiling,
+    assertNonEmptyString,
     assertTimestamp,
     assertRecord,
     cleanListParams,
@@ -101,15 +103,17 @@ const ALLOWED_NOTIFICATION_METHODS: Record<string, ReadonlySet<string>> = {
  * @param label - Prefix used in error messages, e.g. `Template signer 2`.
  * @throws {ValidationError} If any of the above rules is violated.
  */
-export function validateAssignmentSignerOptions(
+function validateAssignmentSignerOptions(
     signer: {
+        sign_as?: unknown;
         verification_method?: unknown;
         notification_methods?: unknown;
         embedded?: unknown;
         step?: unknown;
     },
-    label = 'signer',
+    label: string,
 ): void {
+    validateSignerCapacity(signer.sign_as);
     if (
         signer.verification_method !== undefined
         && (typeof signer.verification_method !== 'string'
@@ -163,7 +167,7 @@ export function validateAssignmentSignerOptions(
 }
 
 function validateSigningOrder(
-    signers: ReadonlyArray<{ verification_method?: string; step?: number }>,
+    signers: readonly IAssignmentCostSigner[],
     label = 'signers',
 ): void {
     const stepped = signers.filter((signer) => signer.step !== undefined);
@@ -179,10 +183,13 @@ function validateSigningOrder(
     }
     for (const signer of signers) {
         if (signer.verification_method !== 'DigitalCertificate') continue;
-        const peers = signer.step === undefined
-            ? signers.length
-            : signers.filter((candidate) => candidate.step === signer.step).length;
-        if (peers !== 1) {
+        const peers = signers.filter((candidate) => candidate.step === signer.step);
+        // A contact signing in two capacities still uses a single certificate.
+        if (peers.length === 1) continue;
+        const other = peers.find((peer) => peer !== signer);
+        if (peers.length !== 2 || !other || !signer.id || other.id !== signer.id
+            || other.verification_method !== 'DigitalCertificate'
+            || !signer.sign_as || !other.sign_as || signer.sign_as === other.sign_as) {
             throw new ValidationError(`DigitalCertificate ${label} must be alone in their step`);
         }
     }
@@ -217,7 +224,7 @@ function validateDigitalCertificateMethod(
  * @param payload - Assignment method, signer references, and optional message,
  * expiration, copy-receiver signer IDs, or collect-field placements.
  * @returns A JSON-ready body shaped as
- * `{ method, signers?: [{ id, verification_method?, notification_methods?, embedded?, step? }], message?, expires_at?, copy_receiver_ids?, reminder?, entries?, max_total_credits? }`
+ * `{ method, signers?: [{ id, verification_method?, notification_methods?, embedded?, step?, sign_as? }], message?, expires_at?, copy_receiver_ids?, reminder?, require_scroll_to_end?, entries?, max_total_credits? }`
  * (`signers` absent only for a collect assignment that names none);
  * `copy_receivers` goes on the wire as `copy_receiver_ids`.
  * @throws {ValidationError} If a virtual assignment has no signer, a signer
@@ -251,7 +258,7 @@ export function buildAssignmentPayload(
         });
     }
     // Before the placement checks, so a certificate signer on collect keeps its stable code.
-    const normalisedSigners = signers.map((ref) => normaliseSignerRef(ref));
+    const normalisedSigners = signers.map(normaliseSignerRef);
     validateDigitalCertificateMethod(method, normalisedSigners);
     validateSigningOrder(normalisedSigners, 'assignment signers');
     const entries = payload.entries === undefined
@@ -274,6 +281,10 @@ export function buildAssignmentPayload(
         throw new ValidationError('message must be a string');
     }
     assertAutomaticReminder(payload.reminder);
+    const requireScroll = payload.require_scroll_to_end;
+    if (requireScroll != null && typeof requireScroll !== 'boolean') {
+        throw new ValidationError('require_scroll_to_end must be a boolean or null');
+    }
     // The API reads `null`, `0` and `''` as no deadline; `''` is sent as `null`.
     const expiresAt = payload.expires_at === '' ? null : payload.expires_at;
     if (expiresAt !== undefined && expiresAt !== null) {
@@ -298,18 +309,19 @@ export function buildAssignmentPayload(
         entries,
         max_total_credits: payload.max_total_credits,
     });
+    if (requireScroll !== undefined) body['require_scroll_to_end'] = requireScroll;
     if (payload.reminder === null) body['reminder'] = null;
     if (expiresAt === null) body['expires_at'] = null;
     return body;
 }
 
 /**
- * Build the narrower official cost-estimate body without signer identities.
+ * Build an estimate with the same contact IDs, capacities and signing order as creation.
  *
  * @param payload - Assignment method plus channel descriptors, and, for
  * `collect`, the field-placement entries.
  * @returns A JSON-ready `{ method, signers, entries? }` request body. Signer
- * IDs are never forwarded to pricing. Each signer's `step` is, because the API
+ * IDs let the API price a contact with two capacities once. The API
  * keeps every `DigitalCertificate` signer alone in its step when it estimates,
  * so the signing order is checked as it is for creation.
  * @throws {ValidationError} If the estimate has no signer descriptor, or a
@@ -345,7 +357,7 @@ export function buildAssignmentEstimatePayload(
         throw new ValidationError('At least one field-placement entry is required for a collect cost estimate');
     }
 
-    const normalisedSigners = signers.map((signer) => normaliseEstimateSigner(signer));
+    const normalisedSigners = signers.map(normaliseEstimateSigner);
     validateDigitalCertificateMethod(method, normalisedSigners);
     validateSigningOrder(normalisedSigners, 'assignment cost signers');
     return cleanParams({
@@ -367,74 +379,55 @@ function extractSignerRefs(payload: ICreateAssignmentPayload): SignerReference[]
     return payload.signer_ids ?? payload.signerIds ?? [];
 }
 
-function normaliseSignerRef(
-    ref: SignerReference,
-): { id?: string; verification_method?: string; notification_methods?: string[]; embedded?: boolean; step?: number } {
+function normaliseSignerRef(ref: SignerReference): IAssignmentCostSigner {
     if (typeof ref === 'string') {
         if (!ref.trim()) throw new ValidationError('Signer ID cannot be empty');
         return { id: ref };
     }
-    if (ref && typeof ref === 'object') {
-        const input = ref as {
-            id?: string;
-            signer_id?: string;
-            verification_method?: string;
-            notification_methods?: string[];
-            sign_as?: SignerCapacity | null;
-            embedded?: boolean;
-            step?: number;
-        };
-        validateAssignmentSignerOptions(input);
-        validateSignerCapacity(input.sign_as);
-        const id = input.id ?? input.signer_id;
-        const normalised = cleanParams({
-            id,
-            verification_method: input.verification_method,
-            notification_methods: input.notification_methods,
-            embedded: input.embedded,
-            step: input.step,
-        });
-        if (input.sign_as !== undefined) normalised['sign_as'] = input.sign_as;
-
-        if (typeof id === 'string' && id.trim().length > 0) {
-            return normalised as { id: string; verification_method?: string; notification_methods?: string[] };
-        }
-
-    }
-    throw new ValidationError('Invalid signer reference', { ref: ref as unknown });
+    assertRecord(ref, 'signer reference');
+    const id = ref.id ?? ref.signer_id;
+    assertNonEmptyString(id, 'Signer ID');
+    return { id, ...projectSignerOptions(ref) };
 }
 
-function normaliseEstimateSigner(signer: unknown): { verification_method?: string; step?: number } {
-    // Older SDK releases accepted signer IDs here. IDs do not participate in
-    // the published cost schema; retain the signer count for JavaScript callers
-    // while projecting every legacy string to the official `{}` descriptor.
+function normaliseEstimateSigner(signer: IAssignmentCostSigner): IAssignmentCostSigner {
+    // Preserve the default-channel estimate for legacy string arguments.
     if (typeof signer === 'string') return {};
-    if (!signer || typeof signer !== 'object' || Array.isArray(signer)) {
-        throw new ValidationError('Invalid assignment cost signer');
+    assertRecord(signer, 'assignment cost signer');
+    const id = signer.id;
+    const projected: IAssignmentCostSigner = projectSignerOptions(signer);
+    if (id !== undefined) {
+        assertNonEmptyString(id, 'Assignment cost signer ID');
+        projected.id = id;
     }
-    const descriptor = signer as {
-        verification_method?: unknown;
-        notification_methods?: unknown;
-        step?: unknown;
-        sign_as?: unknown;
-    };
-    validateAssignmentSignerOptions(descriptor);
-    validateSignerCapacity(descriptor.sign_as);
-    const normalised = cleanParams({
-        verification_method: descriptor.verification_method,
-        notification_methods: descriptor.notification_methods,
-        step: descriptor.step,
-    });
-    if (descriptor.sign_as !== undefined) normalised['sign_as'] = descriptor.sign_as;
-    return normalised as { verification_method?: string; step?: number };
+    return projected;
 }
 
-function validateSignerCapacity(value: unknown): void {
+/** Validate the exact values sent. Each caller supplies its own contact or role identity. */
+export function projectSignerOptions(
+    signer: Omit<IAssignmentCostSigner, 'id'>,
+    label = 'signer',
+): Omit<IAssignmentCostSigner, 'id'> {
+    const { verification_method, notification_methods, embedded, step, sign_as } = signer;
+    const projected: Omit<IAssignmentCostSigner, 'id'> = {};
+    if (verification_method !== undefined) projected.verification_method = verification_method;
+    if (notification_methods !== undefined) {
+        projected.notification_methods = Array.isArray(notification_methods) ? [...notification_methods] : notification_methods;
+    }
+    if (embedded !== undefined) projected.embedded = embedded;
+    if (step !== undefined) projected.step = step;
+    if (sign_as !== undefined) projected.sign_as = sign_as;
+    validateAssignmentSignerOptions(projected, label);
+    return projected;
+}
+
+function validateSignerCapacity(value: unknown): asserts value is SignerCapacity | null | undefined {
     if (value !== undefined && value !== null && !SIGNER_CAPACITIES.has(value as SignerCapacity)) {
         throw new ValidationError('sign_as must be a supported signer capacity or null');
     }
 }
 
+/** Keep the documented placement fields for assignments and envelope documents. */
 export function normaliseAssignmentEntries(entries: unknown): IAssignmentEntry[] {
     if (!Array.isArray(entries)) {
         throw new ValidationError('entries must be an array of field-placement entries');
@@ -475,6 +468,12 @@ export function normaliseAssignmentEntries(entries: unknown): IAssignmentEntry[]
                 signer_id: signerId,
                 field_id: fieldId,
             };
+            const capacity = descriptor['sign_as'];
+            if (capacity !== undefined) {
+                validateSignerCapacity(capacity);
+                if (capacity === null) throw new ValidationError('A field capacity cannot be null');
+                projected.sign_as = capacity;
+            }
             if (descriptor['display_settings'] !== undefined) {
                 projected.display_settings = normaliseDisplaySettings(
                     descriptor['display_settings'],
@@ -661,9 +660,11 @@ export class AssignmentResource extends BaseResource {
      *       "notification_methods": [
      *         "Email"
      *       ],
+     *       "sign_as": "Witness",
      *       "step": 1
      *     }
      *   ],
+     *   "require_scroll_to_end": true,
      *   "message": "Please sign this document.",
      *   "expires_at": "2027-12-31T23:59:59Z",
      *   "copy_receiver_ids": [
@@ -697,6 +698,12 @@ export class AssignmentResource extends BaseResource {
      * so a retry after a lost response answers `400` and charges nothing —
      * read the document to see whether the first request went through.
      * @param payload.signers[].sign_as - Capacity printed on the certificate; omitted/null means `Sign`.
+     * To request two capacities, list the same exact ID twice with distinct explicit
+     * codes and equal channels, step and embedded setting. The contact signs once.
+     * @param payload.entries[].fields[].sign_as - With two capacities, label each field
+     * and place at least one per capacity.
+     * @param payload.require_scroll_to_end - Require the signer to scroll to the end.
+     * False, null or omission leaves signing unrestricted.
      * @returns The created {@link IAssignment}: `signers` (rich, with `step` /
      * `notified` / `verification_method`), `items` (one row per signer × field),
      * a `summary` count block, and per-signer `signing_urls`. Response shape:
@@ -818,7 +825,8 @@ export class AssignmentResource extends BaseResource {
      *
      * Estimate signers need no IDs. Use `{}` for email, or set
      * `verification_method` and `notification_methods`. Optional `step` and
-     * `sign_as` are validated as on creation and do not change the price.
+     * `sign_as` are validated as on creation. Include the same contact ID on
+     * both entries when estimating a signer acting in two capacities.
      * `DigitalCertificate` remains subject to the feature and identity
      * requirements. It is valid only with `method: 'virtual'`; the SDK refuses
      * to quote a certificate/`collect` request because that assignment cannot
@@ -846,10 +854,12 @@ export class AssignmentResource extends BaseResource {
      * @param documentId - The document the assignment would be created on.
      * @param payload - `method`, signer channel descriptors (required for
      * either method: the API prices the listed signers), and `collect`-mode
-     * `entries`. Signer IDs are not part of this request. Send
+     * `entries`. Send
      * each signer's creation `step` too: the API keeps every
      * `DigitalCertificate` signer alone in its step when it estimates.
-     * @param payload.signers[].sign_as - Optional capacity, validated as on creation; it does not change the cost.
+     * @param payload.signers[].id - Contact ID for pricing two capacities together.
+     * @param payload.signers[].embedded - Use the same setting as on creation.
+     * @param payload.signers[].sign_as - Capacity for this entry, validated as on creation.
      * @returns an {@link ICostEstimate} with `total_credits`, balances, a
      * line-item `breakdown`, and a `has_sufficient_resources` gate.
      * `blocking_reason` may be `PendingPayment`, `InsufficientDocuments`, or

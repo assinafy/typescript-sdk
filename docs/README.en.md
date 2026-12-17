@@ -4,7 +4,7 @@
 
 TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs) — a Brazilian digital signature platform.
 
-Maps all 163 operations in the current official OpenAPI document (158 with SDK
+Maps all 164 operations in the current official OpenAPI document (159 with SDK
 methods; the embed session exchange and four login/password routes belong to the Assinafy app):
 accounts, OAuth 2.1 applications, users, documents, assignments,
 envelopes, embedded signing, teams, signers, signer-side flows, contract lifecycle
@@ -209,7 +209,8 @@ const renewed = await client.oauth.refreshToken({
   clientId: process.env.ASSINAFY_CLIENT_ID!,
   clientSecret: process.env.ASSINAFY_CLIENT_SECRET!,
 });
-await connection.save({ refreshToken: renewed.refresh_token });  // BEFORE using it
+// Serialize refreshes per connection. Store both replacements together before use.
+await connection.save({ accessToken: renewed.access_token, refreshToken: renewed.refresh_token });
 
 // 5 — when the user disconnects: revoke the token you saved most recently
 const current = await connection.load();             // never a retired copy
@@ -452,8 +453,8 @@ Email token requests can return `429` during a two-minute cooldown; inspect
 
 ## Endpoint coverage
 
-All 163 operations documented at https://api.assinafy.com.br/v1/docs are
-mapped: 158 have SDK methods; the embed session exchange and four login/password
+All 164 operations documented at https://api.assinafy.com.br/v1/docs are
+mapped: 159 have SDK methods; the embed session exchange and four login/password
 routes belong to the Assinafy app. Two-factor, social-login and API-key-management
 routes are app-only too and are absent from the public reference. The table below is the resource-level summary; the detailed operation
 ledger is in [API_COVERAGE.md](API_COVERAGE.md).
@@ -470,7 +471,7 @@ ledger is in [API_COVERAGE.md](API_COVERAGE.md).
 | `client.templates`    | create, list, get, update, delete, downloadPage                                                                                                                                                                                        |
 | `client.tags`         | list, create, update, delete                                                                                                                                                                                                                       |
 | `client.workspaces`   | create, list, get, update, delete, getTheme, downloadLogo, uploadLogo, deleteLogo, getStats, getUsage, getIdentity, updateIdentity, getNotificationPolicy, updateNotificationPolicy |
-| `client.teams`        | list, create, update, delete, addMembers, removeMember, moveAll, moveDocument, moveEnvelope, getCredentialReach, setCredentialReach |
+| `client.teams`        | list, create, update, delete, addMembers, removeMember, moveAll, moveDocument, moveEnvelope, moveTemplate, getCredentialReach, setCredentialReach |
 | `client.webhooks`     | listEndpoints, createEndpoint, getEndpoint, updateEndpoint, deleteEndpoint, deleteEndpointByUrl, getEndpointSecret, rotateEndpointSecret, testEndpoint, register, get, inactivate, listEventTypes, listDispatches, retryDispatch |
 | `client.fields`       | create, list, get, update, delete, validate, validateMultiple, listTypes                                                                                                                                                                           |
 | `client.oauth`        | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
@@ -601,7 +602,7 @@ always creates a new signer.
 
 ### 4. Price, then request signatures
 
-Cost estimation takes channel descriptors, not signer IDs:
+For two different email signers, the estimate only needs the channels. Include contact IDs when one signer acts in two capacities.
 
 ```ts
 const estimate = await client.assignments.estimateCost(uploaded.id, {
@@ -1075,6 +1076,46 @@ workspace. Signers without email are always created fresh. See
 
 ### Assignments
 
+To invite someone once in two capacities, use the same exact contact ID twice.
+Supply distinct `sign_as` codes and identical verification, notification, step and
+embedded settings. The estimate and charge count one signer. A virtual assignment
+returns one signer and two items. For `collect`, set `sign_as` on each of that
+contact's fields and place at least one per capacity.
+
+```ts
+const signers = (['Party', 'Witness'] as const).map(sign_as => ({ id: signerId, sign_as }));
+const quote = await client.assignments.estimateCost(documentId, { signers });
+if (!quote.has_sufficient_resources) throw new Error(quote.blocking_reason ?? 'Insufficient balance');
+const assignment = await client.assignments.create(documentId, {
+  signers, require_scroll_to_end: true, max_total_credits: quote.total_credits,
+});
+const capacities = await client.assignments.getSignerCapacities(documentId);
+// Two rows for signerId, one per capacity.
+```
+
+Templates accept one `sign_as` per signing role. Envelopes accept one per signer
+across all their documents, including later additions. Include the same capacity
+when estimating cost. Omission or null means `Sign`.
+
+Immediate and scheduled assignments accept `require_scroll_to_end`. False, null
+or omission disables it. In a custom signing page, read it when opening the document.
+
+```ts
+const page = await client.signerDocuments.getAssignment(accessCode, {
+  expand: ['require_scroll_to_end'],
+});
+// In the signer's submit handler, after verification and data confirmation
+if (page.require_scroll_to_end && !reachedEnd) throw new Error('Scroll to the end first');
+await client.signerDocuments.sign(page.id, assignment.id, accessCode, [], {
+  scrolledToEnd: reachedEnd,
+});
+```
+
+Use the actual scroll state of this document for `reachedEnd`. The declaration is
+recorded on the certificate. For `signMultiple(ids, accessCode, { scrolledToEnd })`
+it covers every listed document. A missing required declaration returns
+`400 ScrollToEndRequired`. A closed code omits the setting and cannot sign.
+
 ```ts
 // List every assignment in the workspace.
 // → { data: IAssignment[], meta?: { current_page, per_page, total, last_page } }
@@ -1125,7 +1166,7 @@ before sending — use the exported `buildAssignmentPayload()` helper, which
 applies the same validation and normalization as `create()`.
 
 ```ts
-// Estimate cost (the endpoint prices channel descriptors, not signer IDs) → ICostEstimate
+// Estimate the cost for one signer → ICostEstimate
 await client.assignments.estimateCost(documentId, { signers: [{}] }); // default Email
 // → {
 //   documents: 1, credits: 0, needs_extra_document: false, extra_document_cost: 0,
@@ -1453,9 +1494,12 @@ and send its ID. See [document tag compatibility](COMPATIBILITY.md#document-tags
 
 ### Workspaces
 
-The official create/update request schemas define `name` and
-`notification_sender_type`. The color fields shown below are retained as a
-documented compatibility extension.
+Creation and updates take `name` and `notification_sender_type`. Updates also accept
+`require_mfa`. Owners can require two-factor authentication for member logins with
+`await client.workspaces.update(accountId, { require_mfa: true })`. Enable it on the
+owner account first to avoid `409 OwnerMfaRequired`. Read the boolean with
+`workspaces.get(accountId)`. API keys and third-party OAuth grants are unaffected.
+The SDK also accepts the brand colors below.
 
 ```ts
 // Colours are 6-char hex WITHOUT a leading '#' (unlike tags, which strip it).
@@ -1520,7 +1564,7 @@ await client.workspaces.delete(restrictedAccountId, { force: true });
 
 ### Teams
 
-Teams split what a workspace sees. A document or envelope filed under a team is
+Teams split what a workspace sees. A document, envelope or template filed under a team is
 seen by its members (or, with `visibility: 'sender'`, only by its sender) and by
 owners; one under no team is seen by everyone. Creating teams, adding members
 and filing into a team need the Teams plan feature (`403 PlanRestricted`);
@@ -1536,13 +1580,20 @@ await client.teams.removeMember(team.id, userId);
 // File new work under the team, or move existing work (null: no team).
 await client.documents.upload({ filePath: './nda.pdf' }, { team_id: team.id });
 await client.documents.createFromTemplate(templateId, signers, { team_id: team.id });
+await client.templates.create({ filePath: './nda.pdf' }, { team_id: team.id });
+await client.teams.moveTemplate(templateId, team.id); // → template with team_id
 await client.teams.moveDocument(documentId, team.id);
 await client.teams.moveEnvelope(envelopeId, null); // owners only
-await client.teams.moveAll(team.id, null);         // → { documents: 12, envelopes: 2 }
+await client.teams.moveAll(team.id, null);         // → { documents: 12, envelopes: 2, templates: 3 }
 
 // A team that still holds items answers 409 unless told where they go.
 await client.teams.delete(team.id, { team_id: null });
 ```
+
+Moving a template requires `templates:write` for OAuth. A creator can file it in a team
+they belong to. Owners can also pass `null` to remove it from its team. Future documents
+inherit that team, so omit `team_id` when sending from a filed template. A different team
+returns `400`. Previously sent documents keep their team.
 
 By default, a member's API key and their apps' OAuth grants see what the member
 sees. An owner can widen a credential to every team (Teams feature) or narrow it

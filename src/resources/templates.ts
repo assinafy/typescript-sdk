@@ -8,6 +8,7 @@ import type {
 import { ValidationError } from '../errors';
 import { assertNonEmptyString, assertRecord, cleanListParams, cleanParams } from '../utils';
 import { BaseResource } from './base';
+import type { IDocumentUploadOptions } from './documents';
 import type { DocumentUploadSource } from './upload';
 
 /**
@@ -37,11 +38,13 @@ export class TemplateResource extends BaseResource {
      * @param options - `name` (display name) and an optional `accountId` override.
      * @param options.name - Multipart filename override; the source file's
      * extension is appended when absent.
+     * @param options.team_id - Optional team ID sent as a multipart field. Null leaves the template unfiled.
      * @param options.accountId - Override the client's default workspace.
      * @returns The created template (envelope unwrapped). Response shape:
      * ```jsonc
      * {
      *   "resource": "template",
+     *   "team_id": null,
      *   "id": "1000000000000000000000000017",
      *   "name": "NDA template.pdf",
      *   "document_name": "NDA template.pdf",
@@ -81,17 +84,14 @@ export class TemplateResource extends BaseResource {
      */
     async create(
         source: DocumentUploadSource,
-        options: { name?: string; accountId?: string } = {},
+        options: IDocumentUploadOptions = {},
     ): Promise<ITemplateDetailsResponse> {
         assertRecord(options, 'template upload options');
         const id = this.accountId(options.accountId);
-        const formOptions: { name?: string } = {};
-        if (options.name !== undefined) formOptions.name = options.name;
-
         const template = await this.uploadFile<ITemplateDetailsResponse>(
             `/accounts/${this.pathSegment(id, 'Account ID')}/templates`,
             source,
-            formOptions,
+            options,
             {
                 errorLabel: 'Failed to create template',
                 missingId: 'Template upload succeeded but no template ID was returned',
@@ -117,6 +117,7 @@ export class TemplateResource extends BaseResource {
      * @returns Matching templates, with pagination in `meta`. Each item:
      * ```jsonc
      * {
+     *   "team_id": null,
      *   "id": "1000000000000000000000000017",
      *   "name": "NDA template.pdf",
      *   "document_name": "nda.pdf",
@@ -175,6 +176,7 @@ export class TemplateResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "template",
+     *   "team_id": null,
      *   "id": "1000000000000000000000000017",
      *   "name": "NDA template.pdf",
      *   "document_name": "nda.pdf",
@@ -251,6 +253,7 @@ export class TemplateResource extends BaseResource {
      * ```jsonc
      * {
      *   "resource": "template",
+     *   "team_id": null,
      *   "id": "1000000000000000000000000017",
      *   "name": "NDA v2",
      *   "document_name": "nda.pdf",

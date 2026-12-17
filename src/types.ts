@@ -417,6 +417,8 @@ export interface ICreateAssignmentPayload {
     copy_receivers?: string[];
     /** Automatic e-mail reminders; `null` or omission disables them. */
     reminder?: AutomaticReminderFrequency | null;
+    /** Require each signer to scroll to the end before signing. */
+    require_scroll_to_end?: boolean | null;
     /** Field placement entries used when `method` is `collect`. */
     entries?: IAssignmentEntry[];
     /**
@@ -462,6 +464,8 @@ export interface IAssignmentEntry {
     fields: Array<{
         signer_id: string;
         field_id: string;
+        /** For a contact signing in two capacities, assign each field to one of their two capacities. */
+        sign_as?: SignerCapacity;
         /** Rectangle and presentation metadata for this field. */
         display_settings?: IDisplaySettings;
     }>;
@@ -469,9 +473,12 @@ export interface IAssignmentEntry {
 
 /** Channel descriptor accepted by assignment cost estimation. `DigitalCertificate` requires `method: 'virtual'`. */
 export interface IAssignmentCostSigner {
+    /** Use the same contact ID on both capacities to price the signer once. */
+    id?: string;
+    embedded?: boolean;
     verification_method?: AssignmentVerificationMethod;
     notification_methods?: AssignmentNotificationMethod[];
-    /** Validated as on creation; does not change the price. */
+    /** Two distinct explicit capacities with matching settings count as one signer for the same ID. */
     sign_as?: SignerCapacity | null;
     /** The signer's signing step at creation; each `DigitalCertificate` signer needs its own. */
     step?: number;
@@ -1130,6 +1137,8 @@ export interface ICreateWorkspacePayload {
 
 /** Workspace update payload. Colours follow the same 6-char-no-`#` rule as {@link ICreateWorkspacePayload}. */
 export interface IUpdateWorkspacePayload {
+    /** Owner setting for member logins. Enabling requires the owner's own MFA. */
+    require_mfa?: boolean;
     name?: string;
     /** Who signers see as the notification sender. */
     notification_sender_type?: NotificationSenderType;
@@ -1141,6 +1150,8 @@ export interface IUpdateWorkspacePayload {
 
 /** Workspace returned by account create/get/update operations. */
 export interface IWorkspaceResponse {
+    /** Whether member logins to Assinafy require two-factor authentication. */
+    require_mfa?: boolean;
     resource?: string;
     id: string;
     name: string;
@@ -1404,6 +1415,10 @@ export interface IUpdateTemplatePayload {
 
 /** Template list item (paginated). */
 export interface ITemplateListItem {
+    /** Team inherited by documents created from this template. */
+    team_id?: string | null;
+    /** Tags automatically applied to every new document from the template. */
+    default_document_tags?: IInlineTag[];
     /** `template` on a single read; absent on list rows. */
     resource?: string;
     id: string;
@@ -1475,28 +1490,12 @@ export interface ITemplateFieldPlacement {
 }
 
 /** Full template details returned by `templates.get()`. */
-export interface ITemplateDetailsResponse {
-    resource?: string;
-    id: string;
-    name: string;
-    document_name?: string | null;
-    message?: string | null;
-    status: string;
-    /** Empty until the template finishes processing (`status: 'Ready'`). */
-    pages?: IPage[];
-    roles?: ITemplateRole[];
-    /** Tags attached to the template itself. */
-    tags?: IInlineTag[];
-    /** Tags auto-applied to every document created from this template. */
-    default_document_tags?: IInlineTag[];
-    created_at: string;
-    updated_at?: string;
+export interface ITemplateDetailsResponse extends ITemplateListItem {
     [key: string]: unknown;
 }
 
 /** Signer assignment for creating a document from a template. */
-export interface ITemplateSigner {
-    role_id: string;
+export interface ITemplateSigner extends ITemplateCostSigner {
     /** Existing signer ID. Takes precedence over the email fields when present. */
     id?: string;
     /** Reuses the matching signer or creates one when `id` is omitted. */
@@ -1508,21 +1507,19 @@ export interface ITemplateSigner {
     name?: string;
     /** E.164 number, or a Brazilian one without `+`, used when the email does not match an existing signer. */
     whatsapp_phone_number?: string;
-    verification_method?: AssignmentVerificationMethod;
-    notification_methods?: AssignmentNotificationMethod[];
     /** Sign inside your app (see {@link SignerReference}); Email, Whatsapp or Bypass verification. */
     embedded?: boolean;
-    /** Positive integer controlling signing order (see {@link SignerReference}). */
-    step?: number;
 }
 
 /**
- * Role/channel descriptor used only for template cost estimation. It carries no
+ * Role/channel descriptor shared by template creation and pricing. It carries no
  * signer identity; `step` is the role's signing step at creation, which the API
  * reads to keep each `DigitalCertificate` signer alone in its step.
  */
 export interface ITemplateCostSigner {
     role_id: string;
+    /** One capacity per signer role. The API ignores it for copy receivers. */
+    sign_as?: SignerCapacity | null;
     verification_method?: AssignmentVerificationMethod;
     notification_methods?: AssignmentNotificationMethod[];
     step?: number;
@@ -1542,7 +1539,7 @@ export interface ICreateDocumentFromTemplateOptions {
     tags?: string[];
     /**
      * File the document under a team: one the caller belongs to (an owner: any
-     * team). `null` or omission: no team, visible to the whole workspace.
+     * team). A team template always uses its own team. Otherwise null or omission means no team.
      */
     team_id?: string | null;
     /**
@@ -1701,7 +1698,7 @@ export interface ICreateFieldPayload {
     is_active?: boolean;
 }
 
-/** Only supplied keys change. Pre-defined fields accept only is_active. */
+/** Only supplied keys change. Nonstandard pre-defined fields accept is_active and is_required. */
 export type IUpdateFieldPayload = Partial<ICreateFieldPayload>;
 
 /** Field type description returned by `GET /field-types`. */
@@ -2124,6 +2121,8 @@ export interface IEnvelopeListParams extends IListParams {
 
 /** An envelope signer, listed once by ID. Envelope signers take no `step`. */
 export interface IEnvelopeSignerInput {
+    /** Applies to every document this signer signs, including later additions. */
+    sign_as?: SignerCapacity | null;
     id: string;
     verification_method?: AssignmentVerificationMethod;
     notification_methods?: AssignmentNotificationMethod[];
@@ -2253,6 +2252,8 @@ export type ISigningDocument = Partial<Omit<IDocumentDetailsResponse, 'assignmen
     current_signer: ISigningCurrentSigner;
     is_signer_access_closed: boolean;
     certified_copy: ISignerCertifiedCopyStatus;
+    /** Returned on an open code when requested through getAssignment(). */
+    require_scroll_to_end?: boolean;
     /** Only with `expand: ['envelope']`; `null` outside an envelope. */
     envelope?: IDocumentEnvelopeRef | null;
 };
@@ -2274,10 +2275,16 @@ export interface ISignerDocumentListParams extends IListParams {
 export interface ISigningReadOptions {
     /** Sent as `has_accepted_terms`; records the signer's acceptance. */
     hasAcceptedTerms?: boolean;
-    /** `['envelope']` adds the envelope the code belongs to. */
-    expand?: Array<'envelope'>;
+    /** Request the code's envelope, the scroll requirement, or both. */
+    expand?: Array<'envelope' | 'require_scroll_to_end'>;
     /** With an envelope code: another document of that envelope the signer is on. */
     documentId?: string;
+}
+
+/** Signing page declarations for sign() and signMultiple(). */
+export interface ISigningOptions {
+    /** Set true only after the signer has reached the end of every document submitted. */
+    scrolledToEnd?: boolean;
 }
 
 /** Options for `documents.details()` / `documents.get()`. */
@@ -2347,6 +2354,7 @@ export interface ITeamMembersResult {
 export interface ITeamMoveResult {
     documents: number;
     envelopes: number;
+    templates?: number;
 }
 
 /** Postal address of an {@link IAccountIdentity}; every field `null` before one is saved. */

@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs) — plataforma
 brasileira de assinatura eletrônica de documentos.
 
-Mapeia as 163 operações do documento OpenAPI oficial (158 com métodos no SDK; a troca da sessão
+Mapeia as 164 operações do documento OpenAPI oficial (159 com métodos no SDK; a troca da sessão
 incorporada e quatro rotas de login/senha pertencem ao app da Assinafy):
 contas, aplicações OAuth 2.1,
 usuários, documentos, assignments, envelopes, assinatura incorporada, times, signatários, fluxos do lado
@@ -201,7 +201,8 @@ const renovado = await client.oauth.refreshToken({
   clientId: process.env.ASSINAFY_CLIENT_ID!,
   clientSecret: process.env.ASSINAFY_CLIENT_SECRET!,
 });
-await conexao.save({ refreshToken: renovado.refresh_token });  // ANTES de usar
+// Renove uma vez por conexão e salve os dois tokens juntos antes de usá-los.
+await conexao.save({ accessToken: renovado.access_token, refreshToken: renovado.refresh_token });
 
 // 5 — quando o usuário desconectar: revogue o token salvo mais recentemente
 const atual = await conexao.load();                   // nunca uma cópia aposentada
@@ -435,7 +436,7 @@ e não repita o envio em um laço.
 
 ## Cobertura de endpoints
 
-As 163 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 158 têm métodos
+As 164 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 159 têm métodos
 no SDK; a troca da sessão incorporada e quatro rotas de login/senha pertencem ao app da Assinafy.
 As rotas de dois fatores, login social e gerenciamento de chaves de API também pertencem ao app e
 não fazem parte da referência pública. A tabela abaixo
@@ -454,7 +455,7 @@ não fazem parte da referência pública. A tabela abaixo
 | `client.templates` | create, list, get, update, delete, downloadPage |
 | `client.tags` | list, create, update, delete |
 | `client.workspaces` | create, list, get, update, delete, getTheme, downloadLogo, uploadLogo, deleteLogo, getStats, getUsage, getIdentity, updateIdentity, getNotificationPolicy, updateNotificationPolicy |
-| `client.teams` | list, create, update, delete, addMembers, removeMember, moveAll, moveDocument, moveEnvelope, getCredentialReach, setCredentialReach |
+| `client.teams` | list, create, update, delete, addMembers, removeMember, moveAll, moveDocument, moveEnvelope, moveTemplate, getCredentialReach, setCredentialReach |
 | `client.webhooks` | listEndpoints, createEndpoint, getEndpoint, updateEndpoint, deleteEndpoint, deleteEndpointByUrl, getEndpointSecret, rotateEndpointSecret, testEndpoint, register, get, inactivate, listEventTypes, listDispatches, retryDispatch |
 | `client.fields` | create, list, get, update, delete, validate, validateMultiple, listTypes |
 | `client.oauth` | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
@@ -575,7 +576,7 @@ signatário correspondente; uma requisição só com nome ou só com telefone se
 
 ### 4. Orce, depois peça as assinaturas
 
-A estimativa de custo recebe descritores de canal, não IDs de signatário:
+Para dois signatários diferentes por e-mail, basta informar os canais. Inclua os IDs quando alguém assinar em duas qualificações.
 
 ```ts
 const estimativa = await client.assignments.estimateCost(enviado.id, {
@@ -1028,6 +1029,46 @@ existente com o mesmo endereço no workspace. Signatários sem e-mail são sempr
 
 ### Assignments
 
+Para convidar alguém uma única vez para assinar em duas qualificações, repita o ID
+exato do contato com códigos `sign_as` distintos. Mantenha iguais a verificação, a
+notificação, o passo e a opção `embedded`. A estimativa e a cobrança contam um
+signatário. No modo virtual a resposta traz um signatário e dois itens. Em `collect`,
+informe `sign_as` em cada campo desse contato e inclua ao menos um campo por qualificação.
+
+```ts
+const signers = (['Party', 'Witness'] as const).map(sign_as => ({ id: signerId, sign_as }));
+const custo = await client.assignments.estimateCost(documentId, { signers });
+if (!custo.has_sufficient_resources) throw new Error(custo.blocking_reason ?? 'Saldo insuficiente');
+const assignment = await client.assignments.create(documentId, {
+  signers, require_scroll_to_end: true, max_total_credits: custo.total_credits,
+});
+const qualificacoes = await client.assignments.getSignerCapacities(documentId);
+// Duas entradas para signerId, uma por qualificação.
+```
+
+Templates aceitam um `sign_as` por papel de signatário. Em envelopes, a qualificação
+vale para todos os documentos daquele signatário, inclusive os adicionados depois.
+Use o mesmo código na estimativa. Omissão ou null equivale a `Sign`.
+
+Assignments imediatos e agendados aceitam `require_scroll_to_end`. False, null ou
+omissão desativam a exigência. Em tela própria, consulte a opção ao abrir o documento.
+
+```ts
+const pagina = await client.signerDocuments.getAssignment(accessCode, {
+  expand: ['require_scroll_to_end'],
+});
+// No envio pelo signatário, após a verificação e a confirmação dos dados
+if (pagina.require_scroll_to_end && !chegouAoFim) throw new Error('Role até o fim');
+await client.signerDocuments.sign(pagina.id, assignment.id, accessCode, [], {
+  scrolledToEnd: chegouAoFim,
+});
+```
+
+Use em `chegouAoFim` o estado real da rolagem desse documento. A declaração aparece
+no certificado. Em `signMultiple(ids, accessCode, { scrolledToEnd })`, vale para todos
+os documentos da lista. Sem a declaração exigida, a API retorna `400 ScrollToEndRequired`.
+Um código encerrado omite a opção e não permite assinar.
+
 ```ts
 // Lista todos os assignments do workspace.
 // → { data: IAssignment[], meta?: { current_page, per_page, total, last_page } }
@@ -1078,7 +1119,7 @@ envio — use o helper exportado `buildAssignmentPayload()`, que aplica as mesma
 normalizações de `create()`.
 
 ```ts
-// Estimativa de custo (o endpoint orça descritores de canal, não IDs) → ICostEstimate
+// Estimativa para um signatário → ICostEstimate
 await client.assignments.estimateCost(documentId, { signers: [{}] }); // Email padrão
 // → {
 //   documents: 1, credits: 0, needs_extra_document: false, extra_document_cost: 0,
@@ -1410,8 +1451,12 @@ O contrato publicado usa IDs para anexar tags: crie ou liste a tag antes e envie
 
 ### Workspaces
 
-Os schemas oficiais de criação/atualização definem `name` e `notification_sender_type`. Os campos
-de cor abaixo ficam mantidos como extensão de compatibilidade documentada.
+A criação e a atualização aceitam `name` e `notification_sender_type`. Na atualização,
+o dono pode exigir autenticação de dois fatores no login dos membros com
+`await client.workspaces.update(accountId, { require_mfa: true })`. Ative-a primeiro
+na conta do dono para evitar `409 OwnerMfaRequired`. Consulte o valor booleano em
+`workspaces.get(accountId)`. Chaves de API e concessões OAuth de terceiros continuam
+funcionando. O SDK também aceita as cores abaixo.
 
 ```ts
 // As cores são hex de 6 caracteres SEM '#' inicial (ao contrário das tags, que o removem).
@@ -1476,7 +1521,7 @@ await client.workspaces.delete(contaRestrita, { force: true });
 
 ### Times
 
-Times separam o que cada um vê no workspace. Um documento ou envelope arquivado num time é visto
+Times separam o que cada um vê no workspace. Um documento, envelope ou template arquivado num time é visto
 pelos seus membros (ou, com `visibility: 'sender'`, só por quem o enviou) e pelos donos; sem time,
 todos o veem. Criar times, adicionar membros e arquivar num time exigem o recurso Teams do plano
 (`403 PlanRestricted`); listar, remover e tirar itens de um time, nunca. A gestão de times é só
@@ -1491,13 +1536,20 @@ await client.teams.removeMember(time.id, userId);
 // Arquive trabalho novo no time, ou mova o existente (null: nenhum time).
 await client.documents.upload({ filePath: './nda.pdf' }, { team_id: time.id });
 await client.documents.createFromTemplate(templateId, signatarios, { team_id: time.id });
+await client.templates.create({ filePath: './nda.pdf' }, { team_id: time.id });
+await client.teams.moveTemplate(templateId, time.id); // → template com team_id
 await client.teams.moveDocument(documentId, time.id);
 await client.teams.moveEnvelope(envelopeId, null); // apenas donos
-await client.teams.moveAll(time.id, null);         // → { documents: 12, envelopes: 2 }
+await client.teams.moveAll(time.id, null);         // → { documents: 12, envelopes: 2, templates: 3 }
 
 // Um time que ainda guarda itens responde 409, a menos que se diga para onde vão.
 await client.teams.delete(time.id, { team_id: null });
 ```
+
+Com OAuth, mover um template exige `templates:write`. O criador pode arquivá-lo em um
+time do qual faz parte. Donos também podem passar `null` para retirá-lo do time.
+Os próximos documentos herdam o time do template. Omita `team_id` nesse caso.
+Informar outro time gera `400`. Documentos já enviados permanecem no time de origem.
 
 Por padrão, a chave de API de um membro e as concessões OAuth dos apps dele veem o que o membro vê.
 Um dono pode ampliar uma credencial para todos os times (recurso Teams) ou restringi-la de novo,

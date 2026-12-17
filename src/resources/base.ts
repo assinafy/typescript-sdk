@@ -110,7 +110,7 @@ export abstract class BaseResource {
      *
      * @param path - Account-scoped endpoint to POST to.
      * @param source - The file, as a file path or in-memory buffer.
-     * @param formOptions - `name` (display name) and, for documents, `team_id`.
+     * @param formOptions - `name` (display name) and optional `team_id`.
      * @param labels - `errorLabel` for the request failure, `missingId` for a
      * `2xx` that returned no id.
      */

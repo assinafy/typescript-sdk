@@ -2,6 +2,7 @@ import type {
     ICreateTeamPayload,
     IEnvelope,
     IRenameDocumentResponse,
+    ITemplateDetailsResponse,
     ITeam,
     ITeamCredentialReach,
     ITeamMembersResult,
@@ -14,7 +15,7 @@ import { assertBooleanMap, assertNonEmptyString, assertRecord, cleanParams, requ
 import { BaseResource } from './base';
 
 /**
- * Teams split a workspace's documents and envelopes: an item filed under a
+ * Teams split a workspace's documents, envelopes and templates: an item filed under a
  * team is seen by its members (or only by its sender, per the team's
  * `visibility`) and by owners; an item under no team is seen by everyone.
  *
@@ -124,12 +125,12 @@ export class TeamResource extends BaseResource {
     /**
      * Delete a team (`DELETE /accounts/{accountId}/teams/{teamId}`). Owners only.
      *
-     * A team that still holds documents or envelopes answers `409` unless
+     * A team that still holds documents, envelopes or templates answers `409` unless
      * `team_id` says where they go: another team's ID, or `null` for none
      * (the whole workspace sees them; sent as an empty `team_id=`).
      *
      * @param teamId - Team to delete.
-     * @param options - `team_id`: where its documents and envelopes go first.
+     * @param options - `team_id`: where its documents, envelopes and templates go first.
      * @param accountId - Override the client's default account ID.
      * @returns Nothing; the API's `{ "deleted": true }` is discarded.
      * @throws {ValidationError} If `teamId` is missing or `team_id` is blank.
@@ -233,10 +234,10 @@ export class TeamResource extends BaseResource {
      * feature; taking items out does not. Scheduled sends of the moved
      * documents still go at their time.
      *
-     * @param teamId - Team whose documents and envelopes move.
+     * @param teamId - Team whose documents, envelopes and templates move.
      * @param targetTeamId - Destination team ID, or `null` for none.
      * @param accountId - Override the client's default account ID.
-     * @returns How many moved: `{ "documents": 12, "envelopes": 2 }`.
+     * @returns How many moved: `{ "documents": 12, "envelopes": 2, "templates": 3 }`.
      * @throws {ValidationError} If `teamId` is missing or `targetTeamId` is blank.
      * @throws {ApiError} `400` when the target is no team of the workspace or this
      * team; `403` for a non-owner, or `PlanRestricted` when moving into a team
@@ -332,6 +333,42 @@ export class TeamResource extends BaseResource {
         return this.call('Failed to move envelope to team', () =>
             this.http.put(
                 `${this.accountPath(accountId)}/envelopes/${this.pathSegment(envelopeId, 'Envelope ID')}/team`,
+                body,
+            ),
+        );
+    }
+
+    /**
+     * Move a template (`PUT /accounts/{accountId}/templates/{templateId}/team`).
+     *
+     * Send `{ "team_id": "team-1" }` or `{ "team_id": null }`. Future documents
+     * inherit the team. Previously sent documents keep their filing.
+     *
+     * @param templateId - Template to move.
+     * @param teamId - A team the creator belongs to. Owners can choose any team or null for none.
+     * @param accountId - Override the client's default workspace.
+     * @returns The updated template, with its pages, roles and tags.
+     * ```jsonc
+     * {
+     *   "resource": "template", "id": "tpl-1", "team_id": "team-1",
+     *   "name": "Agreement.pdf", "document_name": "Agreement.pdf", "message": null,
+     *   "status": "Ready", "pages": [], "roles": [], "tags": [], "default_document_tags": [],
+     *   "created_at": "2026-12-10T12:00:00Z", "updated_at": "2026-12-17T10:00:00Z"
+     * }
+     * ```
+     * @throws {ValidationError} For missing IDs or a blank team ID.
+     * @throws {ApiError} `400` for an invalid team, `401` without credentials,
+     * `403` for permissions, plan or missing `templates:write`, `404` for an inaccessible template.
+     * @example
+     * ```ts
+     * await client.teams.moveTemplate(template.id, team.id);
+     * ```
+     */
+    async moveTemplate(templateId: string, teamId: string | null, accountId?: string): Promise<ITemplateDetailsResponse> {
+        const body = { team_id: targetTeam(teamId) };
+        return this.call('Failed to move template to team', () =>
+            this.http.put(
+                `${this.accountPath(accountId)}/templates/${this.pathSegment(templateId, 'Template ID')}/team`,
                 body,
             ),
         );

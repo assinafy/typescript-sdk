@@ -61,7 +61,7 @@ export class WorkspaceResource extends BaseResource {
      * optional `notification_sender_type` (`User` or `Account`). Optional brand
      * colours use six hex characters without
      * a leading `#`.
-     * @returns The created workspace. Only these fields are returned; read
+     * @returns The created workspace. Read
      * `roles`, `is_delete_allowed` and `limits` with {@link WorkspaceResource.get}:
      * ```jsonc
      * {
@@ -69,6 +69,7 @@ export class WorkspaceResource extends BaseResource {
      *   "name": "Acme Legal",
      *   "primary_color": "ff0066",
      *   "secondary_color": "0066ff",
+     *   "require_mfa": false,
      *   "notification_sender_type": "Account",
      *   "created_at": "2026-05-12T18:05:11Z"
      * }
@@ -119,6 +120,7 @@ export class WorkspaceResource extends BaseResource {
      *       "primary_color": null,
      *       "secondary_color": null,
      *       "notification_sender_type": "User",
+     *       "require_mfa": false,
      *       "roles": ["owner"],
      *       "is_delete_allowed": true,
      *       "created_at": "2026-05-12T18:05:11Z"
@@ -163,6 +165,7 @@ export class WorkspaceResource extends BaseResource {
      *   "roles": ["owner"],
      *   "is_delete_allowed": true,
      *   "limits": { "webhook_endpoints": 3 },
+     *   "require_mfa": false,
      *   "signing_features": {            // only with expand: 'signing_features'
      *     "DigitalCertificate": true,
      *     "VerificationIdDocumentFaceMatchBasic": true,
@@ -304,9 +307,14 @@ export class WorkspaceResource extends BaseResource {
      *   "taxpayer_id": "12345678000195",
      *   "phone_number": "48999999999",
      *   "email": "contato@exemplo.com.br",
-     *   "address": { "line1": "Rua das Flores", "house_number": "123", "neighborhood": "Centro", "postal_code": "88800-000", … },
+     *   "municipal_inscription": null, "state_inscription": null,
+     *   "company": "Clínica Exemplo LTDA",
+     *   "address": {
+     *     "line1": "Rua das Flores", "line2": null, "house_number": "123",
+     *     "neighborhood": "Centro", "city": "Criciúma", "state": "SC", "postal_code": "88800-000"
+     *   },
+     *   "created_at": "2026-12-10T12:00:00Z",
      *   "updated_at": "2026-12-11T12:00:00Z"
-     *   // … the remaining AccountIdentity fields
      * }
      * ```
      * @throws {ValidationError} If `accountId` is missing or the payload is not an object.
@@ -604,6 +612,7 @@ export class WorkspaceResource extends BaseResource {
      * ```jsonc
      * {
      *   "name": "Example Workspace",
+     *   "require_mfa": true,
      *   "notification_sender_type": "Account",
      *   "primary_color": "336699",
      *   "secondary_color": null
@@ -611,10 +620,12 @@ export class WorkspaceResource extends BaseResource {
      * ```
      *
      * @param accountId - The workspace to update.
-     * @param payload - Official fields are `name` and
+     * @param payload - Workspace settings including `name` and
      * `notification_sender_type` (`User` or `Account`). Brand colours use six
      * hex characters without a leading `#`;
      * pass `null` to clear one.
+     * @param payload.require_mfa - Require two-factor authentication for member logins
+     * to Assinafy. API keys and third-party OAuth grants are unaffected.
      * @returns The updated workspace, with the same fields as
      * {@link WorkspaceResource.create} returns:
      * ```jsonc
@@ -623,14 +634,16 @@ export class WorkspaceResource extends BaseResource {
      *   "name": "Acme Legal (Renamed)",
      *   "primary_color": "ff0066",
      *   "secondary_color": "0066ff",
+     *   "require_mfa": true,
      *   "notification_sender_type": "Account",
      *   "created_at": "2026-05-12T18:05:11Z"
      * }
      * ```
      * @throws {ValidationError} If `accountId` is missing or `payload` is not
-     * an object.
-     * @throws {ApiError} `400` for an invalid colour; `404` if the workspace
-     * does not exist.
+     * an object, or `require_mfa` is not a boolean.
+     * @throws {ApiError} `400` for an invalid colour, `403` for insufficient permissions,
+     * `404` for a missing workspace, `409 OwnerMfaRequired` if the owner tries to
+     * enable the policy before enabling two-factor authentication on their own account.
      *
      * @example
      * ```ts
@@ -649,6 +662,11 @@ export class WorkspaceResource extends BaseResource {
         validateWorkspaceColor(payload.secondary_color, 'secondary_color', true);
         const id = this.requireId(accountId, 'Account ID');
         const body: IUpdateWorkspacePayload = {};
+        const requireMfa = payload.require_mfa;
+        if (requireMfa !== undefined) {
+            if (typeof requireMfa !== 'boolean') throw new ValidationError('require_mfa must be a boolean');
+            body.require_mfa = requireMfa;
+        }
         if (payload.name !== undefined) body.name = payload.name;
         if (payload.notification_sender_type !== undefined) {
             body.notification_sender_type = payload.notification_sender_type;

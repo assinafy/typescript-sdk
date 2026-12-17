@@ -48,7 +48,7 @@ describe('ScheduledSendResource', () => {
         for (const expires_at of [undefined, null, 1_800_000_000, '2027-01-15T12:00:00']) {
             const payload = {
                 signer_ids: ['signer-1'], copy_receivers: ['copy-1'], send_at: 1_799_000_000,
-                reminder: 'weekly' as const,
+                reminder: 'weekly' as const, require_scroll_to_end: true,
                 ...(expires_at === undefined ? {} : { expires_at }),
             };
             expect(await resource.createAssignment('doc/1', payload)).toEqual(pending);
@@ -56,7 +56,7 @@ describe('ScheduledSendResource', () => {
             expect(calls.at(-1)).toEqual({
                 method: 'POST', url: '/documents/doc%2F1/scheduled-sends', config: undefined,
                 body: { method: 'virtual', signers: [{ id: 'signer-1' }], copy_receiver_ids: ['copy-1'],
-                    reminder: 'weekly', send_at: payload.send_at,
+                    reminder: 'weekly', require_scroll_to_end: true, send_at: payload.send_at,
                     ...(expires_at === undefined ? {} : { expires_at }) },
             });
         }
@@ -66,7 +66,7 @@ describe('ScheduledSendResource', () => {
         const { http, calls } = recordingHttp({ ...pending, type: 'envelope' });
         const resource = new ScheduledSendResource(http, 'default');
         const payload = {
-            name: 'Agreement', signers: [{ id: 'signer-1' }],
+            name: 'Agreement', signers: [{ id: 'signer-1', sign_as: 'Witness' as const }],
             documents: [{ id: 'doc-1', signer_ids: ['signer-1'], expires_at: null }],
             send_at: '2026-12-01T12:00:00', reminder: 'daily' as const, max_total_credits: 0,
         };

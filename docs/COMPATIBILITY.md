@@ -208,11 +208,16 @@ before making the request.
 
 ## Template management extensions
 
-The official OpenAPI document contains only:
+The public reference includes listing templates and moving them between teams.
 
 ```text
 GET /v1/accounts/{accountId}/templates
+PUT /v1/accounts/{accountId}/templates/{templateId}/team
 ```
+
+Use `teams.moveTemplate(templateId, teamId)` with `templates:write` for OAuth.
+Future documents inherit the template's team. A conflicting team on creation
+returns `400`. Owners can remove the filing with an explicit null team ID.
 
 Existing integrations can also use these routes:
 
@@ -277,7 +282,9 @@ for usage details. Team visibility affects document counts.
 ## Account branding fields
 
 The official account create/update request schemas define `name` and
-`notification_sender_type`. The response includes `primary_color` and
+`notification_sender_type`. Updates also accept a boolean `require_mfa` for
+member logins. Enabling it requires two-factor authentication on the owner's
+own account (`409 OwnerMfaRequired`). The response includes `primary_color` and
 `secondary_color`. The SDK also retains those two color fields as optional
 create/update inputs. Account colors must be six hexadecimal characters without
 a leading `#`. `getTheme`, `downloadLogo`, `uploadLogo`, and `deleteLogo` are
@@ -290,8 +297,8 @@ override for unrelated deletion restrictions.
 ## Field definitions
 
 Create requires `type` and `name`. Create and update accept nullable `regex`,
-`is_required`, `is_active`, `choices` and `display`. Pre-defined fields allow
-only `is_active` changes. A choice field requires 2–20 distinct labels.
+`is_required`, `is_active`, `choices` and `display`. Standard fields are fixed. Other pre-defined
+fields allow changes to `is_active` and `is_required`. A choice field requires 2–20 distinct labels.
 The layout defaults to `menu` and can be set to `radio`. Updating the labels
 leaves existing assignment items with the choices originally offered.
 
@@ -332,8 +339,8 @@ estimation with `ValidationError.errors.code` set to
 `digital_certificate_requires_virtual_method`.
 
 Both cost estimates apply the one-certificate-signer-per-step rule too, and
-the API reads each signer's `step` there although the published estimate
-schemas omit it; signers without a `step` share one step. The SDK forwards
+the API reads each signer's `step`, even on template estimates where the
+schema omits it. Signers without a `step` share one step. The SDK forwards
 `step` on assignment and template estimates, so send the creation steps when
 estimating. Assignment estimates check the signing order locally, as creation
 does.
@@ -420,7 +427,11 @@ signer is done (with every document of an envelope); reads then return only
 `id`, `name`, `status`, `current_signer`, `certified_copy` and `envelope`, with
 `is_signer_access_closed: true`, and every other signer route answers `410`.
 An envelope code opens another of its documents with `getAssignment(code, {
-documentId })`, and `expand: ['envelope']` names the envelope.
+documentId })`, and `expand: ['envelope']` names the envelope. On an open
+code, `expand: ['require_scroll_to_end']` reads the scroll requirement.
+If required, the page waits until the signer reaches the end before supplying
+`{ scrolledToEnd: true }` to `sign` or `signMultiple`. The latter declaration
+covers all listed documents.
 
 `getAssignment()` uses `GET /sign`, but the API records the signer as having
 viewed the assignment. The SDK therefore excludes this request from automatic
@@ -444,8 +455,7 @@ it reusable on later documents. Other media types remain a deprecated overload. 
 ## Uploads and expiration reset
 
 Document and template upload accept PDF, DOC, DOCX or ODT, at most 25 MB and
-2,000 pages. The multipart body carries `file` and, on document uploads, optional
-`team_id`. The filename keeps
+2,000 pages. The multipart body carries `file` and optional `team_id`. The filename keeps
 the real extension, which the API uses to recognise the format.
 
 Assignment expiration accepts an ISO-8601 date (ending at 23:59 UTC), a
@@ -462,6 +472,6 @@ and `has_sufficient_credits`.
 
 ## Authenticated-user response variants
 
-`GET /users/self` answers `{ user, accounts }` while the published schema
-documents a bare `AuthUser`. `users.getCurrent()` accepts both forms and returns
-the user as `IAuthenticatedUser`.
+`GET /users/self` returns `{ user, accounts }`. The SDK also accepts a bare
+`AuthUser` and returns the user as `IAuthenticatedUser` in both cases.
+Use `workspaces.list()` to retrieve the accounts.

@@ -67,7 +67,7 @@ const payload: ICreateEnvelopePayload = {
     reminder: 'weekly',
     max_total_credits: 2,
     signers: [
-        { id: 'signer-1', verification_method: 'Bypass', notification_methods: ['Bypass'], embedded: true },
+        { id: 'signer-1', sign_as: 'Party', verification_method: 'Bypass', notification_methods: ['Bypass'], embedded: true },
         { id: 'signer-2', verification_method: 'DigitalCertificate', notification_methods: ['Email'] },
     ],
     documents: [
@@ -126,7 +126,7 @@ describe('EnvelopeResource', () => {
                 reminder: 'weekly',
                 max_total_credits: 2,
                 signers: [
-                    { id: 'signer-1', verification_method: 'Bypass', notification_methods: ['Bypass'], embedded: true },
+                    { id: 'signer-1', sign_as: 'Party', verification_method: 'Bypass', notification_methods: ['Bypass'], embedded: true },
                     { id: 'signer-2', verification_method: 'DigitalCertificate', notification_methods: ['Email'] },
                 ],
                 documents: [
@@ -177,6 +177,7 @@ describe('EnvelopeResource', () => {
             (value) => { value.signers = 'signer' as never; },
             (value) => { value.signers = [null as never]; },
             (value) => { value.signers = [{ id: ' ' }]; },
+            (value) => { value.signers = [{ id: 's1', sign_as: 'party' as never }]; },
             (value) => { value.signers = [{ id: 's1', verification_method: 'Sms' as never }]; },
             (value) => { value.signers = [{ id: 's1', verification_method: 'Email', notification_methods: ['Whatsapp'] }]; },
             (value) => { value.signers = [{ id: 's1', embedded: 'yes' as never }]; },

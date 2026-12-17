@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = 'f7a95bb70b014a64f6ae6559124cc3923f1c7566dd05f03b75cf4c8b38767d52';
+const EXPECTED_CONTRACT_FINGERPRINT = 'e14983ad59080eea78ab23ac7cfc8e2f853f8978b2de34e7d2ac98ea03944cd8';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -133,6 +133,12 @@ function validateProductionStructure(spec: OpenApiDocument): number {
         checked++;
     };
 
+    requireValue(
+        at(requestSchema(spec, '/v1/accounts/{accountId}', 'put'), 'properties', 'require_mfa', 'type') === 'boolean'
+            && at(schemaOf(spec, 'Account'), 'properties', 'require_mfa', 'type') === 'boolean'
+            && at(schemaOf(spec, 'AuthAccount'), 'properties', 'require_mfa', 'type') === 'boolean',
+        'workspace MFA policy must be a boolean on update and read',
+    );
     const activitiesPath = '/v1/documents/{documentId}/activities';
     const activitiesParameters = at(spec, 'paths', activitiesPath, 'get', 'parameters');
     for (const name of ['Page', 'PerPage']) {
@@ -261,6 +267,7 @@ function validateProductionStructure(spec: OpenApiDocument): number {
                     'notification_methods',
                     'embedded',
                     'step',
+                    'sign_as',
                 ],
             ),
         'template signer identity and channel fields changed',
@@ -688,7 +695,7 @@ function validateSigningSurfaces(
         sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties')),
             ['name', 'message', 'reminder', 'max_total_credits', 'signers', 'documents'])
             && sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'signers', 'items', 'properties')),
-                ['id', 'verification_method', 'notification_methods', 'embedded'])
+                ['id', 'verification_method', 'notification_methods', 'embedded', 'sign_as'])
             && sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeDocumentRequest'), 'properties')),
                 ['id', 'method', 'entries', 'signer_ids', 'expires_at', 'copy_receiver_ids'])
             && at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'signers', 'maxItems') === 20
@@ -790,7 +797,7 @@ function validateSigningSurfaces(
         'webhook secret rotation overlap or test delivery changed',
     );
     requireValue(
-        sameMembers(at(parameter(spec, '/v1/sign', 'get', 'expand'), 'schema', 'items', 'enum'), ['envelope'])
+        sameMembers(at(parameter(spec, '/v1/sign', 'get', 'expand'), 'schema', 'items', 'enum'), ['envelope', 'require_scroll_to_end'])
             && at(parameter(spec, '/v1/sign', 'get', 'document_id'), 'in') === 'query'
             && sameMembers(at(parameter(spec, '/v1/documents/{documentId}', 'get', 'expand'), 'schema', 'items', 'enum'),
                 ['envelope_id', 'envelope'])
@@ -828,14 +835,37 @@ function validateSchedulingStructure(spec: OpenApiDocument): number {
         'Landlord', 'Tenant', 'Buyer', 'Seller', 'AttorneyInFact', 'LegalRepresentative',
         'Employer', 'Employee',
     ];
-    for (const suffix of ['', '/estimate-cost']) {
-        const capacity = at(body(`/v1/documents/{documentId}/assignments${suffix}`),
-            'properties', 'signers', 'items', 'properties', 'sign_as');
-        const values = at(capacity, 'enum');
-        check(Array.isArray(values) && values.includes(null)
-            && sameMembers(values.filter((value) => value !== null), capacities),
-        'assignment sign_as must preserve the documented nullable capacities');
+    const assignment = '/v1/documents/{documentId}/assignments';
+    const template = '/v1/accounts/{accountId}/templates/{templateId}';
+    for (const request of [
+        body(assignment), body(`${assignment}/estimate-cost`),
+        body(`${template}/documents`), body(`${template}/documents/estimate-cost`),
+        schemaOf(spec, 'EnvelopeCreateRequest'),
+    ]) {
+        check(sameMembers(at(request, 'properties', 'signers', 'items', 'properties', 'sign_as', 'enum'),
+            [...capacities, null]), 'signer capacities must match across create and estimate requests');
     }
+    check(sameMembers(at(body(assignment), 'properties', 'entries', 'items', 'properties', 'fields', 'items',
+        'properties', 'sign_as', 'enum'), capacities), 'collect fields must identify the signer capacity');
+    const costSigner = at(body(`${assignment}/estimate-cost`), 'properties', 'signers', 'items', 'properties');
+    check(at(costSigner, 'id', 'type') === 'string' && at(costSigner, 'embedded', 'type') === 'boolean',
+        'estimates must identify a signer in two capacities');
+    for (const path of [assignment, '/v1/documents/{documentId}/scheduled-sends']) {
+        check(sameMembers(at(body(path), 'properties', 'require_scroll_to_end', 'type'), ['boolean', 'null']),
+            `${path} must accept a scroll requirement`);
+    }
+    const scroll = at(spec, 'components', 'parameters', 'ScrolledToEnd');
+    check(at(scroll, 'name') === 'scrolled_to_end' && at(scroll, 'in') === 'query'
+        && at(scroll, 'schema', 'type') === 'boolean', 'scroll declaration must be a boolean query parameter');
+    for (const [path, method] of [[`${assignment}/{assignmentId}`, 'post'], ['/v1/signers/documents/sign-multiple', 'put']] as const) {
+        const params = at(spec, 'paths', path, method, 'parameters');
+        check(Array.isArray(params) && params.some(p => at(p, '$ref') === '#/components/parameters/ScrolledToEnd'),
+            `${path} must accept the scroll declaration`);
+    }
+    const move = requestSchema(spec, `${template}/team`, 'put');
+    check(sameMembers(at(move, 'required'), ['team_id'])
+        && sameMembers(at(move, 'properties', 'team_id', 'type'), ['string', 'null'])
+        && isRecord(at(schemaOf(spec, 'Template'), 'properties', 'team_id')), 'template team filing changed');
     check(isRecord(at(spec, 'paths', '/v1/signature', 'post', 'requestBody', 'content', 'image/jpeg')),
         'signature uploads must accept JPEG');
     check(at(spec, 'paths', '/v1/documents/{documentId}/watchers', 'put', 'requestBody',

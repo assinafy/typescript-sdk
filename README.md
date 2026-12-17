@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs), com suporte
 a Node.js e Bun, tipos completos e builds ESM/CJS.
 
-O SDK mapeia as 163 operações do OpenAPI publicado (158 com métodos; a troca da sessão incorporada
+O SDK mapeia as 164 operações do OpenAPI publicado (159 com métodos; a troca da sessão incorporada
 e quatro rotas de login/senha pertencem ao app da Assinafy), além das
 extensões de compatibilidade mantidas
 pela API. A referência completa, com payloads, respostas, erros e exemplos de cada recurso, está no
@@ -125,12 +125,18 @@ O [manual de configuração](docs/README.md#configuração) explica retentativas
    estado `pending`, `sent` ou `failed`; cancele um documento e mantenha-o com
    `client.documents.cancel()`.
 8. Separe o que cada equipe vê com `client.teams` (recurso Teams do plano) e arquive documentos
-   com `team_id` no envio.
+   ou templates com `team_id` no envio. Use `teams.moveTemplate()` para mudar o time dos próximos envios.
 
 WhatsApp, biometria com documento e face, certificado digital ICP-Brasil e a verificação `Bypass`
 (habilitada por conta) têm pré-requisitos específicos; `workspaces.get(id, { expand:
 'signing_features' })` informa quais o plano habilita. O SDK representa A1 e A3 como `DigitalCertificate`; a mídia é escolhida pelo
 signatário no navegador. Consulte os [ramos de assinatura](docs/README.md#ramos-pagos-de-assinatura).
+
+Quando alguém assina em duas qualificações, use o mesmo ID de contato e dois valores
+distintos de `sign_as` na estimativa e no assignment. Para exigir a rolagem até o fim,
+defina `require_scroll_to_end: true` na criação. Uma tela de assinatura própria deve
+consultar essa opção e aguardar a rolagem antes de confirmá-la.
+Veja os [exemplos de assignments](docs/README.md#assignments).
 
 ## Recursos da API
 
@@ -142,7 +148,7 @@ signatário no navegador. Consulte os [ramos de assinatura](docs/README.md#ramos
 | `client.envelopes` | Vários documentos aos mesmos signatários, um convite e uma cobrança |
 | `client.embed` | Origens e sessões de uso único para assinar dentro do seu app |
 | `client.scheduledSends` | Assignments e envelopes agendados |
-| `client.teams` | Times, membros, arquivamento de documentos e envelopes e alcance das credenciais |
+| `client.teams` | Times, membros, arquivamento de documentos, envelopes e templates e alcance das credenciais |
 | `client.contracts` | Termos, famílias, renovação e encerramento de contratos |
 | `client.templates`, `client.tags`, `client.fields` | Conteúdo reutilizável, caixas de seleção e campos de escolha única |
 | `client.workspaces`, `client.users` | Workspace, identidade da conta, tema, uso do plano, política de notificações e preferências |

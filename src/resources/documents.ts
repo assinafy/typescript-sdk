@@ -43,12 +43,13 @@ import {
     requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
-import type { DocumentUploadSource, UploadFormOptions } from './upload';
+import type { DocumentUploadSource } from './upload';
 import { withoutCredentials } from '../support/transport';
-import { validateAssignmentSignerOptions } from './assignments';
+import { projectSignerOptions } from './assignments';
 
 export type { DocumentUploadSource } from './upload';
 
+/** Check polling limits before the combined workflow uploads a file. */
 export function validateDocumentWaitOptions(
     options: { maxWaitMs?: number; pollIntervalMs?: number },
 ): void {
@@ -176,15 +177,10 @@ export class DocumentResource extends BaseResource {
     ): Promise<IDocumentUploadResponse> {
         assertRecord(options, 'document upload options');
         const accountId = this.accountId(options.accountId);
-        const formOptions: UploadFormOptions = {};
-        if (options.name !== undefined) formOptions.name = options.name;
-        // `null`, like omission, files it under no team: no field is sent.
-        if (options.team_id !== undefined && options.team_id !== null) formOptions.team_id = options.team_id;
-
         const document = await this.uploadFile<IDocumentUploadResponse>(
             `/accounts/${this.pathSegment(accountId, 'Account ID')}/documents`,
             source,
-            formOptions,
+            options,
             {
                 errorLabel: 'Document upload failed',
                 missingId: 'Upload succeeded but no document ID was returned',
@@ -865,8 +861,17 @@ export class DocumentResource extends BaseResource {
      *   "declined_by": null,
      *   "tags": [],
      *   "team_id": null,                     // team the document is filed under
-     *   "assignment": { "id": "100000…", "status": "rejected", "signers": [ … ] },
-     *   "pages": [ … ],
+     *   "assignment": {
+     *     "id": "assignment_example", "document_id": "1000000000000000000000000001",
+     *     "method": "virtual", "message": null, "expires_at": null, "copy_receivers": [],
+     *     "signers": [{ "id": "signer_example", "full_name": "Example Signer", "completed": false }],
+     *     "items": [{ "id": "item_example", "signer": { "id": "signer_example" },
+     *       "page": null, "field": null, "value": null, "completed": false }],
+     *     "summary": { "signer_count": 1, "completed_count": 0,
+     *       "signers": [{ "id": "signer_example", "completed": false }] }
+     *   },
+     *   "pages": [{ "id": "page_example", "number": 1, "height": 1651, "width": 1275,
+     *     "download_url": "https://api.assinafy.com.br/v1/documents/doc_example/pages/page_example/download" }],
      *   "created_at": "2026-07-19T17:24:43Z",
      *   "updated_at": "2026-07-20T09:02:11Z"
      * }
@@ -1128,7 +1133,8 @@ export class DocumentResource extends BaseResource {
      * @param signers - Role-to-signer bindings (each with `role_id` and either
      * an existing `id` or an `email` with a non-blank `name`; email creation
      * also accepts `whatsapp_phone_number`). `verification_method`,
-     * `notification_methods`, and `step` are optional.
+     * `notification_methods`, `embedded`, `sign_as` and `step` are optional.
+     * A signer role can specify one capacity. Copy receiver capacities are ignored.
      * Only one notification method is allowed per signer; when only one of the
      * verification/notification fields is supplied, the API infers the other.
      * `DigitalCertificate` requires the feature plus a signer `government_id`,
@@ -1149,7 +1155,8 @@ export class DocumentResource extends BaseResource {
      * date-time. Unix seconds are also accepted. Null, zero or empty text sets no deadline.
      * @param options.editor_fields - Template editor values as `{ field_id, value }` entries.
      * @param options.tags - Tag names attached to the generated document.
-     * @param options.team_id - Team to file the document under, or `null` for none.
+     * @param options.team_id - A team template always files documents in its own team.
+     * Otherwise choose a team or use null for none.
      * @param options.max_total_credits - Credit ceiling: the API refuses with
      * `409 CreditCeilingExceeded` when the document would cost more. A cost
      * that rises after acceptance ends the document `failed` instead.
@@ -1273,7 +1280,7 @@ export class DocumentResource extends BaseResource {
      *
      * @param templateId - The template that would be instantiated.
      * @param signers - One channel descriptor per template role. Cost requests
-     * use `role_id`, `verification_method`, `notification_methods`, and the
+     * use `role_id`, `verification_method`, `notification_methods`, optional `sign_as` and the
      * role's creation `step`, which the API reads to keep each
      * `DigitalCertificate` signer alone in its step; they send no signer ID,
      * and editor roles are ignored by the cost calculation.
@@ -1659,15 +1666,8 @@ function normaliseTemplateSigners(signers: ITemplateSigner[]): ITemplateSigner[]
     if (!Array.isArray(signers) || signers.length === 0) {
         throw new ValidationError('At least one template signer is required');
     }
-    const normalised = signers.map((signer, index) => {
-        if (!signer || typeof signer !== 'object') {
-            throw new ValidationError(`Template signer ${index + 1} is invalid`);
-        }
-        if (typeof signer.role_id !== 'string' || !signer.role_id.trim()) {
-            throw new ValidationError(`Template signer ${index + 1} requires role_id`);
-        }
-        validateAssignmentSignerOptions(signer, `Template signer ${index + 1}`);
-        const projected: ITemplateSigner = { role_id: signer.role_id };
+    return signers.map((signer, index) => {
+        const projected = templateRole(signer, index);
         if (signer.id !== undefined) {
             if (typeof signer.id !== 'string' || !signer.id.trim()) {
                 throw new ValidationError(`Template signer ${index + 1} id must be non-empty`);
@@ -1693,18 +1693,8 @@ function normaliseTemplateSigners(signers: ITemplateSigner[]): ITemplateSigner[]
                 projected.whatsapp_phone_number = signer.whatsapp_phone_number;
             }
         }
-        if (signer.verification_method !== undefined) {
-            projected.verification_method = signer.verification_method;
-        }
-        if (signer.notification_methods !== undefined) {
-            projected.notification_methods = [...signer.notification_methods];
-        }
-        if (signer.embedded !== undefined) projected.embedded = signer.embedded;
-        if (signer.step !== undefined) projected.step = signer.step;
         return projected;
     });
-    // Only the API knows which role IDs are signers versus editors or copy receivers.
-    return normalised;
 }
 
 const DETAIL_EXPANSIONS = new Set<string>(['envelope_id', 'envelope']);
@@ -1746,25 +1736,21 @@ function normaliseTemplateCostSigners(signers: ITemplateCostSigner[]): ITemplate
     if (!Array.isArray(signers) || signers.length === 0) {
         throw new ValidationError('At least one template role is required for cost estimation');
     }
-    const normalised = signers.map((signer, index) => {
-        if (!signer || typeof signer !== 'object') {
-            throw new ValidationError(`Template cost signer ${index + 1} is invalid`);
-        }
-        if (typeof signer.role_id !== 'string' || !signer.role_id.trim()) {
-            throw new ValidationError(`Template cost signer ${index + 1} requires role_id`);
-        }
-        validateAssignmentSignerOptions(signer, `Template cost signer ${index + 1}`);
-        const descriptor: ITemplateCostSigner = { role_id: signer.role_id };
-        if (signer.verification_method !== undefined) {
-            descriptor.verification_method = signer.verification_method;
-        }
-        if (signer.notification_methods !== undefined) {
-            descriptor.notification_methods = signer.notification_methods;
-        }
-        if (signer.step !== undefined) descriptor.step = signer.step;
-        return descriptor;
+    return signers.map((signer, index) => {
+        const role = templateRole(signer, index);
+        // Only template creation takes the embedded flag.
+        delete role.embedded;
+        return role;
     });
-    return normalised;
+}
+
+// Only the API knows which roles sign, edit or receive copies.
+function templateRole(signer: ITemplateCostSigner, index: number): ITemplateSigner {
+    const label = `Template signer ${index + 1}`;
+    assertRecord(signer, label);
+    const { role_id } = signer;
+    assertNonEmptyString(role_id, `${label} role_id`);
+    return { role_id, ...projectSignerOptions(signer, label) };
 }
 
 function validateWaitOption(value: number, name: 'maxWaitMs' | 'pollIntervalMs'): void {

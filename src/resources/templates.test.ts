@@ -40,13 +40,14 @@ describe('TemplateResource', () => {
         const templates = new TemplateResource(http, 'acc');
         const result = await templates.create(
             { buffer: Buffer.from('%PDF-1.4 test'), fileName: 'doc.pdf' },
-            { name: 'My Template' },
+            { name: 'My Template', team_id: 'team-1' },
         );
 
         expect(calls[0]?.method).toBe('POST');
         expect(calls[0]?.url).toBe('/accounts/acc/templates');
         const form = calls[0]?.body as FormData;
         expect(form).toBeInstanceOf(FormData);
+        expect(form.get('team_id')).toBe('team-1');
         // The API derives the display name from the file part's filename and
         // ignores a separate `name` field, so `name` must ride on the filename.
         // The templates endpoint 415s on a filename without an accepted
@@ -60,6 +61,16 @@ describe('TemplateResource', () => {
         // envelope unwrapped → template object
         expect(result.id).toBe('tmpl-1');
         expect(result.status).toBe('Uploaded');
+    });
+
+    test('omits a null upload team and refuses blank team IDs before sending', async () => {
+        const { http, calls } = mockHttp();
+        const resource = new TemplateResource(http, 'acc');
+        const source = { buffer: Buffer.from('%PDF-1.4'), fileName: 'doc.pdf' };
+        await expect(resource.create(source, { team_id: ' ' })).rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toHaveLength(0);
+        await resource.create(source, { team_id: null });
+        expect((calls[0]?.body as FormData).has('team_id')).toBe(false);
     });
 
     test('create falls back to the real file name when no name is given', async () => {

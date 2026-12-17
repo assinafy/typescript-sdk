@@ -9,6 +9,7 @@ import type {
     ISignerDocumentListParams,
     ISigningDocument,
     ISigningReadOptions,
+    ISigningOptions,
     ISignFieldEntry,
     ISigner,
     ISignerSelf,
@@ -126,13 +127,14 @@ export class SignerDocumentsResource extends BaseResource {
     async getCurrent(
         signerId: string,
         signerAccessCode: string,
-        options: Pick<ISigningReadOptions, 'expand'> = {},
+        options: { expand?: Array<'envelope'> } = {},
     ): Promise<ISigningDocument> {
         const sid = this.requireId(signerId, 'Signer ID');
         const code = this.requireId(signerAccessCode, 'signer-access-code');
+        assertRecord(options, 'signing read options');
         return this.call('Failed to fetch current signer document', () =>
             this.http.get(`/signers/${this.pathSegment(sid, 'Signer ID')}/document`, {
-                params: { 'signer-access-code': code, ...signingReadParams(options) },
+                params: { 'signer-access-code': code, ...expandParam(options.expand, CURRENT_EXPANSIONS) },
             }),
         );
     }
@@ -420,6 +422,9 @@ export class SignerDocumentsResource extends BaseResource {
      * ```
      *
      * @param documentIds - Non-empty array of document IDs to sign.
+     * @param options - Signing page declarations.
+     * @param options.scrolledToEnd - Send `scrolled_to_end=true` only after the signer reaches
+     * the end of every listed document. A missing required declaration returns `400 ScrollToEndRequired`.
      * @param signerAccessCode - The signer's access code, from their signing link.
      * @returns Resolves when the API acknowledges the operation. The documented
      *   empty-array response data is intentionally discarded.
@@ -444,14 +449,14 @@ export class SignerDocumentsResource extends BaseResource {
      * );
      * ```
      */
-    async signMultiple(documentIds: string[], signerAccessCode: string): Promise<void> {
+    async signMultiple(documentIds: string[], signerAccessCode: string, options: ISigningOptions = {}): Promise<void> {
         assertDocumentIds(documentIds);
         const code = this.requireId(signerAccessCode, 'signer-access-code');
         return this.callVoid('Failed to sign multiple documents', () =>
             this.http.put(
                 '/signers/documents/sign-multiple',
                 { document_ids: documentIds },
-                { params: { 'signer-access-code': code } },
+                { params: signingParams(code, options) },
             ),
         );
     }
@@ -1028,7 +1033,8 @@ export class SignerDocumentsResource extends BaseResource {
      * @param options - `true`/`false` (the `has_accepted_terms` query, kept for
      *   existing calls) or an options object:
      *   `hasAcceptedTerms` (an explicit `false` is still sent), `expand:
-     *   ['envelope']` (adds the code's envelope), and `documentId` (with an
+     *   ['envelope', 'require_scroll_to_end']` (envelope and scroll requirement
+     *   on an open code, individually selectable), and `documentId` (with an
      *   envelope code, open another document of that envelope the signer is on).
      * @returns The {@link ISigningDocument}. Its `assignment` carries only this
      *   signer's items — no other signers, `signing_urls`, copy receivers or
@@ -1071,6 +1077,7 @@ export class SignerDocumentsResource extends BaseResource {
      *   "current_signer": { "id": "100000000000000000000000a01", "verification_method": "Email",
      *     "notification_methods": ["Email"], "completed": false },
      *   "is_signer_access_closed": false,
+     *   "require_scroll_to_end": true, // with expand on an open code
      *   "certified_copy": { "available": false, "notification_method": "Email", "resends_left": null },
      *   "pages": [
      *     { "id": "103acccd5c73...", "number": 1, "height": 1651, "width": 1275,
@@ -1095,10 +1102,10 @@ export class SignerDocumentsResource extends BaseResource {
      *
      * @example
      * ```ts
-     * // query → ?signer-access-code=<code>&has_accepted_terms=true&expand=envelope
+     * // query → ?signer-access-code=<code>&has_accepted_terms=true&expand=envelope,require_scroll_to_end
      * const doc = await client.signerDocuments.getAssignment(accessCode, {
      *   hasAcceptedTerms: true,
-     *   expand: ['envelope'],
+     *   expand: ['envelope', 'require_scroll_to_end'],
      * });
      * ```
      */
@@ -1121,7 +1128,7 @@ export class SignerDocumentsResource extends BaseResource {
                     'signer-access-code': code,
                     has_accepted_terms: read.hasAcceptedTerms,
                     document_id: read.documentId,
-                    ...signingReadParams(read),
+                    ...expandParam(read.expand, SIGNING_EXPANSIONS),
                 }),
             }),
         );
@@ -1319,6 +1326,9 @@ export class SignerDocumentsResource extends BaseResource {
      * @param documentId - The document being signed.
      * @param assignmentId - The assignment within that document.
      * @param signerAccessCode - The signer's access code, from their signing link.
+     * @param options - Signing page declarations.
+     * @param options.scrolledToEnd - Set true only when the signer reaches the end.
+     * Sent as `?scrolled_to_end=true`. If required and absent the API returns `400 ScrollToEndRequired`.
      * @param entries - Array of {@link ISignFieldEntry} (`itemId`, `fieldId`,
      *   `pageId`, optional `value`). Send a boolean for checkboxes, the exact label for
      *   a choice and text or a finite number for numeric fields. Null or omission
@@ -1399,6 +1409,7 @@ export class SignerDocumentsResource extends BaseResource {
         assignmentId: string,
         signerAccessCode: string,
         entries: ISignFieldEntry[],
+        options: ISigningOptions = {},
     ): Promise<Record<string, unknown>> {
         const did = this.requireId(documentId, 'Document ID');
         const aid = this.requireId(assignmentId, 'Assignment ID');
@@ -1434,7 +1445,7 @@ export class SignerDocumentsResource extends BaseResource {
             this.http.post(
                 `/documents/${this.pathSegment(did, 'Document ID')}/assignments/${this.pathSegment(aid, 'Assignment ID')}`,
                 body,
-                { params: { 'signer-access-code': code } },
+                { params: signingParams(code, options) },
             ),
         );
     }
@@ -1521,11 +1532,16 @@ function assertDocumentIds(documentIds: string[]): void {
  */
 const BINARY_NO_REDIRECT = { responseType: 'arraybuffer', maxRedirects: 0 } as const;
 
-const SIGNING_EXPANSIONS = new Set(['envelope']);
+const CURRENT_EXPANSIONS = new Set(['envelope']);
+const SIGNING_EXPANSIONS = new Set(['envelope', 'require_scroll_to_end']);
 
-function signingReadParams(options: Pick<ISigningReadOptions, 'expand'>): { expand?: string } {
-    assertRecord(options, 'signing read options');
-    return expandParam(options.expand, SIGNING_EXPANSIONS);
+function signingParams(code: string, options: ISigningOptions): Record<string, unknown> {
+    assertRecord(options, 'signing options');
+    const { scrolledToEnd } = options;
+    if (scrolledToEnd !== undefined && typeof scrolledToEnd !== 'boolean') {
+        throw new ValidationError('scrolledToEnd must be a boolean');
+    }
+    return cleanParams({ 'signer-access-code': code, scrolled_to_end: scrolledToEnd });
 }
 
 function searchParams(

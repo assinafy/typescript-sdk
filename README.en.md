@@ -5,7 +5,7 @@
 Official TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs), with Node.js
 and Bun support, complete types, and ESM/CJS builds.
 
-The SDK maps all 163 operations in the published OpenAPI document (158 with methods; the embed
+The SDK maps all 164 operations in the published OpenAPI document (159 with methods; the embed
 session exchange and four login/password routes belong to the Assinafy app), plus compatibility extensions
 maintained by the API. The complete reference, including payloads, responses, errors, and examples
 for every resource, is in the **[English manual](docs/README.en.md)**.
@@ -123,13 +123,19 @@ factories.
 7. Track contract terms with `client.contracts`; defer a request with `client.scheduledSends`
    and monitor its `pending`, `sent` or `failed` state; cancel a document and keep it with
    `client.documents.cancel()`.
-8. Split what each group sees with `client.teams` (Teams plan feature) and file documents with
-   `team_id` on upload.
+8. Split what each group sees with `client.teams` (Teams plan feature) and file documents or
+   templates with `team_id` on upload. Use `teams.moveTemplate()` to change the team for future sends.
 
 WhatsApp, ID-document and face biometrics, ICP-Brasil digital certificates, and per-account
 `Bypass` verification have specific prerequisites; `workspaces.get(id, { expand:
 'signing_features' })` reports which ones the plan enables. The SDK represents A1 and A3 as `DigitalCertificate`; the signer selects the medium
 in their browser. See the [signing branches](docs/README.en.md#paid-signing-branches).
+
+For a signer acting in two capacities, include the same contact ID and two distinct
+`sign_as` values in both the estimate and the assignment. To require scrolling, set
+`require_scroll_to_end: true` on creation. A custom signing page must read that
+setting and wait for the signer to reach the end before confirming it.
+See [assignment examples](docs/README.en.md#assignments).
 
 ## API resources
 
@@ -141,7 +147,7 @@ in their browser. See the [signing branches](docs/README.en.md#paid-signing-bran
 | `client.envelopes` | Several documents to the same signers, one invitation and one charge |
 | `client.embed` | Embed origins and single-use sessions for in-app signing |
 | `client.scheduledSends` | Deferred assignments and envelopes |
-| `client.teams` | Teams, members, document and envelope filing, and credential reach |
+| `client.teams` | Teams, members, document, envelope and template filing, and credential reach |
 | `client.contracts` | Terms, families, renewals, and contract termination |
 | `client.templates`, `client.tags`, `client.fields` | Reusable content and fields |
 | `client.workspaces`, `client.users` | Workspace, account identity, branding, usage, notification policy, and preferences |

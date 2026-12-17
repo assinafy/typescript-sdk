@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-17
+
+### Added
+
+- File templates under a team on upload or with `teams.moveTemplate()`.
+  Future documents inherit the template's team.
+- Set `require_scroll_to_end` on immediate or scheduled assignments. Read
+  the requirement with `getAssignment()` and submit the signer's declaration
+  with `sign()` or `signMultiple()`.
+- Use `sign_as` for template roles, envelope signers and collect fields.
+- Read and update the workspace's `require_mfa` policy for member logins.
+
+### Fixed
+
+- Assignment estimates keep contact IDs and embedded settings so a signer
+  acting in two capacities is priced once. A single certificate signer can
+  now occupy both capacities in one step.
+
 ## [4.3.0] - 2026-12-14
 
 ### Added

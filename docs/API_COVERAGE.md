@@ -2,7 +2,7 @@
 
 This ledger maps the official
 [`GET /v1/docs/openapi.json`](https://api.assinafy.com.br/v1/docs/openapi.json)
-contract to the public SDK API: 124 paths, 163 HTTP operations, and 68 component
+contract to the public SDK API: 125 paths, 164 HTTP operations, and 69 component
 schemas.
 
 All paths below include the `/v1` prefix shown by the OpenAPI document, except
@@ -21,7 +21,7 @@ Status meanings:
 - **Not exposed** — official route reserved for Assinafy's own pages and app:
   the embed session exchange and four session/password routes.
 - **Compatibility extension** — route retained for existing integrations but
-  absent from the current OpenAPI path set and excluded from the 163-operation
+  absent from the current OpenAPI path set and excluded from the 164-operation
   total.
 
 ## Accounts — 15/15
@@ -222,9 +222,9 @@ validation with a signer code (see Fields) also runs on the auth-free transport.
 | `GET` | `/v1/signers/downloads/{token}` | `client.signerDocuments.downloadCertifiedCopy(token)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fsigners%2Fdownloads%2F%7Btoken%7D) |
 | `GET` | `/v1/signers/downloads/{token}/pades` | `client.signerDocuments.downloadCertifiedCopy(token, 'pades')` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fsigners%2Fdownloads%2F%7Btoken%7D%2Fpades) |
 | `POST` | `/v1/signers/downloads/{token}/resend` | `client.signerDocuments.resendCertifiedCopyFromLink(token)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fsigners%2Fdownloads%2F%7Btoken%7D%2Fresend) |
-| `POST` | `/v1/documents/{documentId}/assignments/{assignmentId}` | `client.signerDocuments.sign(documentId, assignmentId, accessCode, entries)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments%2F%7BassignmentId%7D) |
+| `POST` | `/v1/documents/{documentId}/assignments/{assignmentId}` | `client.signerDocuments.sign(documentId, assignmentId, accessCode, entries, options?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments%2F%7BassignmentId%7D) |
 | `PUT` | `/v1/documents/{documentId}/assignments/{assignmentId}/reject` | `client.signerDocuments.decline(documentId, assignmentId, accessCode, reason)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments%2F%7BassignmentId%7D%2Freject) |
-| `PUT` | `/v1/signers/documents/sign-multiple` | `client.signerDocuments.signMultiple(documentIds, accessCode)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fsigners%2Fdocuments%2Fsign-multiple) |
+| `PUT` | `/v1/signers/documents/sign-multiple` | `client.signerDocuments.signMultiple(documentIds, accessCode, options?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fsigners%2Fdocuments%2Fsign-multiple) |
 | `PUT` | `/v1/signers/documents/decline-multiple` | `client.signerDocuments.declineMultiple(documentIds, reason, accessCode)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fsigners%2Fdocuments%2Fdecline-multiple) |
 | `POST` | `/v1/verify` | `client.signerDocuments.verifyEmail(payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fverify) |
 | `PUT` | `/v1/documents/{documentId}/signers/confirm-data` | `client.signerDocuments.confirmData(documentId, accessCode, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fsigners%2Fconfirm-data) |
@@ -246,7 +246,7 @@ validation with a signer code (see Fields) also runs on the auth-free transport.
 | `PUT` | `/v1/accounts/{accountId}/tags/{tagId}` | `client.tags.update(tagId, payload, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Ftags%2F%7BtagId%7D) |
 | `DELETE` | `/v1/accounts/{accountId}/tags/{tagId}` | `client.tags.delete(tagId, options?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=delete&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Ftags%2F%7BtagId%7D) |
 
-## Teams — 11/11
+## Teams — 12/12
 
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
@@ -259,6 +259,7 @@ validation with a signer code (see Fields) also runs on the auth-free transport.
 | `PUT` | `/v1/accounts/{accountId}/teams/{teamId}/move` | `client.teams.moveAll(teamId, targetTeamId, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fteams%2F%7BteamId%7D%2Fmove) |
 | `PUT` | `/v1/documents/{documentId}/team` | `client.teams.moveDocument(documentId, teamId)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fteam) |
 | `PUT` | `/v1/accounts/{accountId}/envelopes/{envelopeId}/team` | `client.teams.moveEnvelope(envelopeId, teamId, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fenvelopes%2F%7BenvelopeId%7D%2Fteam) |
+| `PUT` | `/v1/accounts/{accountId}/templates/{templateId}/team` | `client.teams.moveTemplate(templateId, teamId, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Ftemplates%2F%7BtemplateId%7D%2Fteam) |
 | `GET` | `/v1/accounts/{accountId}/members/{userId}/credentials` | `client.teams.getCredentialReach(userId, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fmembers%2F%7BuserId%7D%2Fcredentials) |
 | `PUT` | `/v1/accounts/{accountId}/members/{userId}/credentials` | `client.teams.setCredentialReach(userId, payload, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fmembers%2F%7BuserId%7D%2Fcredentials) |
 
@@ -305,7 +306,7 @@ Five additional routes are documented separately under
 ## Template compatibility routes
 
 These routes are available to existing integrations but do not appear in the
-current OpenAPI path set. They are excluded from the official 163-operation
+current OpenAPI path set. They are excluded from the official 164-operation
 coverage count.
 
 | Method | Path | SDK method | Status |

@@ -328,6 +328,21 @@ describe('WorkspaceResource', () => {
         ).rejects.toBeInstanceOf(ValidationError);
     });
 
+    test('sends only an explicit boolean member MFA policy on workspace updates', async () => {
+        for (const require_mfa of [true, false]) {
+            const { http, calls } = recordingHttp({ id: 'w', require_mfa });
+            const workspace = await new WorkspaceResource(http).update('w', { require_mfa });
+            expect(workspace.require_mfa).toBe(require_mfa);
+            expect(calls).toEqual([{ method: 'PUT', url: '/accounts/w', body: { require_mfa }, config: undefined }]);
+        }
+        const { http, calls } = recordingHttp();
+        for (const bad of [null, 1, 'false']) {
+            await expect(new WorkspaceResource(http).update('w', { require_mfa: bad as never }))
+                .rejects.toBeInstanceOf(ValidationError);
+        }
+        expect(calls).toHaveLength(0);
+    });
+
     test('update PUTs /accounts/{id} with the payload', async () => {
         let url = '';
         let body: unknown;

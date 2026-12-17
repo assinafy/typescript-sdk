@@ -22,6 +22,41 @@ describe('assignment capacities and notification history', () => {
         }
     });
 
+    test('keeps both capacities on estimates and assignments, including collect placements', () => {
+        const signers = (['Party', 'Witness'] as const).map(sign_as => ({ id: 's', sign_as, embedded: false }));
+        const fields = signers.map(({ sign_as }, left) => ({
+            signer_id: 's', field_id: 'f', sign_as,
+            display_settings: { left, top: 0, width: 1, height: 1, fontSize: 10 },
+        }));
+        const collect = { method: 'collect' as const, signers, entries: [{ page_id: 'p', fields }] };
+        const certificate = {
+            method: 'virtual' as const,
+            signers: signers.map(s => ({ ...s, verification_method: 'DigitalCertificate' as const })),
+        };
+        for (const build of [buildAssignmentPayload, buildAssignmentEstimatePayload]) {
+            expect(build(collect)).toEqual(collect);
+            expect(build(certificate)).toEqual(certificate);
+            expect(() => build({ signers: [...certificate.signers, { id: 'other' }] })).toThrow(ValidationError);
+            for (const sign_as of [null, 'invalid']) {
+                expect(() => build({ ...collect, entries: [{ page_id: 'p', fields: [
+                    { signer_id: 's', field_id: 'f', sign_as: sign_as as never },
+                ] }] })).toThrow(ValidationError);
+            }
+        }
+        expect(() => buildAssignmentEstimatePayload({ signers: [{ id: ' ' }] })).toThrow(ValidationError);
+    });
+
+    test('accepts boolean or null scroll requirements', () => {
+        for (const require_scroll_to_end of [false, true, null]) {
+            expect(buildAssignmentPayload({ signers: ['s'], require_scroll_to_end })['require_scroll_to_end'])
+                .toBe(require_scroll_to_end);
+        }
+        for (const invalid of ['false', {}, 1]) {
+            expect(() => buildAssignmentPayload({ signers: ['s'], require_scroll_to_end: invalid as never }))
+                .toThrow(ValidationError);
+        }
+    });
+
     test('reads capacities and detailed delivery history without dropping timestamps', async () => {
         const response = [{ signer_id: 's', sign_as: 'Witness', notification_history: [{
             event: 'signature_request', status: 'delivered', error_code: null, error_message: null,
@@ -121,11 +156,18 @@ describe('AssignmentResource identity verification', () => {
         expect(calls).toBe(0);
     });
 
-    test('accepts identity-document verification with either notification channel in create and pricing', () => {
-        for (const notification of ['Email', 'Whatsapp'] as const) {
-            const descriptor = { verification_method: 'IdDocumentFaceMatchBasic' as const, notification_methods: [notification] };
-            expect(buildAssignmentPayload({ signers: [{ id: 's', ...descriptor }] })['signers']).toEqual([{ id: 's', ...descriptor }]);
-            expect(buildAssignmentEstimatePayload({ signers: [descriptor] })['signers']).toEqual([descriptor]);
+    test('enforces verification and notification pairings on creation and pricing', () => {
+        for (const verification_method of ['Email', 'Whatsapp', 'Bypass', 'DigitalCertificate', 'IdDocumentFaceMatchBasic'] as const) {
+            for (const channel of ['Email', 'Whatsapp', 'Bypass'] as const) {
+                const signers = [{ id: 's', verification_method, notification_methods: [channel] }];
+                for (const build of [buildAssignmentPayload, buildAssignmentEstimatePayload]) {
+                    if (['Email', 'Whatsapp'].includes(verification_method) && channel !== verification_method) {
+                        expect(() => build({ signers })).toThrow(ValidationError);
+                    } else {
+                        expect(build({ signers })['signers']).toEqual(signers);
+                    }
+                }
+            }
         }
     });
 });
@@ -139,6 +181,13 @@ describe('buildAssignmentPayload', () => {
     test('normalises string signer ids into {id} objects', () => {
         const body = buildAssignmentPayload({ signers: ['a', 'b'] });
         expect(body).toEqual({ method: 'virtual', signers: [{ id: 'a' }, { id: 'b' }] });
+    });
+
+    test('validates and sends the same capacity on a getter-backed signer', () => {
+        let reads = 0;
+        const signer = { id: 's', get sign_as() { return reads++ ? 'invalid' as never : 'Party' as const; } };
+        expect(buildAssignmentPayload({ signers: [signer] })['signers']).toEqual([{ id: 's', sign_as: 'Party' }]);
+        expect(reads).toBe(1);
     });
 
     test('accepts legacy signer_ids and signerIds payloads', () => {
@@ -470,16 +519,16 @@ describe('buildAssignmentPayload', () => {
         ).toThrow(ValidationError);
     });
 
-    test('estimate bodies project away create-only and signer identity fields', () => {
+    test('estimate bodies retain the contact ID and omit create-only fields', () => {
         const payload = {
-            signers: [{ id: 'ignored', step: 1, verification_method: 'Email' }],
+            signers: [{ id: 'contact', step: 1, verification_method: 'Email' }],
             message: 'ignored',
             expires_at: 'ignored',
             copy_receivers: ['ignored'],
         } as never;
         expect(buildAssignmentEstimatePayload(payload)).toEqual({
             method: 'virtual',
-            signers: [{ verification_method: 'Email', step: 1 }],
+            signers: [{ id: 'contact', verification_method: 'Email', step: 1 }],
         });
         expect(buildAssignmentEstimatePayload({ signers: ['legacy-id'] } as never)).toEqual({
             method: 'virtual',

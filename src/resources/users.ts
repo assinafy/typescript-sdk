@@ -18,7 +18,7 @@ export class UserResource extends BaseResource {
      *
      * Request body: none. Authentication: `X-Api-Key` or Bearer token.
      *
-     * @returns The unwrapped user payload:
+     * @returns The `user` from `{ user, accounts }`. Use `workspaces.list()` for accounts.
      * ```jsonc
      * {
      *   "id": "usr_example",
@@ -50,8 +50,7 @@ export class UserResource extends BaseResource {
             'Failed to fetch current user',
             () => this.http.get('/users/self'),
         );
-        // The API answers `{ user, accounts }` while the published schema
-        // documents a bare user: accept both and return the user.
+        // Preserve the bare-user return value for both response shapes.
         if (
             result
             && typeof result === 'object'

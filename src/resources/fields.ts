@@ -222,7 +222,8 @@ export class FieldsResource extends BaseResource {
      * ```
      *
      * @param fieldId - The field definition to update.
-     * @param payload - Any subset of the creation fields. Pre-defined fields take only `is_active`.
+     * @param payload - Any subset of the creation fields. Standard fields cannot change.
+     * Other pre-defined fields accept `is_active` and `is_required`.
      * @param payload.choices - Replacement labels as in {@link FieldsResource.create}.
      * Existing assignments retain the choices offered when sent.
      * @param payload.display - `radio`, `menu` or null to reset to a menu.

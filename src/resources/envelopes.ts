@@ -30,7 +30,7 @@ import { BaseResource } from './base';
 import {
     assertAutomaticReminder,
     normaliseAssignmentEntries,
-    validateAssignmentSignerOptions,
+    projectSignerOptions,
 } from './assignments';
 
 /**
@@ -165,7 +165,8 @@ export class EnvelopeResource extends BaseResource {
      * through any document stops them for the whole envelope.
      * @param payload.max_total_credits - Refuse with `409 CreditCeilingExceeded`
      * above this many credits.
-     * @param payload.signers - 1–20 `{ id, verification_method?, notification_methods?, embedded? }`.
+     * @param payload.signers - 1–20 `{ id, verification_method?, notification_methods?, embedded?, sign_as? }`.
+     * Each capacity applies across all documents for that signer, including later additions.
      * @param payload.documents - 1–20 `{ id, signer_ids, method?, entries?, expires_at?, copy_receiver_ids? }`,
      * in envelope order. `collect` documents need `entries` whose signers are
      * exactly `signer_ids`. `expires_at` is an ISO date or date-time (a date
@@ -607,15 +608,10 @@ export function buildEnvelopePayload(payload: ICreateEnvelopePayload): Record<st
     assertCreditCeiling(payload.max_total_credits);
     const signers = records(payload.signers, 'signers').map((signer, index) => {
         const label = `signers[${index}]`;
-        assertNonEmptyString(signer['id'], `${label}.id`);
-        validateAssignmentSignerOptions(signer, label);
-        const projected: Record<string, unknown> = { id: signer['id'] };
-        // `step` is forwarded so the API refuses it (envelope signers sign at once)
-        // rather than the SDK dropping it and inviting everyone together.
-        for (const key of ['verification_method', 'notification_methods', 'embedded', 'step'] as const) {
-            if (signer[key] !== undefined) projected[key] = signer[key];
-        }
-        return projected;
+        const id = signer['id'];
+        assertNonEmptyString(id, `${label}.id`);
+        // Keep step so the API refuses it instead of inviting everyone together.
+        return { id, ...projectSignerOptions(signer, label) };
     });
     const documents = records(payload.documents, 'documents')
         .map((document, index) => buildEnvelopeDocument(document, `documents[${index}]`));

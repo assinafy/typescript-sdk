@@ -36,7 +36,8 @@ function mockHttp() {
         },
         put: async (url: string, body?: unknown) => {
             calls.push({ method: 'PUT', url, body });
-            if (url.endsWith('/move')) return reply({ documents: 2, envelopes: 1 });
+            if (url.endsWith('/move')) return reply({ documents: 2, envelopes: 1, templates: 3 });
+            if (url.includes('/templates/')) return reply({ id: 'tpl', ...body as object });
             if (url.endsWith('/credentials')) return reply(reach);
             if (url.startsWith('/documents/')) return reply(document);
             if (url.includes('/envelopes/')) return reply(envelope);
@@ -61,10 +62,12 @@ describe('TeamResource', () => {
         await resource.delete('team-1', { team_id: null });
         expect(await resource.addMembers('team-1', ['user-1'])).toEqual(added);
         expect(await resource.removeMember('team-1', 'user-1')).toEqual(team);
-        expect(await resource.moveAll('team-1', null)).toEqual({ documents: 2, envelopes: 1 });
+        expect(await resource.moveAll('team-1', null)).toEqual({ documents: 2, envelopes: 1, templates: 3 });
         await resource.moveAll('team-1', 'team-2');
         expect(await resource.moveDocument('doc-1', 'team-1')).toEqual(document);
         expect(await resource.moveEnvelope('env-1', null)).toEqual(envelope);
+        expect((await resource.moveTemplate('tpl/1', 'team-1', 'other')).team_id).toBe('team-1');
+        expect((await resource.moveTemplate('tpl', null)).team_id).toBeNull();
         expect(await resource.getCredentialReach('user-1')).toEqual(reach);
         await resource.setCredentialReach('user-1', { api_key: false, oauth_grants: { 'grant-1': true } });
         // An empty grant map changes nothing, as the API allows.
@@ -94,6 +97,8 @@ describe('TeamResource', () => {
             { method: 'PUT', url: '/accounts/acc/teams/team-1/move', body: { team_id: 'team-2' } },
             { method: 'PUT', url: '/documents/doc-1/team', body: { team_id: 'team-1' } },
             { method: 'PUT', url: '/accounts/acc/envelopes/env-1/team', body: { team_id: null } },
+            { method: 'PUT', url: '/accounts/other/templates/tpl%2F1/team', body: { team_id: 'team-1' } },
+            { method: 'PUT', url: '/accounts/acc/templates/tpl/team', body: { team_id: null } },
             { method: 'GET', url: '/accounts/acc/members/user-1/credentials' },
             {
                 method: 'PUT',
@@ -127,6 +132,9 @@ describe('TeamResource', () => {
             () => resource.moveAll('team-1', undefined as never),
             () => resource.moveDocument('doc-1', ' '),
             () => resource.moveEnvelope('', 'team-1'),
+            () => resource.moveTemplate('..', null),
+            () => resource.moveTemplate('tpl', ' '),
+            () => resource.moveTemplate('tpl', undefined as never),
             () => resource.getCredentialReach(''),
             // A string reach could read as truthy server-side and widen access.
             () => resource.setCredentialReach('user-1', { api_key: 'false' as never }),
