@@ -5,7 +5,7 @@
 Official TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs), with Node.js
 and Bun support, complete types, and ESM/CJS builds.
 
-The SDK maps all 164 operations in the published OpenAPI document (159 with methods; the embed
+The SDK maps all 170 operations in the published OpenAPI document (165 with methods; the embed
 session exchange and four login/password routes belong to the Assinafy app), plus compatibility extensions
 maintained by the API. The complete reference, including payloads, responses, errors, and examples
 for every resource, is in the **[English manual](docs/README.en.md)**.
@@ -148,6 +148,7 @@ See [assignment examples](docs/README.en.md#assignments).
 | `client.embed` | Embed origins and single-use sessions for in-app signing |
 | `client.scheduledSends` | Deferred assignments and envelopes |
 | `client.teams` | Teams, members, document, envelope and template filing, and credential reach |
+| [`client.retention`](docs/README.en.md#document-retention) | Owner settings, permanent exemptions, hidden documents and restoration |
 | `client.contracts` | Terms, families, renewals, and contract termination |
 | `client.templates`, `client.tags`, `client.fields` | Reusable content and fields |
 | `client.workspaces`, `client.users` | Workspace, account identity, branding, usage, notification policy, and preferences |

@@ -269,11 +269,14 @@ export class DocumentResource extends BaseResource {
      *
      * A lighter-weight alternative to {@link DocumentResource.list}: it returns
      * a compact representation with no expanded `assignment` or `pages`, so
-     * prefer it for name lookups and pickers.
+     * prefer it for name lookups and pickers. With `expand: 'awaiting_certification'`,
+     * a true flag means everyone signed but certification has yet to start.
+     * The status is still `pending_signature` during that interval.
      *
      * @param params - `search`, `status`, `envelope_id` (only the documents of
      * that envelope), `page`, `per-page`, and `sort` (`name` or `updated_at`,
      * ascending; prefix `-` for descending, `-updated_at` being the default).
+     * @param params.expand - Pass `awaiting_certification` to include the flag.
      * @param accountId - Override the client's default account ID.
      * @returns Matching documents, with pagination in `meta`. Each item:
      * ```jsonc
@@ -283,6 +286,7 @@ export class DocumentResource extends BaseResource {
      *   "template_id": null,
      *   "name": "Service agreement.pdf",
      *   "status": "pending_signature",
+     *   "awaiting_certification": true,
      *   "artifacts": { "original": "https://…" },
      *   "is_closed": false,
      *   "signing_url": "https://…",
@@ -302,6 +306,7 @@ export class DocumentResource extends BaseResource {
      * ```ts
      * const { data, meta } = await client.documents.search({
      *   search: 'agreement',
+     *   expand: 'awaiting_certification',
      *   status: 'pending_signature',
      *   'per-page': 20,
      * });
@@ -1092,8 +1097,11 @@ export class DocumentResource extends BaseResource {
      * maps every template `role_id` to an existing signer `id` or an `email`.
      * An email entry needs a non-blank `name`, even when the email matches an
      * existing account signer (the API answers `400 "Name is required."`
-     * otherwise); it reuses that signer or creates one. `id` wins when both are
-     * present. Options may add `name`, `message`, `expires_at`,
+     * otherwise). The API can create a separate contact if the signer supplied
+     * the address during data confirmation. A reused contact keeps its own
+     * WhatsApp number. Assign a different contact to each signing role, even
+     * for distinct capacities. A signer can also receive a copy.
+     * `id` wins when both are present. Options may add `name`, `message`, `expires_at`,
      * `editor_fields`, tag names in `tags` (unknown names are created
      * automatically), and a `max_total_credits` ceiling.
      *
@@ -1358,6 +1366,8 @@ export class DocumentResource extends BaseResource {
      *   "signer_count": "1",
      *   "completed_count": 1,
      *   "completed_at": "2023-01-27T19:27:44Z",
+     *   "certificated_at": "2023-01-27T19:27:45Z",
+     *   "erased_at": null, // retention can erase files while the hash still verifies
      *   "verified_at": "2023-01-27T19:27:46Z",
      *   "is_valid": true,
      *   "message": ""

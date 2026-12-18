@@ -69,6 +69,9 @@ export class EmbedResource extends BaseResource {
      * @param origin - New origin, with the rules of {@link EmbedResource.addOrigin}.
      * @param accountId - Override the client's default account ID.
      * @returns The updated origin.
+     * ```jsonc
+     * { "id": "origin-1", "origin": "https://sign.example.com", "created_at": "2026-11-04T12:05:00Z" }
+     * ```
      * @throws {ValidationError} If an ID or the origin is blank.
      * @throws {ApiError} `400` for an invalid or duplicate origin, `403`, `404` for
      * an unknown origin ID.

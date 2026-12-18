@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs) — plataforma
 brasileira de assinatura eletrônica de documentos.
 
-Mapeia as 164 operações do documento OpenAPI oficial (159 com métodos no SDK; a troca da sessão
+Mapeia as 170 operações do documento OpenAPI oficial (165 com métodos no SDK; a troca da sessão
 incorporada e quatro rotas de login/senha pertencem ao app da Assinafy):
 contas, aplicações OAuth 2.1,
 usuários, documentos, assignments, envelopes, assinatura incorporada, times, signatários, fluxos do lado
@@ -37,7 +37,7 @@ recurso. Leia na ordem na primeira vez; use como referência depois.
 
 **Detalhe por recurso** — [Referência de recursos](#referência-de-recursos):
 [documentos](#documentos) · [signatários](#signatários) · [assignments](#assignments) ·
-[gestão do ciclo de vida de contratos](#gestão-do-ciclo-de-vida-de-contratos-clm) ·
+[retenção de documentos](#retenção-de-documentos) · [gestão do ciclo de vida de contratos](#gestão-do-ciclo-de-vida-de-contratos-clm) ·
 [ramos pagos de assinatura](#ramos-pagos-de-assinatura) · [envelopes](#envelopes) ·
 [assinatura incorporada](#assinatura-incorporada) · [templates](#templates) · [tags](#tags) ·
 [workspaces](#workspaces) · [times](#times) · [definições de campo](#definições-de-campo) ·
@@ -436,7 +436,7 @@ e não repita o envio em um laço.
 
 ## Cobertura de endpoints
 
-As 164 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 159 têm métodos
+As 170 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 165 têm métodos
 no SDK; a troca da sessão incorporada e quatro rotas de login/senha pertencem ao app da Assinafy.
 As rotas de dois fatores, login social e gerenciamento de chaves de API também pertencem ao app e
 não fazem parte da referência pública. A tabela abaixo
@@ -449,6 +449,7 @@ não fazem parte da referência pública. A tabela abaixo
 | `client.signers` | create, get, list, update, delete, findByEmail |
 | `client.assignments` | list, create, estimateCost, resetExpiration, resendNotification, estimateResendCost, listWhatsAppNotifications, getIdentityVerification, downloadIdentityVerificationImage, reviewIdentityVerification, getSignerCapacities, getNotificationHistory |
 | `client.scheduledSends` | createAssignment, createEnvelope, list, cancel, sendNow |
+| `client.retention` | getPeriod, setPeriod, get, keep, listHidden, restore |
 | `client.contracts` | list, get, set, listRelated, renew, terminate |
 | `client.envelopes` | list, get, create, estimateCost, update, delete, cancel, listActivities, download, addDocument, removeDocument, resendNotification, estimateResendCost |
 | `client.embed` | listOrigins, addOrigin, updateOrigin, deleteOrigin, createSession |
@@ -884,7 +885,7 @@ As listagens devolvem `{ data, meta }`, com `meta` preenchido a partir dos heade
 - Só o `per-page` com hífen é lido. `per_page` é aceito e ignorado, caindo para 20 linhas — por isso
   o SDK reescreve `per_page` como `per-page` em toda listagem, e um `per-page` explícito vence
   quando os dois são enviados.
-- As listagens limitam `per-page` a **50**: pedir 100 devolve 50 linhas com `200`. A constante
+- A maioria das listagens limita `per-page` a **50**: pedir 100 devolve 50 linhas com `200`. A constante
   exportada `MAX_LIST_PAGE_SIZE` é esse teto; pagine com `page` em vez de pedir páginas maiores, e confie no
   `meta.per_page` mais do que no valor pedido.
 
@@ -896,6 +897,45 @@ um array vazio indica o fim. `sort: 'id'` retorna as mais antigas primeiro, e `s
 (padrão), as mais recentes.
 Integrações que liam o histórico completo em uma requisição precisam agora buscar
 as páginas seguintes. Veja o [exemplo de migração](COMPATIBILITY.md#document-activities).
+
+Use `documents.search({ expand: 'awaiting_certification' })` para identificar
+documentos que todos já assinaram e cuja certificação ainda não começou.
+Esses itens têm `awaiting_certification: true` e mantêm o status `pending_signature`.
+
+### Retenção de documentos
+
+Somente proprietários com chave de API ou token de usuário podem gerenciar a
+retenção. Aplicações OAuth recebem `403`. Consultar e definir o prazo, ler a
+situação de um documento e preservá-lo exigem plano Pro, Enterprise ou contrato
+Enterprise elegível. Proprietários podem listar e restaurar documentos ocultos em qualquer plano.
+
+```ts
+const politica = await client.retention.getPeriod(); // { period: "P12M" } ou { period: null }
+const estado = await client.retention.get(documentId); // { deletes_on: "2027-01-08", kept: false }
+const ocultos = await client.retention.listHidden({ page: 1, per_page: 100 });
+// { data: [{ id: "doc-1", name: "Contrato.pdf", hidden_on: "2027-01-08", erases_on: "2027-02-07" }],
+//   meta: { current_page: 1, per_page: 100, total: 1, last_page: 1 } }
+```
+
+**O prazo também se aplica aos documentos já finalizados.** A API oculta os
+documentos elegíveis sete dias após avisar os proprietários e os apaga 30 dias
+depois. Ficam de fora rascunhos, envelopes abertos, assinaturas pendentes,
+análises de identidade, certificações incompletas, contratos acompanhados e
+documentos preservados. Alterar o prazo cancela os avisos pendentes. Desativar
+a retenção mantém a data de exclusão dos documentos já ocultos. A exclusão
+fica suspensa enquanto o plano não for elegível.
+
+| Ação do proprietário | Corpo da requisição | Resultado |
+| --- | --- | --- |
+| `setPeriod('P12M')` | `{"period":"P12M"}` | Prazo salvo, um entre P3M, P6M, P12M, P24M e P60M |
+| `setPeriod(null)` | `{"period":null}` | `{"period":null}` |
+| `keep(documentId)` | Nenhum | `{"deletes_on":null,"kept":true}` preserva o documento permanentemente |
+| `restore(documentId)` | Nenhum | O documento oculto volta ao time com `{"deletes_on":null,"kept":true}` |
+
+Restaurar um documento visível mantém seu estado. A exclusão manual resulta em
+`404`. Quando a exclusão definitiva começa, a restauração retorna `410`. O hash
+ainda pode ser válido após a exclusão. Consulte `erased_at` na resposta de
+`documents.verify(hash)`. A lista de ocultos aceita até 100 itens por página e retorna 20 por padrão.
 
 ### Gestão do ciclo de vida de contratos (CLM)
 
@@ -1421,6 +1461,11 @@ Cada signatário do template usa um `id` existente ou um `email`; `id` prevalece
 enviados. O email reutiliza o signatário correspondente da conta ou cria um com `name` e o
 `whatsapp_phone_number` E.164 opcional.
 
+Use um contato diferente para cada papel de assinatura, mesmo com valores de `sign_as`
+distintos. Um signatário também pode receber uma cópia. Para WhatsApp, um contato
+existente já precisa ter telefone. Informar um número junto com o e-mail desse contato
+preserva o cadastro original.
+
 O servidor deduz o método do assignment a partir do template. Um template sem campos posicionados
 para o signatário aceita `DigitalCertificate`; com campos posicionados, a API devolve `400` porque
 o assignment seria `collect`. `estimateCostFromTemplate()` aplica a mesma regra.
@@ -1624,14 +1669,21 @@ await client.users.updateNotificationPreferences({
   SignerDeclined: false,
   DocumentExpired: false,
   ContractExpiring: true,
+  PlanLimitNear: true,
+  PlanLimitReached: true,
 });
 // A atualização é um merge: chaves omitidas mantêm o valor atual. Os dois
-// métodos devolvem o mapa completo de treze preferências.
+// métodos devolvem o mapa completo de quinze preferências.
 
 // Notificações push nos celulares do usuário, separadas do e-mail (não para apps OAuth).
 const push = await client.users.getPushPreferences(); // todas as chaves, padrão true
 await client.users.updatePushPreferences({ SignerViewed: false });
 ```
+
+Cada proprietário de um workspace gratuito pode configurar os avisos de uso mensal.
+`PlanLimitNear` avisa quando a maioria dos documentos foi usada e `PlanLimitReached`
+quando o último foi usado. Cada aviso sai no máximo uma vez por mês do plano.
+Essas chaves pertencem apenas às preferências de e-mail do usuário.
 
 ### Webhooks
 
@@ -1846,6 +1898,8 @@ await client.signerDocuments.verifyEmail({ signerAccessCode: accessCode, verific
 
 await client.signerDocuments.getCurrent(signerId, accessCode, { expand: ['envelope'] });
 const { data } = await client.signerDocuments.list(signerId, accessCode, { envelope_id, 'per-page': 20 });
+// Se is_readable for false, oriente o signatário a abrir o link do próprio documento.
+// O valor true inclui verificações de identidade ainda em análise.
 // Equivalente a documents.search() do lado do signatário, autorizado pelo código de acesso.
 const achados = await client.signerDocuments.search(signerId, accessCode, 'nota fiscal');
 // Só o original; um código inutilizável redireciona, e o SDK reporta ApiError 302.

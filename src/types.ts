@@ -773,8 +773,36 @@ export type WebhookEventType =
     | 'document_contract_amended'
     | 'document_contract_amendment_updated';
 
+/** Workspace retention period in calendar months. */
+export type DocumentRetentionPeriod = 'P3M' | 'P6M' | 'P12M' | 'P24M' | 'P60M';
+
+export interface IDocumentRetentionSetting {
+    /** Null disables new retention notices. */
+    period: DocumentRetentionPeriod | null;
+}
+
+export interface IDocumentRetention {
+    /** Announced hiding date (YYYY-MM-DD), or null if none. */
+    deletes_on: string | null;
+    /** Permanently exempt from retention. */
+    kept: boolean;
+}
+
+export interface IHiddenDocument {
+    id: string;
+    name: string | null;
+    /** Calendar day the document was hidden. */
+    hidden_on: string;
+    /** Scheduled erasure date, subject to plan eligibility. */
+    erases_on: string;
+}
+
 /** Document listing item (paginated). */
 export interface IDocumentListItem {
+    /** Search expansion only. Everyone signed but certification has yet to start. */
+    awaiting_certification?: boolean;
+    /** Signer-code list only. Whether this code satisfies this document's pre-read checks. */
+    is_readable?: boolean;
     id: string;
     name: string;
     status: DocumentStatus | AnyString;
@@ -960,6 +988,8 @@ export type IRenameDocumentResponse = Omit<IDocumentDetailsResponse, 'pages' | '
 
 /** Query parameters accepted by `documents.search`. */
 export interface IDocumentSearchParams extends IListParams {
+    /** Include each document's certification queue flag. */
+    expand?: 'awaiting_certification' | AnyString;
     /** Free-text term matched against the document name. */
     search?: string;
     /** Filter by document status, e.g. `pending_signature`. */
@@ -1592,6 +1622,8 @@ export interface IDocumentVerification {
     completed_at: string | null;
     /** When certification was first recorded. */
     certificated_at?: string | null;
+    /** Retention erasure timestamp, or null while the original remains. */
+    erased_at?: string | null;
     verified_at: string;
     is_valid: boolean;
     message: string;
@@ -1645,8 +1677,8 @@ export interface IAuthenticatedUser {
 
 /**
  * Owner-facing document e-mail preferences returned by
- * `GET /users/self/notification-preferences`. The API always returns all thirteen
- * keys; `true` means that notification is enabled.
+ * `GET /users/self/notification-preferences`. The current response has fifteen
+ * keys. Older responses can omit the two usage notices. `true` means that notification is enabled.
  */
 export interface INotificationPreferences {
     DocumentCompleted: boolean;
@@ -1662,6 +1694,9 @@ export interface INotificationPreferences {
     ContractExpiring: boolean;
     ContractExpired: boolean;
     ContractRenewed: boolean;
+    /** Free plan owner notices, independent of workspace notification policy. */
+    PlanLimitNear?: boolean;
+    PlanLimitReached?: boolean;
 }
 
 /** Partial preference map accepted by `PUT /users/self/notification-preferences`. */

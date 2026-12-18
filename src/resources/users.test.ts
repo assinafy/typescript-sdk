@@ -129,6 +129,8 @@ describe('UserResource', () => {
             ContractExpiring: true,
             ContractExpired: true,
             ContractRenewed: true,
+            PlanLimitNear: true,
+            PlanLimitReached: false,
         };
         const response = { status: 200, data: { status: 200, message: '', data: preferences } };
         const http = {
@@ -144,7 +146,7 @@ describe('UserResource', () => {
         const users = new UserResource(http);
 
         await expect(users.getNotificationPreferences()).resolves.toEqual(preferences);
-        await expect(users.updateNotificationPreferences({ SignerDeclined: false })).resolves.toEqual(
+        await expect(users.updateNotificationPreferences({ SignerDeclined: false, PlanLimitNear: true, PlanLimitReached: false })).resolves.toEqual(
             preferences,
         );
         expect(calls).toEqual([
@@ -152,7 +154,7 @@ describe('UserResource', () => {
             {
                 method: 'PUT',
                 url: '/users/self/notification-preferences',
-                body: { SignerDeclined: false },
+                body: { SignerDeclined: false, PlanLimitNear: true, PlanLimitReached: false },
             },
         ]);
     });

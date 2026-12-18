@@ -6,7 +6,7 @@ export { DocumentResource } from './resources/documents';
 export type { DocumentUploadSource, IDocumentUploadOptions } from './resources/documents';
 /** The API's hard 25 MB upload limit — check a file against it before uploading. */
 export { MAX_UPLOAD_BYTES } from './resources/upload';
-/** Maximum `per-page` of every paginated list; a larger value answers this many rows. */
+/** Standard list page size limit. The hidden document list accepts up to 100. */
 export { MAX_LIST_PAGE_SIZE } from './utils';
 export { SignerResource } from './resources/signers';
 export { WorkspaceResource } from './resources/workspaces';
@@ -24,6 +24,7 @@ export { FieldsResource } from './resources/fields';
 export { SignerDocumentsResource } from './resources/signer-documents';
 export { UserResource } from './resources/users';
 export { ContractResource } from './resources/contracts';
+export { RetentionResource } from './resources/retention';
 export { EnvelopeResource } from './resources/envelopes';
 export { EmbedResource } from './resources/embed';
 export { ScheduledSendResource } from './resources/scheduled-sends';

@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import type { AxiosInstance } from 'axios';
+import { recordingHttp } from '../testing/recording-http';
 import { SignerDocumentsResource } from './signer-documents';
 import { ValidationError } from '../errors';
 import type {
@@ -161,6 +162,12 @@ describe('SignerDocumentsResource', () => {
         const r = new SignerDocumentsResource(http);
         await expect(r.getCurrent('', 'c')).rejects.toThrow(ValidationError);
         await expect(r.getCurrent('s', '')).rejects.toThrow(ValidationError);
+    });
+
+    test('the signer list preserves each document’s readability flag', async () => {
+        const { http } = recordingHttp([{ id: 'd1', is_readable: false }, { id: 'd2', is_readable: true }]);
+        const result = await new SignerDocumentsResource(http).list('s1', 'code');
+        expect(result.data.map(row => row.is_readable)).toEqual([false, true]);
     });
 
     test('list passes the signer-access-code', async () => {

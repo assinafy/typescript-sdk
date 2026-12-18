@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = 'e14983ad59080eea78ab23ac7cfc8e2f853f8978b2de34e7d2ac98ea03944cd8';
+const EXPECTED_CONTRACT_FINGERPRINT = 'dfdab0eb9c9ef2dd0f15185e1f7e06cbce3293ac1ab384f374ffec8e6bf5b27d';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -138,6 +138,31 @@ function validateProductionStructure(spec: OpenApiDocument): number {
             && at(schemaOf(spec, 'Account'), 'properties', 'require_mfa', 'type') === 'boolean'
             && at(schemaOf(spec, 'AuthAccount'), 'properties', 'require_mfa', 'type') === 'boolean',
         'workspace MFA policy must be a boolean on update and read',
+    );
+    requireValue(
+        at(requestSchema(spec, '/v1/accounts/{accountId}/document-retention', 'put'), '$ref')
+            === '#/components/schemas/DocumentRetentionSetting'
+            && sameMembers(at(schemaOf(spec, 'DocumentRetentionSetting'), 'properties', 'period', 'enum'),
+                ['P3M', 'P6M', 'P12M', 'P24M', 'P60M', null]),
+        'workspace retention must accept the five calendar periods and null',
+    );
+    requireValue(
+        sameMembers(at(schemaOf(spec, 'DocumentRetention'), 'required'), ['deletes_on', 'kept'])
+            && sameMembers(at(schemaOf(spec, 'HiddenDocument'), 'required'), ['id', 'name', 'hidden_on', 'erases_on'])
+            && at(schemaOf(spec, 'DocumentVerification'), 'properties', 'erased_at', 'format') === 'date-time',
+        'retention state, restoration dates or verification timestamp changed',
+    );
+    requireValue(
+        sameMembers(at(parameter(spec, '/v1/accounts/{accountId}/documents/search', 'get', 'expand'), 'schema', 'enum'),
+            ['awaiting_certification'])
+            && at(schemaOf(spec, 'Document'), 'properties', 'awaiting_certification', 'type') === 'boolean',
+        'document search must support the certification queue flag',
+    );
+    requireValue(
+        at(spec, 'paths', '/v1/signers/{signerId}/documents', 'get', 'responses', '200', 'content',
+            'application/json', 'schema', 'allOf', 1, 'properties', 'data', 'items', 'allOf', 1,
+            'properties', 'is_readable', 'type') === 'boolean',
+        'signer document lists must describe the readability flag',
     );
     const activitiesPath = '/v1/documents/{documentId}/activities';
     const activitiesParameters = at(spec, 'paths', activitiesPath, 'get', 'parameters');
@@ -356,6 +381,8 @@ function validateProductionStructure(spec: OpenApiDocument): number {
                 'ContractExpiring',
                 'ContractExpired',
                 'ContractRenewed',
+                'PlanLimitNear',
+                'PlanLimitReached',
             ]),
         'NotificationPreferences keys changed',
     );

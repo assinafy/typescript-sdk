@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs), com suporte
 a Node.js e Bun, tipos completos e builds ESM/CJS.
 
-O SDK mapeia as 164 operações do OpenAPI publicado (159 com métodos; a troca da sessão incorporada
+O SDK mapeia as 170 operações do OpenAPI publicado (165 com métodos; a troca da sessão incorporada
 e quatro rotas de login/senha pertencem ao app da Assinafy), além das
 extensões de compatibilidade mantidas
 pela API. A referência completa, com payloads, respostas, erros e exemplos de cada recurso, está no
@@ -149,6 +149,7 @@ Veja os [exemplos de assignments](docs/README.md#assignments).
 | `client.embed` | Origens e sessões de uso único para assinar dentro do seu app |
 | `client.scheduledSends` | Assignments e envelopes agendados |
 | `client.teams` | Times, membros, arquivamento de documentos, envelopes e templates e alcance das credenciais |
+| [`client.retention`](docs/README.md#retenção-de-documentos) | Política de retenção, exceções permanentes, documentos ocultos e restauração |
 | `client.contracts` | Termos, famílias, renovação e encerramento de contratos |
 | `client.templates`, `client.tags`, `client.fields` | Conteúdo reutilizável, caixas de seleção e campos de escolha única |
 | `client.workspaces`, `client.users` | Workspace, identidade da conta, tema, uso do plano, política de notificações e preferências |

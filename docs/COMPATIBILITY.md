@@ -21,6 +21,16 @@ Older signer-self responses can omit `has_signature`, `has_initial`, and
 `is_signature_reusable`; assignment signers can omit `notification_history`.
 Those fields are optional in the SDK response types.
 
+## Responses
+
+The [operation map](API_COVERAGE.md) links to each HTTP request and response.
+For `{ "status": 200, "message": "", "data": { "period": "P6M" } }`,
+`client.retention.getPeriod()` returns `{ period: "P6M" }`. List methods return
+`{ data, meta }` with pagination from the response headers. Acknowledgements
+resolve to `void` and binary downloads return a `Buffer`. OAuth token responses
+and user info are flat objects. Inspect `ApiError.statusCode`, `code` and
+`fieldErrors` when a request fails.
+
 ## Contract lifecycle management (CLM)
 
 The API exposes the six contract lifecycle operations under
@@ -57,7 +67,7 @@ up after the plan returns, as defined by the API's integration guide.
 
 `documents.details()` can expose `has_contract` only in a workspace context and
 only when contract tracking is available. A missing key means unknown, not
-false. The thirteen notification preferences include
+false. The fifteen notification preferences include
 `ContractRenewalNotice`, `ContractExpiring`, `ContractExpired`, and
 `ContractRenewed`. Contract changes also use the typed
 `document_contract_*` webhook event names; obtain the current subscribable
@@ -135,7 +145,7 @@ loud, so neither surfaces as an error a caller could react to:
   and the response falls back to the default of 20 rows. The SDK normalizes
   `per_page` to `per-page` on every list method, and an explicit `per-page`
   wins if both are supplied.
-- `per-page` is capped at **50** (default 20) on every paginated list. A
+- `per-page` is capped at **50** (default 20) on document and signer lists. A
   request for 100 returns 50 rows with a `200`, so page-size arithmetic based
   on the requested value is wrong by half. That maximum is exported as
   `MAX_LIST_PAGE_SIZE`.
@@ -149,6 +159,7 @@ const { data, meta } = await client.documents.list({ 'per-page': MAX_LIST_PAGE_S
 ```
 
 `signers.findByEmail()` pins this maximum when scanning matching signer pages.
+`retention.listHidden()` accepts 100 rows per page and defaults to 20.
 
 ### Document activities
 

@@ -110,12 +110,12 @@ export class UserResource extends BaseResource {
     }
 
     /**
-     * Return the authenticated user's owner-facing document e-mail settings
+     * Read the owner's e-mail preferences for documents and plan usage
      * (`GET /users/self/notification-preferences`).
      *
      * Request body: none. Authentication: `X-Api-Key` or Bearer token.
      *
-     * @returns The complete thirteen-key preference map:
+     * @returns The complete fifteen-key preference map:
      * ```json
      * {
      *   "DocumentCompleted": true,
@@ -130,7 +130,9 @@ export class UserResource extends BaseResource {
      *   "ContractRenewalNotice": true,
      *   "ContractExpiring": true,
      *   "ContractExpired": true,
-     *   "ContractRenewed": true
+     *   "ContractRenewed": true,
+     *   "PlanLimitNear": true,
+     *   "PlanLimitReached": true
      * }
      * ```
      * @throws {ApiError} `401` when credentials are missing/invalid; `403` for a
@@ -149,7 +151,7 @@ export class UserResource extends BaseResource {
     }
 
     /**
-     * Merge owner-facing document e-mail settings for the authenticated user
+     * Update the owner's e-mail preferences for documents and plan usage
      * (`PUT /users/self/notification-preferences`). Omitted keys retain their
      * current values; account/security e-mails are not configurable here.
      *
@@ -168,11 +170,13 @@ export class UserResource extends BaseResource {
      *   "ContractRenewalNotice": true,
      *   "ContractExpiring": true,
      *   "ContractExpired": true,
-     *   "ContractRenewed": true
+     *   "ContractRenewed": true,
+     *   "PlanLimitNear": true,
+     *   "PlanLimitReached": true
      * }
      * ```
      *
-     * @param preferences - One or more of the thirteen documented keys, each with
+     * @param preferences - One or more of the fifteen documented keys, each with
      * a boolean value. Request example:
      * ```json
      * { "DocumentCompleted": true, "SignerDeclined": false }
@@ -190,7 +194,9 @@ export class UserResource extends BaseResource {
      * @param preferences.ContractExpiring - Notify before a tracked contract ends.
      * @param preferences.ContractExpired - Notify when a tracked contract expires.
      * @param preferences.ContractRenewed - Notify when a tracked contract renews.
-     * @returns The complete updated thirteen-key preference map:
+     * @param preferences.PlanLimitNear - Notify a Free workspace owner when most monthly documents are used.
+     * @param preferences.PlanLimitReached - Notify the owner after the final monthly document.
+     * @returns The complete updated fifteen-key preference map:
      * ```json
      * {
      *   "DocumentCompleted": true,
@@ -205,7 +211,9 @@ export class UserResource extends BaseResource {
      *   "ContractRenewalNotice": true,
      *   "ContractExpiring": true,
      *   "ContractExpired": true,
-     *   "ContractRenewed": true
+     *   "ContractRenewed": true,
+     *   "PlanLimitNear": true,
+     *   "PlanLimitReached": true
      * }
      * ```
      * @throws {ValidationError} Before requesting when the map is empty or

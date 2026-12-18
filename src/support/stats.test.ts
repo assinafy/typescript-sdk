@@ -30,6 +30,7 @@ describe('documentStatsParams', () => {
             { month: '06-2026' },
             { month: '2026-06-01' },
             { month: 202606 },
+            { month: ['2026-06'] },
         ];
         for (const params of invalid) {
             expect(() => documentStatsParams(params as IDocumentStatsParams)).toThrow(ValidationError);

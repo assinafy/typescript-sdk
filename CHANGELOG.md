@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-18
+
+### Added
+
+- Manage document retention with `client.retention`. Owners can set the workspace
+  period, keep individual documents and restore hidden documents before erasure.
+- Request `awaiting_certification` in document searches, read `is_readable` on
+  signer-code lists and check `erased_at` when verifying a document hash.
+- Configure monthly Free plan notices with `PlanLimitNear` and `PlanLimitReached`.
+
+### Fixed
+
+- Statistics queries now reject array values for `month` before sending the request.
+
 ## [4.4.0] - 2026-12-17
 
 ### Added
@@ -1267,7 +1281,10 @@ signer fields with `cpf` and `whatsapp_phone_number`.
 - High-level `uploadAndRequestSignatures` helper on `AssinafyClient`.
 - `PaginatedResult<T>` with parsed `X-Pagination-*` header meta.
 
-[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.2.0...HEAD
+[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.5.0...HEAD
+[4.5.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.5.0
+[4.4.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.4.0
+[4.3.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.3.0
 [4.2.0]: https://github.com/assinafy/typescript-sdk/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/assinafy/typescript-sdk/compare/v4.0.2...v4.1.0
 [4.0.2]: https://github.com/assinafy/typescript-sdk/compare/v4.0.1...v4.0.2

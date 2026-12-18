@@ -2,7 +2,7 @@
 
 This ledger maps the official
 [`GET /v1/docs/openapi.json`](https://api.assinafy.com.br/v1/docs/openapi.json)
-contract to the public SDK API: 125 paths, 164 HTTP operations, and 69 component
+contract to the public SDK API: 130 paths, 170 HTTP operations, and 72 component
 schemas.
 
 All paths below include the `/v1` prefix shown by the OpenAPI document, except
@@ -21,7 +21,7 @@ Status meanings:
 - **Not exposed** — official route reserved for Assinafy's own pages and app:
   the embed session exchange and four session/password routes.
 - **Compatibility extension** — route retained for existing integrations but
-  absent from the current OpenAPI path set and excluded from the 164-operation
+  absent from the current OpenAPI path set and excluded from the 170-operation
   total.
 
 ## Accounts — 15/15
@@ -129,6 +129,17 @@ single-use token, and spending it from an integration would break the frame.
 | `GET` | `/v1/accounts/{accountId}/scheduled-sends` | `client.scheduledSends.list(params?, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fscheduled-sends) |
 | `PUT` | `/v1/accounts/{accountId}/scheduled-sends/{scheduledSendId}/cancel` | `client.scheduledSends.cancel(scheduledSendId, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fscheduled-sends%2F%7BscheduledSendId%7D%2Fcancel) |
 | `PUT` | `/v1/accounts/{accountId}/scheduled-sends/{scheduledSendId}/send` | `client.scheduledSends.sendNow(scheduledSendId, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fscheduled-sends%2F%7BscheduledSendId%7D%2Fsend) |
+
+## Document retention — 6/6
+
+| Method | Path | SDK method | Status |
+| --- | --- | --- | --- |
+| `GET` | `/v1/accounts/{accountId}/document-retention` | `client.retention.getPeriod(accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fdocument-retention) |
+| `PUT` | `/v1/accounts/{accountId}/document-retention` | `client.retention.setPeriod(period, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fdocument-retention) |
+| `GET` | `/v1/documents/{documentId}/retention` | `client.retention.get(documentId)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fretention) |
+| `PUT` | `/v1/documents/{documentId}/retention/keep` | `client.retention.keep(documentId)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fretention%2Fkeep) |
+| `GET` | `/v1/accounts/{accountId}/document-retention/hidden` | `client.retention.listHidden(params?, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fdocument-retention%2Fhidden) |
+| `PUT` | `/v1/accounts/{accountId}/document-retention/hidden/{documentId}/restore` | `client.retention.restore(documentId, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fdocument-retention%2Fhidden%2F%7BdocumentId%7D%2Frestore) |
 
 ## Documents — 21/21
 
@@ -306,7 +317,7 @@ Five additional routes are documented separately under
 ## Template compatibility routes
 
 These routes are available to existing integrations but do not appear in the
-current OpenAPI path set. They are excluded from the official 164-operation
+current OpenAPI path set. They are excluded from the official 170-operation
 coverage count.
 
 | Method | Path | SDK method | Status |

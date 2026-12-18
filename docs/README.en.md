@@ -4,7 +4,7 @@
 
 TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs) — a Brazilian digital signature platform.
 
-Maps all 164 operations in the current official OpenAPI document (159 with SDK
+Maps all 170 operations in the current official OpenAPI document (165 with SDK
 methods; the embed session exchange and four login/password routes belong to the Assinafy app):
 accounts, OAuth 2.1 applications, users, documents, assignments,
 envelopes, embedded signing, teams, signers, signer-side flows, contract lifecycle
@@ -40,7 +40,7 @@ afterwards.
 
 **Per-resource detail** — [Resource reference](#resource-reference):
 [documents](#documents) · [signers](#signers) · [assignments](#assignments) ·
-[contract lifecycle management](#contract-lifecycle-management-clm) ·
+[document retention](#document-retention) · [contract lifecycle management](#contract-lifecycle-management-clm) ·
 [paid signing branches](#paid-signing-branches) · [envelopes](#envelopes) ·
 [embedded signing](#embedded-signing) · [templates](#templates) ·
 [tags](#tags) · [workspaces](#workspaces) · [teams](#teams) ·
@@ -453,8 +453,8 @@ Email token requests can return `429` during a two-minute cooldown; inspect
 
 ## Endpoint coverage
 
-All 164 operations documented at https://api.assinafy.com.br/v1/docs are
-mapped: 159 have SDK methods; the embed session exchange and four login/password
+All 170 operations documented at https://api.assinafy.com.br/v1/docs are
+mapped: 165 have SDK methods; the embed session exchange and four login/password
 routes belong to the Assinafy app. Two-factor, social-login and API-key-management
 routes are app-only too and are absent from the public reference. The table below is the resource-level summary; the detailed operation
 ledger is in [API_COVERAGE.md](API_COVERAGE.md).
@@ -465,6 +465,7 @@ ledger is in [API_COVERAGE.md](API_COVERAGE.md).
 | `client.signers`      | create, get, list, update, delete, findByEmail                                                                                                                                                                                                     |
 | `client.assignments`  | list, create, estimateCost, resetExpiration, resendNotification, estimateResendCost, listWhatsAppNotifications, getIdentityVerification, downloadIdentityVerificationImage, reviewIdentityVerification, getSignerCapacities, getNotificationHistory |
 | `client.scheduledSends` | createAssignment, createEnvelope, list, cancel, sendNow |
+| `client.retention` | getPeriod, setPeriod, get, keep, listHidden, restore |
 | `client.contracts`    | list, get, set, listRelated, renew, terminate |
 | `client.envelopes`    | list, get, create, estimateCost, update, delete, cancel, listActivities, download, addDocument, removeDocument, resendNotification, estimateResendCost |
 | `client.embed`        | listOrigins, addOrigin, updateOrigin, deleteOrigin, createSession |
@@ -922,7 +923,7 @@ both are silent rather than errors:
 - Only the hyphenated `per-page` is read. `per_page` is accepted and ignored,
   falling back to 20 rows — so the SDK rewrites `per_page` to `per-page` on
   every list method, and an explicit `per-page` wins when both are given.
-- Lists clamp `per-page` to **50**: asking for 100 returns 50 rows with a `200`.
+- Most lists clamp `per-page` to **50**: asking for 100 returns 50 rows with a `200`.
   The exported `MAX_LIST_PAGE_SIZE` constant is that ceiling; page through with
   `page` rather than requesting a larger page, and trust `meta.per_page` over
   the value you asked for.
@@ -935,6 +936,44 @@ entries; an empty array marks the end. `sort: 'id'` returns oldest first, and
 `sort: '-id'` (the default) returns newest first.
 Existing integrations that read the entire history in one request must now
 request subsequent pages. See the [migration example](COMPATIBILITY.md#document-activities).
+
+Use `documents.search({ expand: 'awaiting_certification' })` to distinguish
+documents that everyone has signed but whose certification has yet to start.
+These rows have `awaiting_certification: true` and still show `pending_signature`.
+
+### Document retention
+
+Only workspace owners using an API key or user token can manage retention.
+OAuth applications receive `403`. Reading or setting the period, reading a
+document's state and keeping it require Pro, Enterprise or an eligible Enterprise
+contract. Owners can list and restore hidden documents on any plan.
+
+```ts
+const policy = await client.retention.getPeriod(); // { period: "P12M" } or { period: null }
+const state = await client.retention.get(documentId); // { deletes_on: "2027-01-08", kept: false }
+const hidden = await client.retention.listHidden({ page: 1, per_page: 100 });
+// { data: [{ id: "doc-1", name: "Contract.pdf", hidden_on: "2027-01-08", erases_on: "2027-02-07" }],
+//   meta: { current_page: 1, per_page: 100, total: 1, last_page: 1 } }
+```
+
+**A period applies to existing finished documents too.** After owner notice,
+eligible documents are hidden in seven days and erased 30 days later. Drafts,
+open envelopes, pending signatures, identity reviews, incomplete certification,
+tracked contracts and kept documents are excluded. Changing the period withdraws
+pending notices. Turning it off leaves hidden documents scheduled for erasure.
+An ineligible plan pauses erasure until eligibility returns.
+
+| Owner action | Request body | Result |
+| --- | --- | --- |
+| `setPeriod('P12M')` | `{"period":"P12M"}` | Saved period, one of P3M, P6M, P12M, P24M or P60M |
+| `setPeriod(null)` | `{"period":null}` | `{"period":null}` |
+| `keep(documentId)` | None | `{"deletes_on":null,"kept":true}` permanently exempts the document |
+| `restore(documentId)` | None | A hidden document returns to its team with `{"deletes_on":null,"kept":true}` |
+
+Restore leaves a visible document unchanged. Manual deletion returns `404`.
+Once erasure starts, restoration returns `410`. A hash can still verify after
+erasure. Check `erased_at` in the result of `documents.verify(hash)` for the
+timestamp. The hidden list accepts 100 rows per page and defaults to 20.
 
 ### Contract lifecycle management (CLM)
 
@@ -1464,6 +1503,10 @@ Each template signer uses an existing `id` or an `email`; `id` wins when both
 are sent. An email reuses the matching account signer or creates one with the
 supplied `name` and optional E.164 `whatsapp_phone_number`.
 
+Assign each signing role to a different contact, even when the capacities differ.
+A signer may also receive a copy. For WhatsApp, an existing contact must already
+have a number. Supplying a number with a matching email leaves the stored contact unchanged.
+
 The server derives the assignment method from the template. A template without
 placed signer fields supports `DigitalCertificate`; a template with placed
 fields returns `400` because it produces a `collect` assignment. The same rule
@@ -1668,14 +1711,21 @@ await client.users.updateNotificationPreferences({
   SignerDeclined: false,
   DocumentExpired: false,
   ContractExpiring: true,
+  PlanLimitNear: true,
+  PlanLimitReached: true,
 });
 // Updates merge: omitted keys keep their current value. Both methods return
-// the complete thirteen-key notification preference map.
+// the complete fifteen-key notification preference map.
 
 // Push notifications on the user's phones, separate from e-mail (not for OAuth apps).
 const push = await client.users.getPushPreferences(); // every key, default true
 await client.users.updatePushPreferences({ SignerViewed: false });
 ```
+
+Free workspace owners can turn monthly usage notices on or off individually.
+`PlanLimitNear` warns when most documents have been used and `PlanLimitReached`
+when the last one is used. Each notice goes out at most once per plan month.
+These keys belong only to user e-mail preferences.
 
 ### Webhooks
 
@@ -1901,6 +1951,8 @@ await client.signerDocuments.verifyEmail({ signerAccessCode: accessCode, verific
 
 await client.signerDocuments.getCurrent(signerId, accessCode, { expand: ['envelope'] });
 const { data } = await client.signerDocuments.list(signerId, accessCode, { envelope_id, 'per-page': 20 });
+// For is_readable === false, direct the signer to that document’s own link.
+// A true flag includes identity checks still in review.
 // Signer-side counterpart of documents.search(), authorised by the access code.
 const found = await client.signerDocuments.search(signerId, accessCode, 'invoice');
 // Only the original; an unusable code redirects, which the SDK reports as ApiError 302.

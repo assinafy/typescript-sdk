@@ -148,6 +148,11 @@ export class SignerDocumentsResource extends BaseResource {
      * `X-Pagination-*` response headers and attached in `meta`; the API honours
      * `page` and `per-page` (the SDK normalises `per_page` → `per-page`).
      *
+     * On this list, `is_readable: false` means the signer must open that
+     * document's own link to complete its certificate or identity checks.
+     * A true value includes identity checks in review. Closed documents and
+     * later signing steps can still refuse access.
+     *
      * @param signerId - The signer whose documents are listed.
      * @param signerAccessCode - The signer's access code, from their signing link.
      * @param params - `envelope_id` (only that envelope's documents) and pagination:
@@ -163,6 +168,7 @@ export class SignerDocumentsResource extends BaseResource {
      *       "template_id": null,
      *       "name": "Service agreement.pdf",
      *       "status": "pending_signature",
+     *       "is_readable": true,
      *       "artifacts": { "original": "https://...", "thumbnail": "https://..." },
      *       "is_closed": false,
      *       "signing_url": "https://app.assinafy.com.br/sign/103acccd...",
@@ -467,6 +473,7 @@ export class SignerDocumentsResource extends BaseResource {
      *
      * The batch counterpart of {@link SignerDocumentsResource.signMultiple}: the
      * same `decline_reason` is recorded against every document in `documentIds`.
+     * Each document must pass its own certificate or identity checks.
      * Both `document_ids` and `decline_reason` go in the request body; the access
      * code authenticates via the `signer-access-code` query param.
      *
@@ -773,7 +780,9 @@ export class SignerDocumentsResource extends BaseResource {
      * Confirms the 6-digit OTP sent through the selected channel. The access code
      * authenticates via the `signer-access-code` **query param**; the request
      * **body carries only `verification-code`** (putting the access code in the
-     * body leaves the request unauthenticated → `401`).
+     * body leaves the request unauthenticated → `401`). For an envelope, the
+     * invitation OTP works on the signer's documents and failed attempts count
+     * across those documents.
      *
      * Request body (`application/json`):
      * ```jsonc

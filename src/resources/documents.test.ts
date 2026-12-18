@@ -298,6 +298,13 @@ describe('DocumentResource', () => {
 describe('DocumentResource.search', () => {
     const okList = { status: 200, data: { status: 200, data: [] }, headers: {} };
 
+    test('requests the certification queue flag and preserves false', async () => {
+        const { http, calls } = recordingHttp([{ id: 'doc', status: 'pending_signature', awaiting_certification: false }]);
+        const result = await new DocumentResource(http, 'acc').search({ expand: 'awaiting_certification' });
+        expect(result.data[0]?.awaiting_certification).toBe(false);
+        expect(calls[0]?.config).toEqual({ params: { expand: 'awaiting_certification' } });
+    });
+
     test('GETs the search endpoint and forwards params', async () => {
         let url = '';
         let params: unknown;
@@ -1119,6 +1126,7 @@ describe('DocumentResource public request contracts', () => {
                         agreement_code: 'AGREEMENT-1',
                         is_valid: true,
                         verified_at: 'now',
+                        erased_at: '2027-02-07T05:00:00Z',
                         message: '',
                     });
                 }
@@ -1138,6 +1146,7 @@ describe('DocumentResource public request contracts', () => {
 
         const verification = await resource.verify('hash-1');
         expect(verification.is_valid).toBe(true);
+        expect(verification.erased_at).toBe('2027-02-07T05:00:00Z');
         expect(verification.agreement_code).toBe('AGREEMENT-1');
         expect(await resource.statuses()).toEqual([{ code: 'metadata_ready', deletable: true }]);
         expect((await resource.getPublic('doc-1')).page_count).toBe(1);

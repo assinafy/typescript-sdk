@@ -29,6 +29,7 @@ import { FieldsResource } from './resources/fields';
 import { SignerDocumentsResource } from './resources/signer-documents';
 import { UserResource } from './resources/users';
 import { ContractResource } from './resources/contracts';
+import { RetentionResource } from './resources/retention';
 import { EnvelopeResource } from './resources/envelopes';
 import { EmbedResource } from './resources/embed';
 import { ScheduledSendResource } from './resources/scheduled-sends';
@@ -89,6 +90,7 @@ export class AssinafyClient {
     public readonly fields: FieldsResource;
     public readonly signerDocuments: SignerDocumentsResource;
     public readonly users: UserResource;
+    public readonly retention: RetentionResource;
     public readonly contracts: ContractResource;
     public readonly envelopes: EnvelopeResource;
     public readonly embed: EmbedResource;
@@ -224,6 +226,7 @@ export class AssinafyClient {
             this.publicAxiosInstance,
         );
         this.users = new UserResource(this.axiosInstance, undefined, this.logger);
+        this.retention = new RetentionResource(this.axiosInstance, this.defaultAccountId, this.logger);
         this.contracts = new ContractResource(
             this.axiosInstance,
             this.defaultAccountId,
