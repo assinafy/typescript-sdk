@@ -287,6 +287,13 @@ describe('cleanParams', () => {
 });
 
 describe('cleanListParams', () => {
+    test('rejects nested filters before query serialization', () => {
+        for (const search of [['term'], { value: 'term' }]) {
+            expect(() => cleanListParams({ search })).toThrow(ValidationError);
+        }
+        expect(cleanListParams({ active: false, page: 1 })).toEqual({ active: false, page: 1 });
+    });
+
     // The API honours only `per-page`; `per_page` is silently ignored and the
     // response falls back to 20 items. `?per-page=2` returns 2 items,
     // ?per_page=2 -> 20. Normalising keeps the documented snake_case spelling
@@ -472,7 +479,7 @@ describe('shared request guards', () => {
         expect(copy).toEqual(ids);
         expect(copy).not.toBe(ids);
         expect(requireIdList([], 'ids')).toEqual([]);
-        for (const value of [undefined, null, 'a', {}, [''], [' '], [1], ['a', null]]) {
+        for (const value of [undefined, null, 'a', {}, [''], [' '], [1], ['a', null], new Array(1)]) {
             expect(() => requireIdList(value, 'ids')).toThrow(ValidationError);
         }
     });
@@ -535,6 +542,6 @@ describe('expandParam', () => {
         expect(expandParam(undefined, allowed)).toEqual({});
         expect(expandParam([], allowed)).toEqual({});
         expect(expandParam(['a', 'b'], allowed)).toEqual({ expand: 'a,b' });
-        for (const value of ['a', ['c'], [1]]) expect(() => expandParam(value, allowed)).toThrow(ValidationError);
+        for (const value of ['a', ['c'], [1], new Array(1)]) expect(() => expandParam(value, allowed)).toThrow(ValidationError);
     });
 });

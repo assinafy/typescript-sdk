@@ -446,12 +446,14 @@ export class AssinafyClient {
         }
         assertAutomaticReminder(options.reminder);
         if (options.expiresAt !== undefined) assertExpirationDate(options.expiresAt, 'expiresAt');
-        if (options.copyReceivers !== undefined) requireIdList(options.copyReceivers, 'copyReceivers');
+        const copyReceivers = options.copyReceivers === undefined
+            ? undefined
+            : requireIdList(options.copyReceivers, 'copyReceivers');
 
         // Validate the complete workflow input before the document upload. A
         // bad later signer must not leave an otherwise avoidable orphaned
         // document (or a prefix of created signers) behind.
-        const signerPayloads = options.signers.map(toCreateSignerPayload);
+        const signerPayloads = Array.from(options.signers, toCreateSignerPayload);
         for (const payload of signerPayloads) {
             validateCreateSignerPayload(payload);
             validateWorkflowSignerContact(payload);
@@ -493,9 +495,7 @@ export class AssinafyClient {
             if (options.message !== undefined) assignmentPayload.message = options.message;
             if (options.reminder !== undefined) assignmentPayload.reminder = options.reminder;
             if (options.expiresAt !== undefined) assignmentPayload.expires_at = options.expiresAt;
-            if (options.copyReceivers !== undefined) {
-                assignmentPayload.copy_receivers = options.copyReceivers;
-            }
+            if (copyReceivers !== undefined) assignmentPayload.copy_receivers = copyReceivers;
 
             const assignment = await this.assignments.create(document.id, assignmentPayload);
             assignmentId = assignment.id;

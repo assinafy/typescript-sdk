@@ -263,6 +263,7 @@ export class WorkspaceResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `accountId` is missing.
      * @throws {ApiError} `403` for a non-owner or an OAuth application token.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -320,6 +321,7 @@ export class WorkspaceResource extends BaseResource {
      * @throws {ValidationError} If `accountId` is missing or the payload is not an object.
      * @throws {ApiError} `400` for a missing or invalid field; `403` for a
      * non-owner or an OAuth application token.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -365,6 +367,7 @@ export class WorkspaceResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `accountId` is missing.
      * @throws {ApiError} `403` for an OAuth application token.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -393,6 +396,7 @@ export class WorkspaceResource extends BaseResource {
      * @throws {ValidationError} If nothing would change or a value is not a boolean.
      * @throws {ApiError} `400` for an unknown event code, `403` for a non-owner or
      * an OAuth application token.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -444,6 +448,7 @@ export class WorkspaceResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `accountId` is empty.
      * @throws {ApiError} `401` for invalid credentials or `500` on failure.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -583,6 +588,7 @@ export class WorkspaceResource extends BaseResource {
      * @throws {ApiError} `400` for an invalid `granularity` or `month`; `401`
      * for invalid credentials; `403` when an OAuth token lacks `account:read`,
      * or, in a workspace with teams, for a member who does not see every team.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts

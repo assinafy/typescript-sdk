@@ -55,8 +55,8 @@ export class TagResource extends BaseResource {
      *   }
      * ]
      * ```
-     * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ValidationError} For a missing workspace ID or malformed filters.
+     * @throws {ApiError} `400` for invalid filters, `404` for an unknown workspace.
      *
      * @example
      * ```ts
@@ -131,6 +131,7 @@ export class TagResource extends BaseResource {
      * or no account ID is available.
      * @throws {ApiError} `409` if a tag with the same name already exists
      * (case-insensitive).
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts

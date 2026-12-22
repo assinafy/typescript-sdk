@@ -1,5 +1,6 @@
 import type {
     IAssignment,
+    IAssignmentApprover,
     IAssignmentEntry,
     IAssignmentCostSigner,
     IAssignmentListParams,
@@ -11,6 +12,9 @@ import type {
     IDisplaySettings,
     IResendCostEstimate,
     IResendEmailResponse,
+    IReplaceSignerPayload,
+    ISignerHandoffPayload,
+    ISignerReplacementPreview,
     IWhatsAppNotification,
     IdentityVerificationImageName,
     IReviewIdentityVerificationPayload,
@@ -51,6 +55,49 @@ const SIGNER_CAPACITIES = new Set<SignerCapacity>([
 /** Verification methods an `embedded` signer may use; the frame asks for no other proof. */
 const EMBEDDED_VERIFICATION_METHODS = new Set(['Email', 'Whatsapp', 'Bypass']);
 const AUTOMATIC_REMINDERS = new Set(['daily', 'weekly']);
+
+export function handoffPermission(value: boolean | undefined): boolean | undefined {
+    if (value !== undefined && typeof value !== 'boolean') {
+        throw new ValidationError('allow_handoff must be a boolean');
+    }
+    return value;
+}
+
+function normaliseApprovers(
+    approvers: IAssignmentApprover[] | undefined,
+    signers: IAssignmentCostSigner[],
+): IAssignmentApprover[] | undefined {
+    if (approvers === undefined) return undefined;
+    if (!Array.isArray(approvers)) throw new ValidationError('approvers must be an array');
+    const participants = new Set(signers.map(signer => signer.id));
+    participants.delete(undefined);
+    if (approvers.length && !participants.size) {
+        throw new ValidationError('Approvers require at least one signer ID');
+    }
+    return Array.from(approvers, approver => {
+        assertRecord(approver, 'approver');
+        const { id, verification_method } = approver;
+        assertNonEmptyString(id, 'Approver ID');
+        if (participants.has(id)) throw new ValidationError('Approvers must be distinct from signers and each other');
+        participants.add(id);
+        if (verification_method === undefined) return { id };
+        if (verification_method !== 'Email' && verification_method !== 'Whatsapp') {
+            throw new ValidationError('Approver verification_method must be Email or Whatsapp');
+        }
+        return { id, verification_method };
+    });
+}
+
+/** A transfer must cover the exact ordered scope the participant confirmed. */
+export function signerTransfer(payload: ISignerHandoffPayload | IReplaceSignerPayload) {
+    assertRecord(payload, 'signer transfer');
+    const { reason, document_ids } = payload;
+    assertNonEmptyString(reason, 'reason');
+    if ([...reason].length > 255) throw new ValidationError('reason must be at most 255 characters');
+    const ids = requireIdList(document_ids, 'document_ids');
+    if (!ids.length) throw new ValidationError('document_ids must not be empty');
+    return { document_ids: ids, reason };
+}
 
 /** Stable {@link ValidationError.errors} code for an unusable certificate assignment. */
 export const DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_METHOD =
@@ -224,7 +271,7 @@ function validateDigitalCertificateMethod(
  * @param payload - Assignment method, signer references, and optional message,
  * expiration, copy-receiver signer IDs, or collect-field placements.
  * @returns A JSON-ready body shaped as
- * `{ method, signers?: [{ id, verification_method?, notification_methods?, embedded?, step?, sign_as? }], message?, expires_at?, copy_receiver_ids?, reminder?, require_scroll_to_end?, entries?, max_total_credits? }`
+ * `{ method, signers?: [{ id, verification_method?, notification_methods?, embedded?, step?, sign_as? }], approvers?, allow_handoff?, message?, expires_at?, copy_receiver_ids?, reminder?, require_scroll_to_end?, entries?, max_total_credits? }`
  * (`signers` absent only for a collect assignment that names none);
  * `copy_receivers` goes on the wire as `copy_receiver_ids`.
  * @throws {ValidationError} If a virtual assignment has no signer, a signer
@@ -258,7 +305,7 @@ export function buildAssignmentPayload(
         });
     }
     // Before the placement checks, so a certificate signer on collect keeps its stable code.
-    const normalisedSigners = signers.map(normaliseSignerRef);
+    const normalisedSigners = Array.from(signers, normaliseSignerRef);
     validateDigitalCertificateMethod(method, normalisedSigners);
     validateSigningOrder(normalisedSigners, 'assignment signers');
     const entries = payload.entries === undefined
@@ -277,40 +324,43 @@ export function buildAssignmentPayload(
             throw new ValidationError('Every collect field requires display_settings');
         }
     }
-    if (payload.message !== undefined && typeof payload.message !== 'string') {
+    const { message, reminder, expires_at, copy_receivers, max_total_credits } = payload;
+    if (message !== undefined && typeof message !== 'string') {
         throw new ValidationError('message must be a string');
     }
-    assertAutomaticReminder(payload.reminder);
+    assertAutomaticReminder(reminder);
     const requireScroll = payload.require_scroll_to_end;
     if (requireScroll != null && typeof requireScroll !== 'boolean') {
         throw new ValidationError('require_scroll_to_end must be a boolean or null');
     }
     // The API reads `null`, `0` and `''` as no deadline; `''` is sent as `null`.
-    const expiresAt = payload.expires_at === '' ? null : payload.expires_at;
+    const expiresAt = expires_at === '' ? null : expires_at;
     if (expiresAt !== undefined && expiresAt !== null) {
         assertTimestamp(expiresAt, 'expires_at');
     }
-    const copyReceiverIds = payload.copy_receivers === undefined
+    const copyReceiverIds = copy_receivers === undefined
         ? undefined
-        : requireIdList(payload.copy_receivers, 'copy_receivers');
+        : requireIdList(copy_receivers, 'copy_receivers');
 
     // The assignment body (created now or scheduled) is the one whose ceiling may be `null` (none).
-    if (payload.max_total_credits !== null) assertCreditCeiling(payload.max_total_credits);
+    if (max_total_credits !== null) assertCreditCeiling(max_total_credits);
 
     const body = cleanParams({
         method,
         // `collect` may omit signers: the API takes them from the placed fields.
         signers: normalisedSigners.length > 0 ? normalisedSigners : undefined,
-        message: payload.message,
+        approvers: normaliseApprovers(payload.approvers, normalisedSigners),
+        allow_handoff: handoffPermission(payload.allow_handoff),
+        message,
         expires_at: expiresAt,
         // The API reads only `copy_receiver_ids`; a `copy_receivers` key is ignored.
         copy_receiver_ids: copyReceiverIds,
-        reminder: payload.reminder,
+        reminder,
         entries,
-        max_total_credits: payload.max_total_credits,
+        max_total_credits,
     });
     if (requireScroll !== undefined) body['require_scroll_to_end'] = requireScroll;
-    if (payload.reminder === null) body['reminder'] = null;
+    if (reminder === null) body['reminder'] = null;
     if (expiresAt === null) body['expires_at'] = null;
     return body;
 }
@@ -320,7 +370,7 @@ export function buildAssignmentPayload(
  *
  * @param payload - Assignment method plus channel descriptors, and, for
  * `collect`, the field-placement entries.
- * @returns A JSON-ready `{ method, signers, entries? }` request body. Signer
+ * @returns A JSON-ready `{ method, signers, approvers?, allow_handoff?, entries? }` request body. Signer
  * IDs let the API price a contact with two capacities once. The API
  * keeps every `DigitalCertificate` signer alone in its step when it estimates,
  * so the signing order is checked as it is for creation.
@@ -345,9 +395,9 @@ export function buildAssignmentEstimatePayload(
     if (!ASSIGNMENT_METHODS.has(method)) {
         throw new ValidationError('method must be virtual or collect');
     }
-    const signers = Array.isArray(payload.signers) ? payload.signers : [];
+    const { signers } = payload;
     // Unlike creation, the estimate always prices listed signers, `collect` included.
-    if (signers.length === 0) {
+    if (!Array.isArray(signers) || signers.length === 0) {
         throw new ValidationError('At least one signer is required for a cost estimate');
     }
     const entries = payload.entries === undefined
@@ -357,12 +407,14 @@ export function buildAssignmentEstimatePayload(
         throw new ValidationError('At least one field-placement entry is required for a collect cost estimate');
     }
 
-    const normalisedSigners = signers.map(normaliseEstimateSigner);
+    const normalisedSigners = Array.from(signers, normaliseEstimateSigner);
     validateDigitalCertificateMethod(method, normalisedSigners);
     validateSigningOrder(normalisedSigners, 'assignment cost signers');
     return cleanParams({
         method,
         signers: normalisedSigners,
+        approvers: normaliseApprovers(payload.approvers, normalisedSigners),
+        allow_handoff: handoffPermission(payload.allow_handoff),
         entries,
     });
 }
@@ -432,7 +484,7 @@ export function normaliseAssignmentEntries(entries: unknown): IAssignmentEntry[]
     if (!Array.isArray(entries)) {
         throw new ValidationError('entries must be an array of field-placement entries');
     }
-    return entries.map((entry, entryIndex) => {
+    return Array.from(entries, (entry, entryIndex) => {
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
             throw new ValidationError(`entry ${entryIndex + 1} must be an object`);
         }
@@ -445,7 +497,7 @@ export function normaliseAssignmentEntries(entries: unknown): IAssignmentEntry[]
         if (!Array.isArray(rawFields)) {
             throw new ValidationError(`entry ${entryIndex + 1} fields must be an array`);
         }
-        const fields = rawFields.map((field, fieldIndex) => {
+        const fields = Array.from(rawFields, (field, fieldIndex) => {
             if (!field || typeof field !== 'object' || Array.isArray(field)) {
                 throw new ValidationError(
                     `entry ${entryIndex + 1} field ${fieldIndex + 1} must be an object`,
@@ -664,6 +716,8 @@ export class AssignmentResource extends BaseResource {
      *       "step": 1
      *     }
      *   ],
+     *   "approvers": [{ "id": "reviewer_example", "verification_method": "Email" }],
+     *   "allow_handoff": true,
      *   "require_scroll_to_end": true,
      *   "message": "Please sign this document.",
      *   "expires_at": "2027-12-31T23:59:59Z",
@@ -676,11 +730,17 @@ export class AssignmentResource extends BaseResource {
      *
      * @param documentId - The document to request signatures on.
      * @param payload - Signers plus optional `method` (defaults to `virtual`),
-     * `message`, `expires_at`, `copy_receivers` (existing signer IDs, not
-     * addresses; sent as `copy_receiver_ids`), and `collect`-mode `entries`
-     * with page-image geometry. `signers` is required for `virtual`; `collect`
+     * `message`, `expires_at`, `copy_receivers` and `collect`-mode `entries`
+     * with page-image geometry. Supply existing contact IDs for copy receivers.
+     * Each contact needs email. The API reads `copy_receiver_ids`.
+     * `virtual` requires `signers`. The `collect` method
      * takes its signers from the placed fields, so list one there only to set
      * its methods, step, capacity or `embedded` (it must own a field).
+     * @param payload.approvers - Paid plans. Distinct contacts with `id` and optional
+     * `verification_method` (Email by default or Whatsapp). List a signer ID too.
+     * All must approve before signing begins. One rejection stops the document.
+     * @param payload.allow_handoff - Paid plans. Let verified, non-embedded Email or
+     * Whatsapp signers transfer once. Original invitation channels and fees apply.
      * @param payload.reminder - `daily` or `weekly` automatic e-mail reminders,
      * or `null`/omitted for none. Paid plans only; at most five per signer,
      * sent from 09:00 to 18:00 São Paulo time on weekdays to signers whose
@@ -706,7 +766,9 @@ export class AssignmentResource extends BaseResource {
      * False, null or omission leaves signing unrestricted.
      * @returns The created {@link IAssignment}: `signers` (rich, with `step` /
      * `notified` / `verification_method`), `items` (one row per signer × field),
-     * a `summary` count block, and per-signer `signing_urls`. Response shape:
+     * a `summary` count block, and `signing_urls` for the active step. With
+     * approvers, the links initially belong to the reviewers. The first
+     * signers are in step 2 with `notified: false`. Without approvers:
      * ```jsonc
      * {
      *   "resource": "assignment",
@@ -823,7 +885,7 @@ export class AssignmentResource extends BaseResource {
      * Estimate the cost (in credits/documents) of creating the assignment
      * (`POST /documents/{documentId}/assignments/estimate-cost`).
      *
-     * Estimate signers need no IDs. Use `{}` for email, or set
+     * Estimates without approvers need no signer IDs. Use `{}` for email, or set
      * `verification_method` and `notification_methods`. Optional `step` and
      * `sign_as` are validated as on creation. Include the same contact ID on
      * both entries when estimating a signer acting in two capacities.
@@ -858,6 +920,8 @@ export class AssignmentResource extends BaseResource {
      * each signer's creation `step` too: the API keeps every
      * `DigitalCertificate` signer alone in its step when it estimates.
      * @param payload.signers[].id - Contact ID for pricing two capacities together.
+     * @param payload.approvers - Price the same reviewers as creation. Include a signer ID.
+     * @param payload.allow_handoff - Use the same transfer permission as creation.
      * @param payload.signers[].embedded - Use the same setting as on creation.
      * @param payload.signers[].sign_as - Capacity for this entry, validated as on creation.
      * @returns an {@link ICostEstimate} with `total_credits`, balances, a
@@ -1341,6 +1405,74 @@ export class AssignmentResource extends BaseResource {
         return this.call('Failed to fetch notification history', () =>
             this.http.get(`/documents/${this.pathSegment(documentId, 'Document ID')}/notification-history`),
         );
+    }
+
+    /**
+     * Preview a sender replacement (`GET /documents/{documentId}/signers/{signerId}/replacement`).
+     *
+     * The original sender can replace a pending, non-embedded Email or Whatsapp
+     * signer on a paid plan. A future step has no immediate invitation charge.
+     * Use a workspace API key. OAuth application tokens receive `403`.
+     * @param documentId - Pending document or a pending member of the envelope.
+     * @param signerId - Current signer's workspace contact ID.
+     * @returns Ordered pending documents, required channels and invitation credits.
+     * ```jsonc
+     * { "documents": [{ "id": "doc-1", "name": "Agreement.pdf" }], "channels": ["Email"], "credits": 0 }
+     * ```
+     * @throws {ValidationError} For a missing or invalid ID.
+     * @throws {ApiError} `401` for missing credentials, `403` for ineligible requests,
+     * `404` for an unknown participant or `409` when nothing remains pending.
+     * @example
+     * ```ts
+     * const preview = await client.assignments.previewReplacement('doc-1', 'signer-1');
+     * ```
+     */
+    async previewReplacement(documentId: string, signerId: string): Promise<ISignerReplacementPreview> {
+        const path = this.replacementPath(documentId, signerId);
+        return this.call('Failed to preview signer replacement', () => this.http.get(path));
+    }
+
+    /**
+     * Replace a pending signer (`POST /documents/{documentId}/signers/{signerId}/replacement`).
+     *
+     * The original sender selects an existing workspace contact using a workspace
+     * API key. OAuth application tokens receive `403`. The API expires
+     * old pending links, preserves completed signatures and sends an invitation
+     * if the step is active. Refresh the preview after a conflict.
+     * @param documentId - Document used for the preview.
+     * @param signerId - Current signer's ID.
+     * @param payload - Confirmed replacement.
+     * @param payload.document_ids - Every ID in preview order.
+     * @param payload.signer_id - New contact ID, with the required channels.
+     * @param payload.reason - Plain text, 1–255 characters, recorded in activity.
+     * @param payload.max_total_credits - Optional invitation cost ceiling.
+     * @returns Resolves to void on acknowledgement.
+     * ```jsonc
+     * { "status": 200, "message": "", "data": [] }
+     * ```
+     * @throws {ValidationError} For malformed IDs, reason or ceiling.
+     * @throws {ApiError} `400` for invalid contact or reason, `401`/`403` for access
+     * or plan restrictions, `404` for a missing request, `409` for changed scope,
+     * recipient conflicts or an exceeded credit ceiling.
+     * @example
+     * ```ts
+     * await client.assignments.replaceSigner('doc-1', 'signer-1', {
+     *   document_ids: ['doc-1'], signer_id: 'signer-2', reason: 'Change of representative', max_total_credits: 0,
+     * });
+     * ```
+     */
+    async replaceSigner(documentId: string, signerId: string, payload: IReplaceSignerPayload): Promise<void> {
+        const path = this.replacementPath(documentId, signerId);
+        const transfer = signerTransfer(payload);
+        const { signer_id, max_total_credits } = payload;
+        assertNonEmptyString(signer_id, 'Replacement signer ID');
+        assertCreditCeiling(max_total_credits);
+        const body = cleanParams({ ...transfer, signer_id, max_total_credits });
+        return this.callVoid('Failed to replace signer', () => this.http.post(path, body));
+    }
+
+    private replacementPath(documentId: string, signerId: string): string {
+        return `/documents/${this.pathSegment(documentId, 'Document ID')}/signers/${this.pathSegment(signerId, 'Signer ID')}/replacement`;
     }
 
     private identityVerificationPath(documentId: string, assignmentId: string, signerId: string): string {

@@ -128,6 +128,7 @@ describe('FieldsResource', () => {
         const { http } = mockHttp();
         const fields = new FieldsResource(http, 'acc');
         await expect(fields.validateMultiple([])).rejects.toThrow(ValidationError);
+        await expect(fields.validateMultiple(new Array(1))).rejects.toThrow(ValidationError);
     });
 
     test('validateMultiple rejects malformed entries before requesting', async () => {
@@ -200,6 +201,21 @@ describe('FieldsResource', () => {
         expect(calls[0]?.config).toEqual({ params: { 'signer-access-code': 'code-2' } });
         expect(result[0]?.field_id).toBe('f1');
         expect(result[1]?.field_id).toBe('f2');
+    });
+
+    test('uses one signer code for both the query and transport choice', async () => {
+        const workspace = mockHttp();
+        const signer = mockHttp();
+        const fields = new FieldsResource(workspace.http, 'acc', undefined, signer.http);
+        let reads = 0;
+        const options = { get signerAccessCode() { return 'code-' + ++reads; } };
+        await fields.validate('f1', false, options);
+        await fields.validateMultiple([{ field_id: 'f1', value: 0 }], options);
+        expect(workspace.calls).toHaveLength(0);
+        expect(signer.calls.map(call => call.config)).toEqual([
+            { params: { 'signer-access-code': 'code-1' } },
+            { params: { 'signer-access-code': 'code-2' } },
+        ]);
     });
 
     test('validateMultiple omits params when no signer access code', async () => {

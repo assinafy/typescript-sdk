@@ -21,6 +21,17 @@ const throwingLogger = {
 };
 
 describe('AssinafyClient', () => {
+    test('rejects nested list filters locally across resources', async () => {
+        const client = new AssinafyClient({ accountId: 'acc' });
+        client.getAxiosInstance().defaults.adapter = async () => { throw new Error('Unexpected request'); };
+        const filter = { search: ['term'] } as never;
+        for (const list of [
+            () => client.signers.list(filter), () => client.templates.list(filter),
+            () => client.documents.list(filter), () => client.tags.list(filter),
+            () => client.webhooks.listDispatches({ event: ['document_ready'] as never }),
+        ]) await expect(list()).rejects.toBeInstanceOf(ValidationError);
+    });
+
     test('supports credential-free public and signer-code flows', () => {
         const client = new AssinafyClient({ accountId: 'acc' });
         const headers = client.getAxiosInstance().defaults.headers as Record<string, unknown>;
@@ -654,6 +665,13 @@ describe('AssinafyClient', () => {
         await client.signerDocuments.getIdentityVerification('code-1');
         await client.signerDocuments.startIdentityVerification('code-1', { consent: true });
         await client.signerDocuments.stopReminders('code-1');
+        await client.signerDocuments.getWorkflow('code-1');
+        await client.signerDocuments.approve('code-1');
+        await client.signerDocuments.handoff('code-1', {
+            document_ids: ['d'], reason: 'Delegate', full_name: 'Recipient', email: 'new@example.com',
+        });
+        await client.assignments.previewReplacement('d', 's');
+        await client.assignments.replaceSigner('d', 's', { document_ids: ['d'], signer_id: 'other', reason: 'Change' });
         await client.signerDocuments.listAsWorkspace('s-1', { page: 2 });
         await client.signerDocuments.searchAsWorkspace('s-1', 'nda');
         await expect(client.signerDocuments.list('s-1', '  ')).rejects.toBeInstanceOf(ValidationError);
@@ -668,6 +686,11 @@ describe('AssinafyClient', () => {
             { transport: 'public', url: '/signers/identity-verification', apiKey: undefined, params: { 'signer-access-code': 'code-1' } },
             { transport: 'public', url: '/signers/identity-verification', apiKey: undefined, params: { 'signer-access-code': 'code-1' } },
             { transport: 'public', url: '/signers/stop-reminders', apiKey: undefined, params: { 'signer-access-code': 'code-1' } },
+            ...['workflow', 'approve', 'handoff'].map(action => ({
+                transport: 'public', url: `/signers/${action}`, apiKey: undefined, params: { 'signer-access-code': 'code-1' },
+            })),
+            { transport: 'workspace', url: '/documents/d/signers/s/replacement', apiKey: 'secret-key', params: undefined },
+            { transport: 'workspace', url: '/documents/d/signers/s/replacement', apiKey: 'secret-key', params: undefined },
             { transport: 'workspace', url: '/signers/s-1/documents', apiKey: 'secret-key', params: { page: 2 } },
             { transport: 'workspace', url: '/signers/s-1/documents/search', apiKey: 'secret-key', params: { search: 'nda' } },
         ]);
@@ -820,6 +843,10 @@ describe('AssinafyClient', () => {
                     source: pdf,
                     signers: [{ name: 'Signer', email: 'signer@example.com' }],
                     reminder: 'monthly',
+                },
+                {
+                    source: pdf,
+                    signers: new Array(1),
                 },
                 {
                     source: pdf,

@@ -388,8 +388,22 @@ export type SignerReference =
 /** Automatic e-mail reminder cadence selected when a request is created. */
 export type AutomaticReminderFrequency = 'daily' | 'weekly';
 
+/** A workspace contact who reviews the document without signing it. */
+export interface IAssignmentApprover {
+    id: string;
+    /** Defaults to Email. The same channel carries the invitation. */
+    verification_method?: 'Email' | 'Whatsapp';
+}
+
+interface IAssignmentWorkflow {
+    /** Paid plans. All reviewers must approve before the first signing step. */
+    approvers?: IAssignmentApprover[];
+    /** Permit one transfer by a verified Email or Whatsapp signer. Defaults to false. */
+    allow_handoff?: boolean;
+}
+
 /** Payload for creating an assignment. */
-export interface ICreateAssignmentPayload {
+export interface ICreateAssignmentPayload extends IAssignmentWorkflow {
     method?: AssignmentMethod;
     /**
      * List of signers. Each entry may be a signer id string, or an object with
@@ -410,8 +424,8 @@ export interface ICreateAssignmentPayload {
      */
     expires_at?: string | number | null;
     /**
-     * Existing signer IDs that receive a copy of the signed document (not
-     * email addresses). Sent on the wire as `copy_receiver_ids`, the field the
+     * IDs of contacts with email addresses who receive a signed copy.
+     * Sent on the wire as `copy_receiver_ids`, the field the
      * API reads; the response lists them as `copy_receivers`.
      */
     copy_receivers?: string[];
@@ -488,7 +502,7 @@ export interface IAssignmentCostSigner {
  * Official request body for
  * `POST /documents/{documentId}/assignments/estimate-cost`.
  */
-export interface IEstimateAssignmentCostPayload {
+export interface IEstimateAssignmentCostPayload extends IAssignmentWorkflow {
     method?: AssignmentMethod;
     /**
      * Required for both methods — the API rejects an estimate without it, and
@@ -641,7 +655,7 @@ export interface IAssignment {
         completed_count: number;
         signers: Array<ISigner & { completed?: boolean }>;
     };
-    /** Per-signer signing URLs. Array of `{ signer_id, url, embedded? }` (not a map). */
+    /** Links for the active step. Reviewers receive the first links when approval is required. */
     signing_urls?: ISigningUrl[];
 }
 
@@ -739,6 +753,10 @@ export type WebhookEventType =
     | 'document_metadata_ready'
     | 'document_prepared'
     | 'assignment_created'
+    | 'document_approved'
+    | 'approval_rejected'
+    | 'signer_handoff'
+    | 'signer_replaced'
     | 'document_ready'
     | 'signature_requested'
     | 'signature_reminder_sent'
@@ -1144,6 +1162,10 @@ export interface ISignerListParams extends IListParams {
 /** Query parameters accepted by `templates.list`. */
 export interface ITemplateListParams extends IListParams {
     search?: string;
+    /** Comma-separated statuses, e.g. `Ready,Processing`, or a numeric status. */
+    status?: string | number;
+    /** Comma-separated IDs of tags that must all be present. */
+    tags?: string;
 }
 
 /**
@@ -2187,6 +2209,8 @@ export interface ICreateEnvelopePayload {
     /** 1–255 characters without `<`; replaces document names in invitations. */
     name: string;
     message?: string | null;
+    /** Paid plans. Allow one transfer of a verified signer's pending documents together. */
+    allow_handoff?: boolean;
     /** Automatic e-mail reminders for the whole envelope; `null` or omission disables them. */
     reminder?: AutomaticReminderFrequency | null;
     /** Refuse with `409 CreditCeilingExceeded` when the total would exceed it. Ignored by the estimate. */
@@ -2260,13 +2284,51 @@ export interface ICertifiedCopyResendResult {
     sent_to: string;
 }
 
+/** Pending scope in the order required by the transfer, and the invitation cost. */
+export interface ISignerReplacementPreview {
+    documents: Array<{ id: string; name: string | null }>;
+    channels: Array<'Email' | 'Whatsapp'>;
+    credits: number;
+}
+
+/** Current participant and available transfer, if any, for a verified signing link. */
+export interface ISigningWorkflow {
+    role: 'signer' | 'approver';
+    handoff: ISignerReplacementPreview | null;
+}
+
+interface ISignerTransfer {
+    /** All pending document IDs in exactly the order returned by the preview. */
+    document_ids: string[];
+    /** Plain text recorded in the document activity, up to 255 characters. */
+    reason: string;
+}
+
+/** Sender replacement with an existing workspace contact. */
+export interface IReplaceSignerPayload extends ISignerTransfer {
+    signer_id: string;
+    /** Maximum invitation cost, including zero. */
+    max_total_credits?: number;
+}
+
+/** A verified signer must supply a new recipient for every channel in the preview. */
+export interface ISignerHandoffPayload extends ISignerTransfer {
+    full_name: string;
+    email?: string;
+    whatsapp_phone_number?: string;
+}
+
 /** Signer as `GET /sign` and `GET /signers/{signerId}/document` describe them. */
 export type ISigningCurrentSigner = Partial<ISigner> & {
     id: string;
     verification_method: AssignmentVerificationMethod | AnyString;
     /** `null` on requests stored before they were recorded. */
     notification_methods: Array<AssignmentNotificationMethod | AnyString> | null;
-    /** Whether this signer has signed. */
+    /** Present for a participant who approves without signing. */
+    role?: 'approver';
+    /** Sender permission. Check getWorkflow() for current eligibility. */
+    allow_handoff?: boolean;
+    /** Whether this participant has completed their step. */
     completed: boolean;
 };
 
@@ -2316,7 +2378,7 @@ export interface ISigningReadOptions {
     documentId?: string;
 }
 
-/** Signing page declarations for sign() and signMultiple(). */
+/** Signing page declarations for sign(), signMultiple() and approve(). */
 export interface ISigningOptions {
     /** Set true only after the signer has reached the end of every document submitted. */
     scrolledToEnd?: boolean;

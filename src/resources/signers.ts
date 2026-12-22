@@ -64,6 +64,7 @@ export class SignerResource extends BaseResource {
      * @throws {ApiError} `400` with `code` `InvalidEmail` when the API finds the
      * e-mail undeliverable, or `400` for another invalid field; a duplicate
      * e-mail is not an error (the existing signer is returned).
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -173,8 +174,8 @@ export class SignerResource extends BaseResource {
      *   "has_accepted_terms": false
      * }
      * ```
-     * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ValidationError} For a missing workspace ID or malformed filters.
+     * @throws {ApiError} `400` for invalid filters, `404` for an unknown workspace.
      *
      * @example
      * ```ts

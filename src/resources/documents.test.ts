@@ -692,6 +692,7 @@ describe('DocumentResource.createFromTemplate', () => {
         const resource = new DocumentResource({} as AxiosInstance, 'acc');
         const invalid = [
             [],
+            new Array(1),
             [null],
             [{ role_id: '', id: 'signer1' }],
             [{ role_id: 'role1', id: '' }],

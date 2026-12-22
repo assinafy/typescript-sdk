@@ -111,7 +111,9 @@ export class TemplateResource extends BaseResource {
      * template again just to read its rendered pages. Prefer
      * {@link TemplateResource.downloadPage} to download the image bytes.
      *
-     * @param params - `search`, `page`, and `per-page` (the SDK normalizes
+     * @param params - `search`, comma-separated `status` or `tags`, `sort` by
+     * `name` or `updated_at` (prefix with `-` for descending order),
+     * `page`, and `per-page` (the SDK normalizes
      * `per_page` → `per-page`, the only spelling the API honors).
      * @param accountId - Override the client's default account ID.
      * @returns Matching templates, with pagination in `meta`. Each item:
@@ -141,8 +143,8 @@ export class TemplateResource extends BaseResource {
      *   "updated_at": "2026-07-19T17:24:51Z"
      * }
      * ```
-     * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ValidationError} For a missing workspace ID or malformed filters.
+     * @throws {ApiError} `400` for invalid filters, `404` for an unknown workspace.
      *
      * @example
      * ```ts

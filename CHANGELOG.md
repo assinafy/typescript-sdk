@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-22
+
+### Added
+
+- Request approval before signing with `approvers` on assignments and cost estimates.
+  Verified reviewers can use `signerDocuments.getWorkflow()` and `approve()`.
+- Allow one signer handoff with `allow_handoff` on assignments and envelopes,
+  including scheduled sends. Use `signerDocuments.handoff()` to transfer pending documents.
+- Preview and replace a pending signer with `assignments.previewReplacement()`
+  and `assignments.replaceSigner()`, with an optional invitation cost ceiling.
+- Subscribe to `document_approved`, `approval_rejected`, `signer_handoff` and `signer_replaced`.
+
+### Fixed
+
+- Reject missing array entries and nested list filters before sending a request.
+- Use the same signer access code for field validation and transport selection.
+- Send only supported webhook settings and keep explicit event selections on updates.
+- Send the validated field values, credit ceilings and scheduled times even when
+  the caller supplies them through property getters.
+
 ## [4.5.0] - 2026-12-18
 
 ### Added
@@ -1281,7 +1301,8 @@ signer fields with `cpf` and `whatsapp_phone_number`.
 - High-level `uploadAndRequestSignatures` helper on `AssinafyClient`.
 - `PaginatedResult<T>` with parsed `X-Pagination-*` header meta.
 
-[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.5.0...HEAD
+[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.6.0...HEAD
+[4.6.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.6.0
 [4.5.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.5.0
 [4.4.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.4.0
 [4.3.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.3.0

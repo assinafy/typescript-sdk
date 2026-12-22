@@ -4,7 +4,7 @@
 
 TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs) — a Brazilian digital signature platform.
 
-Maps all 170 operations in the current official OpenAPI document (165 with SDK
+Maps all 175 operations in the current official OpenAPI document (170 with SDK
 methods; the embed session exchange and four login/password routes belong to the Assinafy app):
 accounts, OAuth 2.1 applications, users, documents, assignments,
 envelopes, embedded signing, teams, signers, signer-side flows, contract lifecycle
@@ -453,8 +453,8 @@ Email token requests can return `429` during a two-minute cooldown; inspect
 
 ## Endpoint coverage
 
-All 170 operations documented at https://api.assinafy.com.br/v1/docs are
-mapped: 165 have SDK methods; the embed session exchange and four login/password
+All 175 operations documented at https://api.assinafy.com.br/v1/docs are
+mapped: 170 have SDK methods; the embed session exchange and four login/password
 routes belong to the Assinafy app. Two-factor, social-login and API-key-management
 routes are app-only too and are absent from the public reference. The table below is the resource-level summary; the detailed operation
 ledger is in [API_COVERAGE.md](API_COVERAGE.md).
@@ -463,7 +463,7 @@ ledger is in [API_COVERAGE.md](API_COVERAGE.md).
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `client.documents`    | list, **search**, upload, details, get, **rename**, activities, listActivities, waitUntilReady, download, thumbnail, downloadPage, statuses, cancel, delete, verify, createFromTemplate, estimateCostFromTemplate, getPublic, sendToken, listTags, replaceTags, addTags, detachTag, isFullySigned, getSigningProgress, listWatchers, setWatchers |
 | `client.signers`      | create, get, list, update, delete, findByEmail                                                                                                                                                                                                     |
-| `client.assignments`  | list, create, estimateCost, resetExpiration, resendNotification, estimateResendCost, listWhatsAppNotifications, getIdentityVerification, downloadIdentityVerificationImage, reviewIdentityVerification, getSignerCapacities, getNotificationHistory |
+| `client.assignments`  | list, create, estimateCost, previewReplacement, replaceSigner, resetExpiration, resendNotification, estimateResendCost, listWhatsAppNotifications, getIdentityVerification, downloadIdentityVerificationImage, reviewIdentityVerification, getSignerCapacities, getNotificationHistory |
 | `client.scheduledSends` | createAssignment, createEnvelope, list, cancel, sendNow |
 | `client.retention` | getPeriod, setPeriod, get, keep, listHidden, restore |
 | `client.contracts`    | list, get, set, listRelated, renew, terminate |
@@ -477,7 +477,7 @@ ledger is in [API_COVERAGE.md](API_COVERAGE.md).
 | `client.fields`       | create, list, get, update, delete, validate, validateMultiple, listTypes                                                                                                                                                                           |
 | `client.oauth`        | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
 | `client.users`        | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences |
-| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, setLanguage, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
+| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getWorkflow, approve, handoff, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, setLanguage, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
 | `client.webhookVerifier` | verifySignature, extractEvent, getEventType, getEventData |
 
 Every HTTP wrapper has TypeScript-checked request/response shapes and
@@ -893,6 +893,9 @@ await client.documents.addTags(doc.id, [urgentTag.id]);                         
 await client.documents.detachTag(doc.id, urgentTag.id); // → { detached: true }
 ```
 
+Check the IDs returned by tag writes. Some servers interpret IDs as names.
+Stop on a mismatch and [check the attached tags](COMPATIBILITY.md#document-tags).
+
 Uploads are validated locally: `.pdf`, `.doc`, `.docx` and `.odt` files up to
 25 MB whose bytes begin with that format's signature (`%PDF-`, the ZIP header
 for DOCX/ODT, the OLE header for DOC) are accepted. The API also limits
@@ -1238,6 +1241,76 @@ await client.documents.cancel(documentId);                                  // w
 await client.documents.delete(documentId);                                  // cancels a pending document, then deletes it
 await client.signerDocuments.decline(documentId, assignmentId, accessCode, 'No longer needed'); // signer-side
 ```
+
+### Approvals and signer changes
+
+On a paid plan, list distinct workspace contacts as reviewers and include at least
+one signing contact ID. Reviewers receive the first invitations by `Email` (default)
+or `Whatsapp`. They approve without signing. The capacity `sign_as: 'Approve'` still
+creates a signature. Each copy receiver must have an email address.
+
+```ts
+const request = {
+  signers: [{ id: signerId }],
+  approvers: [{ id: reviewerId }],
+  allow_handoff: true,
+};
+const estimate = await client.assignments.estimateCost(documentId, request);
+const assignment = await client.assignments.create(documentId, {
+  ...request, max_total_credits: estimate.total_credits,
+});
+```
+
+Initially, `assignment.signing_urls` contains reviewer links. Signing starts after
+everyone approves. A single rejection stops the document. After verification,
+show the participant the document and use their explicit decision. Send
+`scrolledToEnd: true` only when they have reached the end. For approval the SDK
+places `scrolled_to_end` in the JSON body.
+
+```ts
+const participant = client.signerDocuments;
+const { role, handoff } = await participant.getWorkflow(accessCode);
+if (role === 'approver') {
+  if (decision === 'approve') {
+    await participant.approve(accessCode, { scrolledToEnd: reachedEnd });
+  } else if (decision === 'decline') {
+    await participant.decline(documentId, assignment.id, accessCode, reason);
+  }
+} else if (handoff && await confirmHandoff(handoff)) {
+  await participant.handoff(accessCode, {
+    document_ids: handoff.documents.map(doc => doc.id),
+    full_name: recipientName, reason,
+    ...(handoff.channels.includes('Email') ? { email: recipientEmail } : {}),
+    ...(handoff.channels.includes('Whatsapp') ? { whatsapp_phone_number: recipientPhone } : {}),
+  });
+}
+```
+
+Implement `confirmHandoff` in your app. Show every pending document and collect
+a new recipient for the listed channels. A verified, non-embedded Email or
+WhatsApp signer can transfer once when permitted. The workspace pays for the
+new invitation at the original channel rate. Envelopes support handoff and
+exclude reviewers. Scheduled sends inherit the same rules.
+
+The original sender can also select an **existing** contact with the required
+channels, independently of `allow_handoff`. Use the sender's API key.
+OAuth application tokens receive `403`. Show the pending documents and credits
+in `confirmReplacement` before proceeding.
+
+```ts
+const preview = await client.assignments.previewReplacement(documentId, signerId);
+if (await confirmReplacement(preview)) {
+  await client.assignments.replaceSigner(documentId, signerId, {
+    signer_id: replacementId, reason, max_total_credits: preview.credits,
+    document_ids: preview.documents.map(doc => doc.id),
+  });
+}
+```
+
+Both changes require a plain-text reason of 1–255 characters and every pending
+ID in the order shown. Old pending links expire. Completed signatures remain valid.
+On `409`, reload the scope and ask for confirmation again. Subscribe explicitly to
+`document_approved`, `approval_rejected`, `signer_handoff` and `signer_replaced`.
 
 ### Paid signing branches
 
@@ -1863,6 +1936,10 @@ Event-specific values are:
 | `signer_identity_review_required` | `Signer` | `Document` | `signer_full_name`, `reason_codes` |
 | `signer_identity_review_approved` | `Signer` | `Document` | `signer_full_name`, `reviewer_id`, `reviewer_name`, `reason_codes` |
 | `signer_identity_review_rejected` | `Signer` | `Document` | `signer_full_name`, `reviewer_id`, `reviewer_name`, `note` |
+| `document_approved` | `Signer` | `Document` | `signer_full_name` |
+| `approval_rejected` | `Signer` | `Document` | `signer_full_name`, `reason` |
+| `signer_handoff` | `Signer` | `Document` | `signer_full_name`, `replacement_name`, `sender_name`, `sign_as`, `reason` |
+| `signer_replaced` | `User` | `Document` | `signer_full_name`, `replacement_name`, `sender_name`, `sign_as`, `reason` |
 | `signer_signed_document` | `Signer` | `Document` | `signer_full_name` |
 | `signer_rejected_document` | `Signer` | `Document` | `signer_full_name` |
 | `user_rejected_document` | `User` | `Document` | `user_name` |

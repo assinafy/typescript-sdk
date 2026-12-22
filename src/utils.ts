@@ -362,10 +362,12 @@ export function assertTimestamp(value: unknown, label: string): void {
 
 /** Require an array of non-empty ID strings and return a copy for the request body. */
 export function requireIdList(value: unknown, label: string): string[] {
-    if (!Array.isArray(value) || value.some((id) => typeof id !== 'string' || !id.trim())) {
-        throw new ValidationError(`${label} must be an array of IDs`);
+    if (!Array.isArray(value)) throw new ValidationError(`${label} must be an array of non-empty strings`);
+    const ids = [...value];
+    if (ids.some((id) => typeof id !== 'string' || !id.trim())) {
+        throw new ValidationError(`${label} must be an array of non-empty strings`);
     }
-    return [...(value as string[])];
+    return ids;
 }
 
 /**
@@ -412,10 +414,11 @@ export function assertBooleanMap(value: unknown, label: string): void {
  */
 export function expandParam(value: unknown, allowed: ReadonlySet<string>): { expand?: string } {
     if (value === undefined) return {};
-    if (!Array.isArray(value) || value.some((item) => !allowed.has(item))) {
+    const items = Array.isArray(value) ? [...value] : undefined;
+    if (!items || items.some((item) => !allowed.has(item))) {
         throw new ValidationError(`expand must list only ${[...allowed].join(', ')}`);
     }
-    return value.length > 0 ? { expand: value.join(',') } : {};
+    return items.length > 0 ? { expand: items.join(',') } : {};
 }
 
 /** Strip undefined and null values from a params record (Axios sends `undefined` as literal). */
@@ -443,6 +446,11 @@ export function cleanParams(params: Record<string, unknown>): Record<string, unk
  */
 export function cleanListParams(params: Record<string, unknown>): Record<string, unknown> {
     const out = cleanParams(params);
+    for (const [key, value] of Object.entries(out)) {
+        if (!['string', 'number', 'boolean'].includes(typeof value)) {
+            throw new ValidationError(`${key} must be a scalar list parameter`);
+        }
+    }
     if (out['per_page'] !== undefined) {
         out['per-page'] ??= out['per_page'];
         delete out['per_page'];

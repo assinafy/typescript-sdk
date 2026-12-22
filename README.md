@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs), com suporte
 a Node.js e Bun, tipos completos e builds ESM/CJS.
 
-O SDK mapeia as 170 operações do OpenAPI publicado (165 com métodos; a troca da sessão incorporada
+O SDK mapeia as 175 operações do OpenAPI publicado (170 com métodos; a troca da sessão incorporada
 e quatro rotas de login/senha pertencem ao app da Assinafy), além das
 extensões de compatibilidade mantidas
 pela API. A referência completa, com payloads, respostas, erros e exemplos de cada recurso, está no
@@ -118,7 +118,9 @@ O [manual de configuração](docs/README.md#configuração) explica retentativas
 3. Envie o PDF e aguarde o processamento dos metadados.
 4. Estime o custo e crie o assignment com a verificação e a notificação desejadas, ou envie vários
    documentos aos mesmos signatários de uma vez com `client.envelopes`.
-5. Entregue a URL de assinatura, ou exiba a tela de assinatura dentro do seu app com
+   Para [aprovação e troca de signatário](docs/README.md#aprovação-e-troca-de-signatário),
+   inclua `approvers` ou `allow_handoff` na estimativa e na solicitação.
+5. Entregue o link do participante da etapa atual ou exiba a tela de assinatura dentro do seu app com
    `client.embed`, e valide os webhooks antes de processar eventos.
 6. Acompanhe a conclusão e baixe o documento assinado ou o certificado.
 7. Gerencie termos com `client.contracts`; agende com `client.scheduledSends` e acompanhe o
@@ -144,7 +146,7 @@ Veja os [exemplos de assignments](docs/README.md#assignments).
 | --- | --- |
 | `client.documents` | Upload, consulta, artefatos, tags, observadores, cancelamento e criação por template |
 | `client.signers` | Cadastro, busca e atualização de signatários |
-| `client.assignments` | Solicitações, custos, lembretes automáticos, notificações e revisão de identidade |
+| `client.assignments` | Solicitações, custos, aprovações, troca de signatário, lembretes, notificações e revisão de identidade |
 | `client.envelopes` | Vários documentos aos mesmos signatários, um convite e uma cobrança |
 | `client.embed` | Origens e sessões de uso único para assinar dentro do seu app |
 | `client.scheduledSends` | Assignments e envelopes agendados |
@@ -155,7 +157,7 @@ Veja os [exemplos de assignments](docs/README.md#assignments).
 | `client.workspaces`, `client.users` | Workspace, identidade da conta, tema, uso do plano, política de notificações e preferências |
 | `client.oauth` | Autorização OAuth 2.1, tokens e dados do usuário |
 | `client.webhooks`, `client.webhookVerifier` | Endpoints, entregas e autenticação de eventos |
-| `client.signerDocuments` | Fluxos por código e pelo workspace, inclusive idioma e interrupção de lembretes automáticos |
+| `client.signerDocuments` | Acesso por código, aprovação, transferência, idioma e preferências de lembrete |
 
 Veja a [referência por recurso](docs/README.md#referência-de-recursos) e o
 [mapa operação a operação](docs/API_COVERAGE.md). As declarações TypeScript e o JSDoc distribuídos

@@ -43,6 +43,7 @@ export class TeamResource extends BaseResource {
      * ```
      * @throws {ValidationError} If no account ID is available.
      * @throws {ApiError} `403` for a non-member or a token without `teams:read`.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -75,6 +76,7 @@ export class TeamResource extends BaseResource {
      * @throws {ValidationError} If `name` is blank.
      * @throws {ApiError} `400` for an invalid name or visibility; `403` for a
      * non-owner or without the Teams feature (`PlanRestricted`).
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts

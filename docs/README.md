@@ -5,7 +5,7 @@
 SDK oficial em TypeScript para a [API Assinafy](https://api.assinafy.com.br/v1/docs) — plataforma
 brasileira de assinatura eletrônica de documentos.
 
-Mapeia as 170 operações do documento OpenAPI oficial (165 com métodos no SDK; a troca da sessão
+Mapeia as 175 operações do documento OpenAPI oficial (170 com métodos no SDK; a troca da sessão
 incorporada e quatro rotas de login/senha pertencem ao app da Assinafy):
 contas, aplicações OAuth 2.1,
 usuários, documentos, assignments, envelopes, assinatura incorporada, times, signatários, fluxos do lado
@@ -436,7 +436,7 @@ e não repita o envio em um laço.
 
 ## Cobertura de endpoints
 
-As 170 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 165 têm métodos
+As 175 operações documentadas em https://api.assinafy.com.br/v1/docs estão mapeadas: 170 têm métodos
 no SDK; a troca da sessão incorporada e quatro rotas de login/senha pertencem ao app da Assinafy.
 As rotas de dois fatores, login social e gerenciamento de chaves de API também pertencem ao app e
 não fazem parte da referência pública. A tabela abaixo
@@ -447,7 +447,7 @@ não fazem parte da referência pública. A tabela abaixo
 | --- | --- |
 | `client.documents` | list, search, upload, details, get, rename, activities, listActivities, waitUntilReady, download, thumbnail, downloadPage, statuses, cancel, delete, verify, createFromTemplate, estimateCostFromTemplate, getPublic, sendToken, listTags, replaceTags, addTags, detachTag, isFullySigned, getSigningProgress, listWatchers, setWatchers |
 | `client.signers` | create, get, list, update, delete, findByEmail |
-| `client.assignments` | list, create, estimateCost, resetExpiration, resendNotification, estimateResendCost, listWhatsAppNotifications, getIdentityVerification, downloadIdentityVerificationImage, reviewIdentityVerification, getSignerCapacities, getNotificationHistory |
+| `client.assignments` | list, create, estimateCost, previewReplacement, replaceSigner, resetExpiration, resendNotification, estimateResendCost, listWhatsAppNotifications, getIdentityVerification, downloadIdentityVerificationImage, reviewIdentityVerification, getSignerCapacities, getNotificationHistory |
 | `client.scheduledSends` | createAssignment, createEnvelope, list, cancel, sendNow |
 | `client.retention` | getPeriod, setPeriod, get, keep, listHidden, restore |
 | `client.contracts` | list, get, set, listRelated, renew, terminate |
@@ -461,7 +461,7 @@ não fazem parte da referência pública. A tabela abaixo
 | `client.fields` | create, list, get, update, delete, validate, validateMultiple, listTypes |
 | `client.oauth` | **getProtectedResourceMetadata**, **getAuthorizationServerMetadata**, **createAuthorizationUrl**, **readAuthorizationCallback**, **exchangeCode**, **refreshToken**, **revokeToken**, **getUserInfo** |
 | `client.users` | getCurrent, getStats, getNotificationPreferences, updateNotificationPreferences, getPushPreferences, updatePushPreferences |
-| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, setLanguage, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
+| `client.signerDocuments` | getCurrent, list, search, listAsWorkspace, searchAsWorkspace, download, signMultiple, declineMultiple, self, getWorkflow, approve, handoff, getIdentityVerification, startIdentityVerification, acceptTerms, stopReminders, setLanguage, verifyEmail, confirmData, uploadSignature, downloadSignature, getAssignment, getTheme, downloadLogo, resendCertifiedCopy, downloadCertifiedCopy, resendCertifiedCopyFromLink, sign, decline |
 | `client.webhookVerifier` | verifySignature, extractEvent, getEventType, getEventData |
 
 Todo wrapper HTTP tem tipos de requisição e resposta verificados pelo TypeScript e JSDoc por método,
@@ -859,6 +859,9 @@ await client.documents.addTags(doc.id, [tagUrgente.id]);                        
 await client.documents.detachTag(doc.id, tagUrgente.id); // → { detached: true }
 ```
 
+Confira os IDs devolvidos ao anexar tags. Alguns servidores interpretam IDs como
+nomes. Se houver divergência, pare e [confira as tags anexadas](COMPATIBILITY.md#document-tags).
+
 Os uploads são validados localmente: arquivos `.pdf`, `.doc`, `.docx` e `.odt` de até 25 MB cujos
 bytes começam com a assinatura do formato (`%PDF-`, o cabeçalho ZIP de DOCX/ODT, o cabeçalho OLE de
 DOC) são aceitos. A API também limita o documento a 2.000 páginas.
@@ -1194,6 +1197,77 @@ await client.documents.cancel(documentId);                                      
 await client.documents.delete(documentId);                                       // cancela um documento pendente e depois o apaga
 await client.signerDocuments.decline(documentId, assignmentId, accessCode, 'Não é mais necessário'); // lado do signatário
 ```
+
+### Aprovação e troca de signatário
+
+Em um plano pago, escolha contatos distintos do workspace como aprovadores e informe
+ao menos um ID de signatário. Os aprovadores recebem os primeiros convites por
+`Email` (padrão) ou `Whatsapp`. Eles aprovam sem assinar. Já a qualificação
+`sign_as: 'Approve'` exige assinatura. Cada destinatário de cópia precisa ter e-mail.
+
+```ts
+const request = {
+  signers: [{ id: signerId }],
+  approvers: [{ id: reviewerId }],
+  allow_handoff: true,
+};
+const estimate = await client.assignments.estimateCost(documentId, request);
+const assignment = await client.assignments.create(documentId, {
+  ...request, max_total_credits: estimate.total_credits,
+});
+```
+
+No início, `assignment.signing_urls` contém os links dos aprovadores. A assinatura
+começa após a aprovação de todos. Uma única recusa interrompe o processo. Após a
+verificação, mostre o documento e aguarde a decisão explícita do participante. Envie
+`scrolledToEnd: true` só quando ele chegar ao fim. Na aprovação, o SDK envia
+`scrolled_to_end` no corpo JSON.
+
+```ts
+const participant = client.signerDocuments;
+const { role, handoff } = await participant.getWorkflow(accessCode);
+if (role === 'approver') {
+  if (decision === 'approve') {
+    await participant.approve(accessCode, { scrolledToEnd: reachedEnd });
+  } else if (decision === 'decline') {
+    await participant.decline(documentId, assignment.id, accessCode, reason);
+  }
+} else if (handoff && await confirmHandoff(handoff)) {
+  await participant.handoff(accessCode, {
+    document_ids: handoff.documents.map(doc => doc.id),
+    full_name: recipientName, reason,
+    ...(handoff.channels.includes('Email') ? { email: recipientEmail } : {}),
+    ...(handoff.channels.includes('Whatsapp') ? { whatsapp_phone_number: recipientPhone } : {}),
+  });
+}
+```
+
+Implemente `confirmHandoff` no app. Exiba todos os documentos pendentes e peça
+um novo destinatário para os canais indicados. Com permissão, o signatário verificado
+por e-mail ou WhatsApp fora da assinatura incorporada pode transferir uma vez.
+O workspace paga pelo novo convite conforme a tarifa do canal original. Envelopes
+aceitam transferência e não aceitam aprovadores. Os agendamentos seguem as mesmas regras.
+
+O remetente original também pode escolher um contato **já cadastrado** com os
+canais necessários, independentemente de `allow_handoff`. Use a chave de API
+do remetente. Tokens de aplicativos OAuth recebem `403`. Mostre os documentos
+pendentes e os créditos em `confirmReplacement` antes de prosseguir.
+
+```ts
+const preview = await client.assignments.previewReplacement(documentId, signerId);
+if (await confirmReplacement(preview)) {
+  await client.assignments.replaceSigner(documentId, signerId, {
+    signer_id: replacementId, reason, max_total_credits: preview.credits,
+    document_ids: preview.documents.map(doc => doc.id),
+  });
+}
+```
+
+As duas operações exigem o motivo em texto simples de 1 a 255 caracteres e todos
+os IDs pendentes na ordem apresentada. Os links pendentes anteriores expiram.
+As assinaturas concluídas são preservadas. Em caso de `409`, consulte os dados
+atuais e peça nova confirmação. Inscreva-se explicitamente nos eventos
+`document_approved`, `approval_rejected`, `signer_handoff` e `signer_replaced`.
 
 ### Ramos pagos de assinatura
 
@@ -1815,6 +1889,10 @@ Os valores por evento são:
 | `signer_identity_review_required` | `Signer` | `Document` | `signer_full_name`, `reason_codes` |
 | `signer_identity_review_approved` | `Signer` | `Document` | `signer_full_name`, `reviewer_id`, `reviewer_name`, `reason_codes` |
 | `signer_identity_review_rejected` | `Signer` | `Document` | `signer_full_name`, `reviewer_id`, `reviewer_name`, `note` |
+| `document_approved` | `Signer` | `Document` | `signer_full_name` |
+| `approval_rejected` | `Signer` | `Document` | `signer_full_name`, `reason` |
+| `signer_handoff` | `Signer` | `Document` | `signer_full_name`, `replacement_name`, `sender_name`, `sign_as`, `reason` |
+| `signer_replaced` | `User` | `Document` | `signer_full_name`, `replacement_name`, `sender_name`, `sign_as`, `reason` |
 | `signer_signed_document` | `Signer` | `Document` | `signer_full_name` |
 | `signer_rejected_document` | `Signer` | `Document` | `signer_full_name` |
 | `user_rejected_document` | `User` | `Document` | `user_name` |

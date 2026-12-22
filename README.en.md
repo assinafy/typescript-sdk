@@ -5,7 +5,7 @@
 Official TypeScript SDK for the [Assinafy API](https://api.assinafy.com.br/v1/docs), with Node.js
 and Bun support, complete types, and ESM/CJS builds.
 
-The SDK maps all 170 operations in the published OpenAPI document (165 with methods; the embed
+The SDK maps all 175 operations in the published OpenAPI document (170 with methods; the embed
 session exchange and four login/password routes belong to the Assinafy app), plus compatibility extensions
 maintained by the API. The complete reference, including payloads, responses, errors, and examples
 for every resource, is in the **[English manual](docs/README.en.md)**.
@@ -117,7 +117,9 @@ factories.
 3. Upload the PDF and wait for metadata processing.
 4. Estimate the cost and create the assignment with the required verification and notification,
    or send several documents to the same signers at once with `client.envelopes`.
-5. Deliver the signing URL, or show the signing screen inside your app with `client.embed`, and
+   For [approvals and signer changes](docs/README.en.md#approvals-and-signer-changes),
+   include `approvers` or `allow_handoff` in the estimate and request.
+5. Deliver the active participant's URL, or show the signing screen inside your app with `client.embed`, and
    authenticate webhooks before processing events.
 6. Observe completion and download the signed document or certificate.
 7. Track contract terms with `client.contracts`; defer a request with `client.scheduledSends`
@@ -143,7 +145,7 @@ See [assignment examples](docs/README.en.md#assignments).
 | --- | --- |
 | `client.documents` | Uploads, reads, artifacts, tags, watchers, cancellation, and template creation |
 | `client.signers` | Signer registration, lookup, and updates |
-| `client.assignments` | Requests, costs, automatic reminders, notifications, and identity review |
+| `client.assignments` | Requests, estimates, approvals, signer replacement, reminders, notifications and identity review |
 | `client.envelopes` | Several documents to the same signers, one invitation and one charge |
 | `client.embed` | Embed origins and single-use sessions for in-app signing |
 | `client.scheduledSends` | Deferred assignments and envelopes |
@@ -154,7 +156,7 @@ See [assignment examples](docs/README.en.md#assignments).
 | `client.workspaces`, `client.users` | Workspace, account identity, branding, usage, notification policy, and preferences |
 | `client.oauth` | OAuth 2.1 authorization, tokens, and user info |
 | `client.webhooks`, `client.webhookVerifier` | Endpoints, deliveries, and event authentication |
-| `client.signerDocuments` | Signer-code and workspace flows, including language and stopping automatic reminders |
+| `client.signerDocuments` | Signer access, approval, handoff, language and reminder preferences |
 
 See the [resource reference](docs/README.en.md#resource-reference) and the
 [operation-by-operation map](docs/API_COVERAGE.md). The TypeScript declarations and JSDoc shipped

@@ -7,8 +7,73 @@ import {
 } from './assignments';
 import { ValidationError } from '../errors';
 import type { AxiosInstance } from 'axios';
-import type { ISignerIdentityReview } from '../types';
+import type { ISignerIdentityReview, ISignerReplacementPreview } from '../types';
 import { recordingHttp } from '../testing/recording-http';
+
+describe('assignment workflow', () => {
+    test('prices and sends the same reviewers separately from the signers', async () => {
+        const { http, calls } = recordingHttp();
+        const resource = new AssignmentResource(http);
+        const signers = [{ id: 's' }];
+        const approvers = [{ id: 'r' }, { id: 'w', verification_method: 'Whatsapp' as const }];
+        for (const allow_handoff of [false, true]) {
+            const payload = { signers, approvers: [...approvers, { id: 'e', verification_method: 'Email' as const, step: 1 }], allow_handoff };
+            await resource.estimateCost('d', payload);
+            await resource.create('d', payload);
+            const expected = { method: 'virtual', signers, allow_handoff, approvers: [...approvers, { id: 'e', verification_method: 'Email' }] };
+            expect(calls.splice(0)).toEqual([
+                { method: 'POST', url: '/documents/d/assignments/estimate-cost', body: expected, config: undefined },
+                { method: 'POST', url: '/documents/d/assignments', body: expected, config: undefined },
+            ]);
+        }
+    });
+
+    test('keeps the credit ceiling read during validation', () => {
+        let reads = 0;
+        const body = buildAssignmentPayload({ signers: ['s'], get max_total_credits() { return reads++ ? 10 : 0; } });
+        expect(body['max_total_credits']).toBe(0);
+    });
+
+    test('rejects duplicate, signing or invalid reviewers before pricing or sending', async () => {
+        const { http, calls } = recordingHttp();
+        const resource = new AssignmentResource(http);
+        for (const options of [
+            { signers: new Array(1) }, { approvers: new Array(1) }, { entries: new Array(1) },
+            { allow_handoff: 1 }, { allow_handoff: null }, { approvers: {} }, { approvers: [null] },
+            { approvers: [{ id: ' ' }] }, { approvers: [{ id: 's' }] }, { approvers: [{ id: 'a' }, { id: 'a' }] },
+            { approvers: [{ id: 'r', verification_method: 'Bypass' }] },
+        ]) {
+            const payload = { signers: [{ id: 's' }], ...options } as never;
+            await expect(resource.create('doc', payload)).rejects.toBeInstanceOf(ValidationError);
+            await expect(resource.estimateCost('doc', payload)).rejects.toBeInstanceOf(ValidationError);
+        }
+        await expect(resource.estimateCost('d', { signers: [{}], approvers: [{ id: 'r' }] }))
+            .rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toHaveLength(0);
+    });
+
+    test('preserves the sender preview order, Unicode reason and zero credit ceiling', async () => {
+        const preview: ISignerReplacementPreview = {
+            documents: [{ id: 'b', name: 'B.pdf' }, { id: 'a', name: null }], channels: ['Email'], credits: 0,
+        };
+        const { http, calls } = recordingHttp(preview);
+        const resource = new AssignmentResource(http);
+        const result = await resource.previewReplacement('d/1', 's/1');
+        expect(result).toEqual(preview);
+        const body = { document_ids: result.documents.map(d => d.id), reason: '📄'.repeat(255), signer_id: 'new', max_total_credits: 0 };
+        const url = '/documents/d%2F1/signers/s%2F1/replacement';
+        await resource.replaceSigner('d/1', 's/1', { ...body, email: 'unused@example.com' } as never);
+        expect(calls).toEqual([{ method: 'GET', url, config: undefined }, { method: 'POST', url, body, config: undefined }]);
+        calls.length = 0;
+        for (const invalid of [{ document_ids: [] }, { document_ids: [''] }, { reason: ' ' }, { reason: body.reason + 'x' },
+            { signer_id: '' }, { max_total_credits: -1 }, { max_total_credits: NaN }]) {
+            await expect(resource.replaceSigner('d', 's', { ...body, ...invalid })).rejects.toBeInstanceOf(ValidationError);
+        }
+        await expect(resource.previewReplacement('..', 's')).rejects.toBeInstanceOf(ValidationError);
+        await expect(resource.replaceSigner('d', '', body)).rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toHaveLength(0);
+    });
+});
 
 describe('assignment capacities and notification history', () => {
     test('preserves capacities on both create and estimate without changing their price descriptors', () => {

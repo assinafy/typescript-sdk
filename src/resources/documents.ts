@@ -159,6 +159,7 @@ export class DocumentResource extends BaseResource {
      * @throws {ApiError} `400` for a password-protected PDF or one over 2,000
      * pages; `415` for content the API does not recognise as one of the
      * accepted formats.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -240,8 +241,8 @@ export class DocumentResource extends BaseResource {
      *   "updated_at": "2026-07-19T14:56:56Z"
      * }
      * ```
-     * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} `400` when `envelope_id` is not text; `403` when a
+     * @throws {ValidationError} For a missing workspace ID or malformed filters.
+     * @throws {ApiError} `400` for invalid filters, `403` when a
      * role or OAuth scope refuses it; `404` if the workspace does not exist.
      *
      * @example
@@ -298,8 +299,8 @@ export class DocumentResource extends BaseResource {
      *   "updated_at": "2026-07-15T16:15:40Z"
      * }
      * ```
-     * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} `400` when `envelope_id` is not text; `403` when a
+     * @throws {ValidationError} For a missing workspace ID or malformed filters.
+     * @throws {ApiError} `400` for invalid filters, `403` when a
      * role or OAuth scope refuses it; `404` if the workspace does not exist.
      *
      * @example
@@ -949,7 +950,7 @@ export class DocumentResource extends BaseResource {
      * names are not portable identifiers and should not be used here. This
      * overwrites the existing set — use
      * {@link DocumentResource.addTags} to append.
-     * Strings are sent unchanged. See `docs/COMPATIBILITY.md` for this variant.
+     * Check returned IDs. Servers that resolve strings as names can create a tag named after an ID.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -972,7 +973,7 @@ export class DocumentResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `tags` is not an array, `documentId` is
      * missing, or no account ID is available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ApiError} `400` for invalid tags or `404` for an unknown workspace or document.
      *
      * @example
      * ```ts
@@ -983,16 +984,11 @@ export class DocumentResource extends BaseResource {
     async replaceTags(documentId: string, tags: string[], accountId?: string): Promise<ITag[]> {
         const accId = this.accountId(accountId);
         const docId = this.requireId(documentId, 'Document ID');
-        if (
-            !Array.isArray(tags)
-            || tags.some((tagId) => typeof tagId !== 'string' || !tagId.trim())
-        ) {
-            throw new ValidationError('tags must be an array of non-empty tag IDs');
-        }
+        const ids = requireIdList(tags, 'tags');
         return this.call('Failed to replace document tags', () =>
             this.http.put(
                 `/accounts/${this.pathSegment(accId, 'Account ID')}/documents/${this.pathSegment(docId, 'Document ID')}/tags`,
-                { tags },
+                { tags: ids },
             ),
         );
     }
@@ -1004,7 +1000,7 @@ export class DocumentResource extends BaseResource {
      * `tags` is a non-empty array of tag **IDs**. Attaching an ID already
      * present is a no-op. To replace the whole set instead, use
      * {@link DocumentResource.replaceTags}.
-     * Strings are sent unchanged; no remapping occurs.
+     * Check returned IDs. Servers that resolve strings as names can create a tag named after an ID.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -1027,7 +1023,7 @@ export class DocumentResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `tags` is empty or not an array,
      * `documentId` is missing, or no account ID is available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ApiError} `400` for invalid tags or `404` for an unknown workspace or document.
      *
      * @example
      * ```ts
@@ -1037,17 +1033,12 @@ export class DocumentResource extends BaseResource {
     async addTags(documentId: string, tags: string[], accountId?: string): Promise<ITag[]> {
         const accId = this.accountId(accountId);
         const docId = this.requireId(documentId, 'Document ID');
-        if (
-            !Array.isArray(tags)
-            || tags.length === 0
-            || tags.some((tagId) => typeof tagId !== 'string' || !tagId.trim())
-        ) {
-            throw new ValidationError('tags must be a non-empty array of non-empty tag IDs');
-        }
+        const ids = requireIdList(tags, 'tags');
+        if (!ids.length) throw new ValidationError('tags must not be empty');
         return this.call('Failed to add document tags', () =>
             this.http.post(
                 `/accounts/${this.pathSegment(accId, 'Account ID')}/documents/${this.pathSegment(docId, 'Document ID')}/tags`,
-                { tags },
+                { tags: ids },
             ),
         );
     }
@@ -1220,38 +1211,35 @@ export class DocumentResource extends BaseResource {
         accountId?: string,
     ): Promise<IDocumentDetailsResponse> {
         assertRecord(options, 'template document options');
-        if (options.name !== undefined && typeof options.name !== 'string') {
+        const {
+            name, message, expires_at, editor_fields, tags: tagNames, team_id, max_total_credits, idempotencyKey,
+        } = options;
+        if (name !== undefined && typeof name !== 'string') {
             throw new ValidationError('name must be a string');
         }
-        if (options.message !== undefined && typeof options.message !== 'string') {
+        if (message !== undefined && typeof message !== 'string') {
             throw new ValidationError('message must be a string');
         }
-        if (options.expires_at != null && options.expires_at !== '') assertTimestamp(options.expires_at, 'expires_at');
-        const editorFields = options.editor_fields === undefined
+        if (expires_at != null && expires_at !== '') assertTimestamp(expires_at, 'expires_at');
+        const editorFields = editor_fields === undefined
             ? undefined
-            : normaliseTemplateEditorFields(options.editor_fields);
-        if (
-            options.tags !== undefined
-            && (!Array.isArray(options.tags)
-                || options.tags.some((tag) => typeof tag !== 'string' || !tag.trim()))
-        ) {
-            throw new ValidationError('tags must be an array of non-empty tag names');
-        }
-        if (options.team_id !== undefined && options.team_id !== null) assertNonEmptyString(options.team_id, 'team_id');
-        assertCreditCeiling(options.max_total_credits);
-        const config = idempotencyConfig(options.idempotencyKey);
+            : normaliseTemplateEditorFields(editor_fields);
+        const tags = tagNames === undefined ? undefined : requireIdList(tagNames, 'tags');
+        if (team_id !== undefined && team_id !== null) assertNonEmptyString(team_id, 'team_id');
+        assertCreditCeiling(max_total_credits);
+        const config = idempotencyConfig(idempotencyKey);
         const tmplId = this.requireId(templateId, 'Template ID');
         const accId = this.accountId(accountId);
         const body: Record<string, unknown> = {
             signers: normaliseTemplateSigners(signers),
         };
-        if (options.name !== undefined) body['name'] = options.name;
-        if (options.message !== undefined) body['message'] = options.message;
-        if (options.expires_at !== undefined) body['expires_at'] = options.expires_at;
+        if (name !== undefined) body['name'] = name;
+        if (message !== undefined) body['message'] = message;
+        if (expires_at !== undefined) body['expires_at'] = expires_at;
         if (editorFields !== undefined) body['editor_fields'] = editorFields;
-        if (options.tags !== undefined) body['tags'] = [...options.tags];
-        if (options.team_id !== undefined) body['team_id'] = options.team_id;
-        if (options.max_total_credits !== undefined) body['max_total_credits'] = options.max_total_credits;
+        if (tags !== undefined) body['tags'] = tags;
+        if (team_id !== undefined) body['team_id'] = team_id;
+        if (max_total_credits !== undefined) body['max_total_credits'] = max_total_credits;
         this.logger.info('Creating document from template', { templateId: tmplId, accountId: accId });
         return this.call('Failed to create document from template', () =>
             this.http.post(
@@ -1560,9 +1548,8 @@ export class DocumentResource extends BaseResource {
      *
      * @example
      * ```ts
-     * if (await client.documents.isFullySigned('doc-1')) {
-     *   const pdf = await client.documents.download('doc-1');
-     * }
+     * const signed = await client.documents.isFullySigned('doc-1');
+     * // Wait for document_ready and confirm certificated status before downloading.
      * ```
      */
     async isFullySigned(documentId: string): Promise<boolean> {
@@ -1661,12 +1648,13 @@ export class DocumentResource extends BaseResource {
      * ```
      */
     async setWatchers(documentId: string, watcherIds: string[]): Promise<ISigner[]> {
-        if (requireIdList(watcherIds, 'watcherIds').length > 10) {
+        const ids = requireIdList(watcherIds, 'watcherIds');
+        if (ids.length > 10) {
             throw new ValidationError('watcherIds must contain at most 10 contact IDs');
         }
         return this.call('Failed to set document watchers', () =>
             this.http.put(`/documents/${this.pathSegment(documentId, 'Document ID')}/watchers`, {
-                watcher_ids: watcherIds,
+                watcher_ids: ids,
             }),
         );
     }
@@ -1676,7 +1664,7 @@ function normaliseTemplateSigners(signers: ITemplateSigner[]): ITemplateSigner[]
     if (!Array.isArray(signers) || signers.length === 0) {
         throw new ValidationError('At least one template signer is required');
     }
-    return signers.map((signer, index) => {
+    return Array.from(signers, (signer, index) => {
         const projected = templateRole(signer, index);
         if (signer.id !== undefined) {
             if (typeof signer.id !== 'string' || !signer.id.trim()) {
@@ -1728,7 +1716,7 @@ function normaliseTemplateEditorFields(
     if (!Array.isArray(fields)) {
         throw new ValidationError('editor_fields must be an array');
     }
-    return fields.map((field, index) => {
+    return Array.from(fields, (field, index) => {
         if (!field || typeof field !== 'object' || Array.isArray(field)) {
             throw new ValidationError(`Editor field ${index + 1} must be an object`);
         }
@@ -1746,7 +1734,7 @@ function normaliseTemplateCostSigners(signers: ITemplateCostSigner[]): ITemplate
     if (!Array.isArray(signers) || signers.length === 0) {
         throw new ValidationError('At least one template role is required for cost estimation');
     }
-    return signers.map((signer, index) => {
+    return Array.from(signers, (signer, index) => {
         const role = templateRole(signer, index);
         // Only template creation takes the embedded flag.
         delete role.embedded;

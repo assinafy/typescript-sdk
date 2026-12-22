@@ -2,7 +2,7 @@
 
 This ledger maps the official
 [`GET /v1/docs/openapi.json`](https://api.assinafy.com.br/v1/docs/openapi.json)
-contract to the public SDK API: 130 paths, 170 HTTP operations, and 72 component
+contract to the public SDK API: 134 paths, 175 HTTP operations, and 72 component
 schemas.
 
 All paths below include the `/v1` prefix shown by the OpenAPI document, except
@@ -21,7 +21,7 @@ Status meanings:
 - **Not exposed** — official route reserved for Assinafy's own pages and app:
   the embed session exchange and four session/password routes.
 - **Compatibility extension** — route retained for existing integrations but
-  absent from the current OpenAPI path set and excluded from the 170-operation
+  absent from the current OpenAPI path set and excluded from the 175-operation
   total.
 
 ## Accounts — 15/15
@@ -44,13 +44,15 @@ Status meanings:
 | `GET` | `/v1/accounts/{accountId}/notification-policy` | `client.workspaces.getNotificationPolicy(accountId)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fnotification-policy) |
 | `PUT` | `/v1/accounts/{accountId}/notification-policy` | `client.workspaces.updateNotificationPolicy(accountId, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fnotification-policy) |
 
-## Assignments — 12/12
+## Assignments — 14/14
 
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
 | `GET` | `/v1/assignments` | `client.assignments.list(params?, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fassignments) |
 | `POST` | `/v1/documents/{documentId}/assignments` | `client.assignments.create(documentId, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments) |
 | `POST` | `/v1/documents/{documentId}/assignments/estimate-cost` | `client.assignments.estimateCost(documentId, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments%2Festimate-cost) |
+| `GET` | `/v1/documents/{documentId}/signers/{signerId}/replacement` | `client.assignments.previewReplacement(documentId, signerId)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fsigners%2F%7BsignerId%7D%2Freplacement) |
+| `POST` | `/v1/documents/{documentId}/signers/{signerId}/replacement` | `client.assignments.replaceSigner(documentId, signerId, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fsigners%2F%7BsignerId%7D%2Freplacement) |
 | `PUT` | `/v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/resend` | `client.assignments.resendNotification(documentId, assignmentId, signerId)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments%2F%7BassignmentId%7D%2Fsigners%2F%7BsignerId%7D%2Fresend) |
 | `POST` | `/v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/estimate-resend-cost` | `client.assignments.estimateResendCost(documentId, assignmentId, signerId)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments%2F%7BassignmentId%7D%2Fsigners%2F%7BsignerId%7D%2Festimate-resend-cost) |
 | `PUT` | `/v1/documents/{documentId}/assignments/{assignmentId}/reset-expiration` | `client.assignments.resetExpiration(documentId, assignmentId, expiresAt)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments%2F%7BassignmentId%7D%2Freset-expiration) |
@@ -207,7 +209,7 @@ ordinary OAuth applications use the two SDK methods listed below.
 | `PUT` | `/v1/accounts/{accountId}/signers/{signerId}` | `client.signers.update(signerId, payload, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fsigners%2F%7BsignerId%7D) |
 | `DELETE` | `/v1/accounts/{accountId}/signers/{signerId}` | `client.signers.delete(signerId, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=delete&path=%2Fv1%2Faccounts%2F%7BaccountId%7D%2Fsigners%2F%7BsignerId%7D) |
 
-## Signing and public flows — 27/27
+## Signing and public flows — 30/30
 
 All access-code methods in this section use the auth-free transport and reject
 a missing or blank code; they authenticate with the `signer-access-code` query
@@ -223,6 +225,9 @@ validation with a signer code (see Fields) also runs on the auth-free transport.
 | `GET` | `/v1/public/documents/{documentId}` | `client.documents.getPublic(documentId)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fpublic%2Fdocuments%2F%7BdocumentId%7D) |
 | `PUT` | `/v1/public/documents/{documentId}/send-token` | `client.documents.sendToken(documentId, recipient)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=put&path=%2Fv1%2Fpublic%2Fdocuments%2F%7BdocumentId%7D%2Fsend-token) |
 | `GET` | `/v1/signers/self` | `client.signerDocuments.self(accessCode)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fsigners%2Fself) |
+| `GET` | `/v1/signers/workflow` | `client.signerDocuments.getWorkflow(accessCode)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fsigners%2Fworkflow) |
+| `POST` | `/v1/signers/approve` | `client.signerDocuments.approve(accessCode, options?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fsigners%2Fapprove) |
+| `POST` | `/v1/signers/handoff` | `client.signerDocuments.handoff(accessCode, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fsigners%2Fhandoff) |
 | `GET` | `/v1/signers/identity-verification` | `client.signerDocuments.getIdentityVerification(accessCode)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fsigners%2Fidentity-verification) |
 | `POST` | `/v1/signers/identity-verification` | `client.signerDocuments.startIdentityVerification(accessCode, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fsigners%2Fidentity-verification) |
 | `GET` | `/v1/signers/{signerId}/document` | `client.signerDocuments.getCurrent(signerId, accessCode, options?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fsigners%2F%7BsignerId%7D%2Fdocument) |
@@ -317,7 +322,7 @@ Five additional routes are documented separately under
 ## Template compatibility routes
 
 These routes are available to existing integrations but do not appear in the
-current OpenAPI path set. They are excluded from the official 170-operation
+current OpenAPI path set. They are excluded from the official 175-operation
 coverage count.
 
 | Method | Path | SDK method | Status |
@@ -340,7 +345,7 @@ the endpoint count:
 - `client.documents.waitUntilReady(documentId, options?)` polls the official
   document-details operation with terminal-state and timeout handling.
 - `client.documents.isFullySigned(documentId)` and
-  `getSigningProgress(documentId)` derive state from document details.
+  `client.documents.getSigningProgress(documentId)` derive state from document details.
 - `client.signers.findByEmail(email, accountId?)` uses the official signer list.
 - `client.webhookVerifier.verifySignature(rawBody, headers)` verifies the
   Standard Webhooks signature that signing-enabled endpoints send, including

@@ -85,6 +85,7 @@ export class WebhookResource extends BaseResource {
      * `is_active` has the wrong type, or no account ID is available.
      * @throws {ApiError} If the API rejects the subscription, including `403`
      * when an OAuth token lacks `webhooks:write`.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -103,13 +104,13 @@ export class WebhookResource extends BaseResource {
         payload: IWebhookRegisterPayload,
         accountId?: string,
     ): Promise<IWebhookSubscription> {
-        validateWebhookFields(payload, true);
+        const fields = validateWebhookFields(payload, true);
         const id = this.accountId(accountId);
         const body = {
-            url: payload.url,
-            email: payload.email,
-            events: withDefaultEvents(payload.events),
-            is_active: payload.is_active ?? true,
+            url: fields.url,
+            email: fields.email,
+            events: fields.events,
+            is_active: fields.is_active ?? true,
         };
 
         this.logger.info('Registering webhook');
@@ -222,6 +223,7 @@ export class WebhookResource extends BaseResource {
      * @throws {ValidationError} If no account ID is available.
      * @throws {ApiError} If the API rejects the request, including `403` when
      * an OAuth token lacks `webhooks:write`.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -285,6 +287,10 @@ export class WebhookResource extends BaseResource {
      *   }
      * ]
      * ```
+     * Subscribe explicitly to `document_approved`, `approval_rejected`,
+     * `signer_handoff` and `signer_replaced` for approval and transfer decisions.
+     * Each affected document has its own event.
+     *
      * Reminder and deadline events (their `subject` is the Document):
      * - `signature_reminder_sent` — a reminder went out, alongside a
      *   `signature_requested`; `payload.notification_method` is `email` or `whatsapp`.
@@ -370,6 +376,7 @@ export class WebhookResource extends BaseResource {
      * @throws {ValidationError} If no account ID is available.
      * @throws {ApiError} `403` in a workspace with teams for a member who does
      * not see every team, or when a role refuses it.
+     * Invalid filters return `400`. An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -485,7 +492,7 @@ export class WebhookResource extends BaseResource {
      * ]
      * ```
      * @throws {ValidationError} If no account ID is available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ApiError} `403` for insufficient access or `404` for an unknown workspace.
      *
      * @example
      * ```ts
@@ -553,6 +560,7 @@ export class WebhookResource extends BaseResource {
      * @throws {ApiError} `400` if another endpoint already uses `url`; `403`
      * with `code` `PlanRestricted` when the plan's endpoint limit is reached,
      * or `403` when an OAuth token lacks `webhooks:write`.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -570,11 +578,11 @@ export class WebhookResource extends BaseResource {
         payload: IWebhookEndpointCreatePayload,
         accountId?: string,
     ): Promise<IWebhookEndpointCreateResponse> {
-        validateWebhookFields(payload, true);
+        const fields = validateWebhookFields(payload, true);
         const path = this.endpointsPath(accountId);
         this.logger.info('Creating webhook endpoint');
         return this.call('Failed to create webhook endpoint', () =>
-            this.http.post(path, { ...payload, events: withDefaultEvents(payload.events) }),
+            this.http.post(path, fields),
         );
     }
 
@@ -681,10 +689,10 @@ export class WebhookResource extends BaseResource {
         payload: IWebhookEndpointUpdatePayload,
         accountId?: string,
     ): Promise<IWebhookEndpointCreateResponse> {
-        validateWebhookFields(payload, false);
+        const fields = validateWebhookFields(payload, false);
         const path = this.endpointPath(endpointId, accountId);
         this.logger.info('Updating webhook endpoint');
-        return this.call('Failed to update webhook endpoint', () => this.http.put(path, payload));
+        return this.call('Failed to update webhook endpoint', () => this.http.put(path, fields));
     }
 
     /**
@@ -882,51 +890,42 @@ export class WebhookResource extends BaseResource {
     }
 }
 
-function withDefaultEvents(events: readonly string[] | undefined): string[] {
-    return [...(events && events.length > 0 ? events : DEFAULT_WEBHOOK_EVENTS)];
-}
-
-/**
- * Validate webhook endpoint fields. `required` enforces `url` and `email`
- * (create/register); otherwise only the fields present are checked and at
- * least one must be.
- */
+/** Register and create require an address and default events. Updates change only supplied fields. */
 function validateWebhookFields(
     payload: IWebhookEndpointUpdatePayload,
     required: boolean,
-): void {
-    if (!payload || typeof payload !== 'object') {
-        throw new ValidationError('Webhook payload is required');
+): IWebhookEndpointUpdatePayload {
+    assertRecord(payload, 'Webhook payload');
+    const { url, email, events, name } = payload;
+    const body: IWebhookEndpointUpdatePayload = {};
+    if (required || url !== undefined) validateWebhookUrl(url);
+    if (url !== undefined) body.url = url;
+    if ((required || email !== undefined) && !isEmail(email)) {
+        throw new ValidationError('Webhook email must be a valid email address', { email });
     }
-    if (!required && Object.values(payload).every((value) => value === undefined)) {
-        throw new ValidationError('Webhook endpoint update must include at least one field');
-    }
-    if (required || payload.url !== undefined) validateWebhookUrl(payload.url);
-    if ((required || payload.email !== undefined) && !isEmail(payload.email)) {
-        throw new ValidationError('Webhook email must be a valid email address', {
-            email: payload.email,
-        });
-    }
-    if (
-        payload.events !== undefined &&
-        (!Array.isArray(payload.events) ||
-            payload.events.some((event) => typeof event !== 'string' || !event.trim()))
-    ) {
-        throw new ValidationError('Webhook events must be an array of non-empty strings');
-    }
-    for (const key of ['is_active', 'signing_enabled'] as const) {
-        if (payload[key] !== undefined && typeof payload[key] !== 'boolean') {
-            throw new ValidationError(`Webhook ${key} must be a boolean`);
+    if (email !== undefined) body.email = email;
+    if (events !== undefined) {
+        if (!Array.isArray(events)) throw new ValidationError('Webhook events must be an array');
+        body.events = [...events];
+        if (body.events.some(event => typeof event !== 'string' || !event.trim())) {
+            throw new ValidationError('Webhook events must be an array of non-empty strings');
         }
     }
-    // Only an update can clear the label; creation keeps its string-only contract.
-    if (
-        payload.name !== undefined
-        && typeof payload.name !== 'string'
-        && (required || payload.name !== null)
-    ) {
-        throw new ValidationError(required ? 'Webhook name must be a string' : 'Webhook name must be a string or null');
+    if (required && !body.events?.length) body.events = [...DEFAULT_WEBHOOK_EVENTS];
+    for (const key of ['is_active', 'signing_enabled'] as const) {
+        const value = payload[key];
+        if (value === undefined) continue;
+        if (typeof value !== 'boolean') throw new ValidationError(`Webhook ${key} must be a boolean`);
+        body[key] = value;
     }
+    if (name !== undefined) {
+        if (typeof name !== 'string' && (required || name !== null)) {
+            throw new ValidationError(required ? 'Webhook name must be a string' : 'Webhook name must be a string or null');
+        }
+        body.name = name;
+    }
+    if (!Object.keys(body).length) throw new ValidationError('Webhook endpoint update must include at least one field');
+    return body;
 }
 
 function validateWebhookUrl(value: string | undefined, allowStoredHttp = false): void {

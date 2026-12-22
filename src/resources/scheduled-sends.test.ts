@@ -42,6 +42,19 @@ describe('ScheduledSendResource', () => {
         expect(new AssinafyClient().scheduledSends).toBeInstanceOf(ScheduledSendResource);
     });
 
+    test('retains the validated send time on both schedule types', async () => {
+        const { http, calls } = recordingHttp(pending);
+        const resource = new ScheduledSendResource(http, 'acc');
+        let reads = 0;
+        const payload = {
+            name: 'Agreement', signers: [{ id: 's' }], documents: [{ id: 'd', signer_ids: ['s'] }],
+            get send_at() { return ++reads; },
+        };
+        await resource.createAssignment('d', payload);
+        await resource.createEnvelope(payload);
+        expect(calls.map(call => call.body)).toMatchObject([{ send_at: 1 }, { send_at: 2 }]);
+    });
+
     test('schedules normalized assignments, preserving Unix timestamps and null deadlines', async () => {
         const { http, calls } = recordingHttp(pending);
         const resource = new ScheduledSendResource(http);
@@ -49,6 +62,7 @@ describe('ScheduledSendResource', () => {
             const payload = {
                 signer_ids: ['signer-1'], copy_receivers: ['copy-1'], send_at: 1_799_000_000,
                 reminder: 'weekly' as const, require_scroll_to_end: true,
+                approvers: [{ id: 'r' }], allow_handoff: true,
                 ...(expires_at === undefined ? {} : { expires_at }),
             };
             expect(await resource.createAssignment('doc/1', payload)).toEqual(pending);
@@ -57,6 +71,7 @@ describe('ScheduledSendResource', () => {
                 method: 'POST', url: '/documents/doc%2F1/scheduled-sends', config: undefined,
                 body: { method: 'virtual', signers: [{ id: 'signer-1' }], copy_receiver_ids: ['copy-1'],
                     reminder: 'weekly', require_scroll_to_end: true, send_at: payload.send_at,
+                    approvers: [{ id: 'r' }], allow_handoff: true,
                     ...(expires_at === undefined ? {} : { expires_at }) },
             });
         }
@@ -67,6 +82,7 @@ describe('ScheduledSendResource', () => {
         const resource = new ScheduledSendResource(http, 'default');
         const payload = {
             name: 'Agreement', signers: [{ id: 'signer-1', sign_as: 'Witness' as const }],
+            allow_handoff: false,
             documents: [{ id: 'doc-1', signer_ids: ['signer-1'], expires_at: null }],
             send_at: '2026-12-01T12:00:00', reminder: 'daily' as const, max_total_credits: 0,
         };

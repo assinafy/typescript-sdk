@@ -10,6 +10,8 @@ import type {
     ISigningDocument,
     ISigningReadOptions,
     ISigningOptions,
+    ISigningWorkflow,
+    ISignerHandoffPayload,
     ISignFieldEntry,
     ISigner,
     ISignerSelf,
@@ -33,6 +35,7 @@ import {
     requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
+import { signerTransfer } from './assignments';
 import { withoutCredentials } from '../support/transport';
 
 /**
@@ -456,12 +459,12 @@ export class SignerDocumentsResource extends BaseResource {
      * ```
      */
     async signMultiple(documentIds: string[], signerAccessCode: string, options: ISigningOptions = {}): Promise<void> {
-        assertDocumentIds(documentIds);
+        const ids = documentIdList(documentIds);
         const code = this.requireId(signerAccessCode, 'signer-access-code');
         return this.callVoid('Failed to sign multiple documents', () =>
             this.http.put(
                 '/signers/documents/sign-multiple',
-                { document_ids: documentIds },
+                { document_ids: ids },
                 { params: signingParams(code, options) },
             ),
         );
@@ -518,13 +521,13 @@ export class SignerDocumentsResource extends BaseResource {
         declineReason: string,
         signerAccessCode: string,
     ): Promise<void> {
-        assertDocumentIds(documentIds);
+        const ids = documentIdList(documentIds);
         assertDeclineReason(declineReason);
         const code = this.requireId(signerAccessCode, 'signer-access-code');
         return this.callVoid('Failed to decline multiple documents', () =>
             this.http.put(
                 '/signers/documents/decline-multiple',
-                { document_ids: documentIds, decline_reason: declineReason },
+                { document_ids: ids, decline_reason: declineReason },
                 { params: { 'signer-access-code': code } },
             ),
         );
@@ -571,6 +574,106 @@ export class SignerDocumentsResource extends BaseResource {
         const code = this.requireId(signerAccessCode, 'signer-access-code');
         return this.call<ISignerSelf>('Failed to fetch signer profile', () =>
             this.http.get('/signers/self', { params: { 'signer-access-code': code } }),
+        );
+    }
+
+    /**
+     * Read a participant's role and transfer scope (`GET /signers/workflow`).
+     *
+     * Call after verification. An approver reviews without signing. A null
+     * `handoff` means the participant cannot transfer this request.
+     * @param signerAccessCode - Link code sent in the `signer-access-code` query.
+     * @returns Role and, when available, the pending documents in transfer order.
+     * ```jsonc
+     * { "role": "signer", "handoff": {
+     *   "documents": [{ "id": "doc-1", "name": "Agreement.pdf" }], "channels": ["Email"], "credits": 0
+     * } }
+     * ```
+     * @throws {ValidationError} For a blank code.
+     * @throws {ApiError} `400`/`403` when verification is required, `401` for an
+     * invalid or revoked code, `410` for closed access.
+     * @example
+     * ```ts
+     * const { role, handoff } = await client.signerDocuments.getWorkflow(accessCode);
+     * ```
+     */
+    async getWorkflow(signerAccessCode: string): Promise<ISigningWorkflow> {
+        const code = this.requireId(signerAccessCode, 'signer-access-code');
+        return this.call('Failed to read signing workflow', () =>
+            this.http.get('/signers/workflow', { params: { 'signer-access-code': code } }),
+        );
+    }
+
+    /**
+     * Transfer all pending documents once (`POST /signers/handoff`).
+     *
+     * Requires a verified signer and sender permission on a paid plan. Confirm
+     * the scope from getWorkflow() with the signer first. The original channels
+     * apply, old pending links expire and the sender receives a notice.
+     * The workspace pays the channel fee even when the signer sees zero credits.
+     * @param signerAccessCode - Link code sent in the `signer-access-code` query.
+     * @param payload - New recipient and confirmed scope.
+     * @param payload.document_ids - Every pending ID in workflow order.
+     * @param payload.full_name - New recipient's name.
+     * @param payload.email - New address when the channel is Email.
+     * @param payload.whatsapp_phone_number - New number when the channel is Whatsapp.
+     * @param payload.reason - Plain text, 1–255 characters, recorded in activity.
+     * @returns Resolves to void on acknowledgement.
+     * ```jsonc
+     * { "status": 200, "message": "", "data": [] }
+     * ```
+     * @throws {ValidationError} For missing code, IDs, name, contact details or invalid reason.
+     * @throws {ApiError} `400` for invalid or existing contact details, `401`/`403`
+     * for unavailable access, `409` for a changed scope, `410` for a closed code.
+     * @example
+     * ```ts
+     * await client.signerDocuments.handoff(accessCode, {
+     *   document_ids: ['doc-1'], full_name: 'New representative',
+     *   email: 'recipient@example.com', reason: 'New representative appointed',
+     * });
+     * ```
+     */
+    async handoff(signerAccessCode: string, payload: ISignerHandoffPayload): Promise<void> {
+        const code = this.requireId(signerAccessCode, 'signer-access-code');
+        const transfer = signerTransfer(payload);
+        const { full_name, email, whatsapp_phone_number } = payload;
+        assertNonEmptyString(full_name, 'full_name');
+        if (email === undefined && whatsapp_phone_number === undefined) {
+            throw new ValidationError('A recipient email or WhatsApp number is required');
+        }
+        validateContactChannels(email, whatsapp_phone_number);
+        const body = cleanParams({ ...transfer, full_name, email, whatsapp_phone_number });
+        return this.callVoid('Failed to transfer pending documents', () =>
+            this.http.post('/signers/handoff', body, { params: { 'signer-access-code': code } }),
+        );
+    }
+
+    /**
+     * Record an explicit approval without a signature (`POST /signers/approve`).
+     *
+     * Only verified approvers can approve. All must approve before signing
+     * starts. Use decline() with a reason to stop the document instead.
+     * @param signerAccessCode - Link code sent in the `signer-access-code` query.
+     * @param options - Optional approval declarations.
+     * @param options.scrolledToEnd - Send `{"scrolled_to_end":true}` only after the
+     * approver reaches the end. Omit for an empty JSON object.
+     * @returns Resolves to void on acknowledgement.
+     * ```jsonc
+     * { "status": 200, "message": "", "data": [] }
+     * ```
+     * @throws {ValidationError} For a blank code or non-boolean declaration.
+     * @throws {ApiError} `400` for unmet requirements, `401`/`403` for denied access,
+     * `409` when the review is no longer pending, `410` for a closed code.
+     * @example
+     * ```ts
+     * await client.signerDocuments.approve(accessCode, { scrolledToEnd: true });
+     * ```
+     */
+    async approve(signerAccessCode: string, options: ISigningOptions = {}): Promise<void> {
+        const code = this.requireId(signerAccessCode, 'signer-access-code');
+        const body = scrollDeclaration(options);
+        return this.callVoid('Failed to approve document', () =>
+            this.http.post('/signers/approve', body, { params: { 'signer-access-code': code } }),
         );
     }
 
@@ -1423,33 +1526,18 @@ export class SignerDocumentsResource extends BaseResource {
         const did = this.requireId(documentId, 'Document ID');
         const aid = this.requireId(assignmentId, 'Assignment ID');
         const code = this.requireId(signerAccessCode, 'signer-access-code');
-        if (
-            !Array.isArray(entries)
-            || entries.some(
-                (entry) =>
-                    !entry
-                    || typeof entry !== 'object'
-                    || Array.isArray(entry)
-                    || typeof entry.itemId !== 'string'
-                    || !entry.itemId.trim()
-                    || typeof entry.fieldId !== 'string'
-                    || !entry.fieldId.trim()
-                    || typeof entry.pageId !== 'string'
-                    || !entry.pageId.trim()
-                    || (entry.value != null && typeof entry.value !== 'string'
-                        && typeof entry.value !== 'boolean' && !Number.isFinite(entry.value)),
-            )
-        ) {
-            throw new ValidationError(
-                'entries must be an array of itemId, fieldId, pageId, and an optional text, boolean, finite number or null value',
-            );
-        }
-        const body = entries.map((entry) => ({
-            itemId: entry.itemId,
-            fieldId: entry.fieldId,
-            pageId: entry.pageId,
-            ...(entry.value === undefined ? {} : { value: entry.value }),
-        }));
+        if (!Array.isArray(entries)) throw new ValidationError('entries must be an array');
+        const body = Array.from(entries, entry => {
+            assertRecord(entry, 'signing entry');
+            const { itemId, fieldId, pageId, value } = entry;
+            assertNonEmptyString(itemId, 'itemId');
+            assertNonEmptyString(fieldId, 'fieldId');
+            assertNonEmptyString(pageId, 'pageId');
+            if (value != null && typeof value !== 'string' && typeof value !== 'boolean' && !Number.isFinite(value)) {
+                throw new ValidationError('value must be text, a boolean, a finite number or null');
+            }
+            return { itemId, fieldId, pageId, ...(value === undefined ? {} : { value }) };
+        });
         return this.call<Record<string, unknown>>('Failed to sign document', () =>
             this.http.post(
                 `/documents/${this.pathSegment(did, 'Document ID')}/assignments/${this.pathSegment(aid, 'Assignment ID')}`,
@@ -1528,10 +1616,10 @@ export class SignerDocumentsResource extends BaseResource {
 
 const SIGNATURE_CONTENT_TYPES = new Set<unknown>(['image/png', 'image/jpeg']);
 
-function assertDocumentIds(documentIds: string[]): void {
-    if (requireIdList(documentIds, 'documentIds').length === 0) {
-        throw new ValidationError('documentIds must not be empty');
-    }
+function documentIdList(documentIds: string[]): string[] {
+    const ids = requireIdList(documentIds, 'documentIds');
+    if (!ids.length) throw new ValidationError('documentIds must not be empty');
+    return ids;
 }
 
 /**
@@ -1545,12 +1633,16 @@ const CURRENT_EXPANSIONS = new Set(['envelope']);
 const SIGNING_EXPANSIONS = new Set(['envelope', 'require_scroll_to_end']);
 
 function signingParams(code: string, options: ISigningOptions): Record<string, unknown> {
+    return { 'signer-access-code': code, ...scrollDeclaration(options) };
+}
+
+function scrollDeclaration(options: ISigningOptions): Record<string, unknown> {
     assertRecord(options, 'signing options');
     const { scrolledToEnd } = options;
     if (scrolledToEnd !== undefined && typeof scrolledToEnd !== 'boolean') {
         throw new ValidationError('scrolledToEnd must be a boolean');
     }
-    return cleanParams({ 'signer-access-code': code, scrolled_to_end: scrolledToEnd });
+    return cleanParams({ scrolled_to_end: scrolledToEnd });
 }
 
 function searchParams(
@@ -1561,7 +1653,7 @@ function searchParams(
         throw new ValidationError('search must be a string');
     }
     assertRecord(params, 'search params');
-    return cleanParams({ search, envelope_id: params.envelope_id });
+    return cleanListParams({ search, envelope_id: params.envelope_id });
 }
 
 function assertDeclineReason(declineReason: string): void {
@@ -1579,19 +1671,20 @@ function validateConfirmDataPayload(payload: IConfirmSignerDataPayload): void {
             throw new ValidationError(`${key} must be a string`);
         }
     }
-    if (payload.email !== undefined && !isEmail(payload.email)) {
-        throw new ValidationError('email must be a valid email address');
-    }
-    if (
-        payload.whatsapp_phone_number !== undefined
-        && !isPhoneNumber(payload.whatsapp_phone_number)
-    ) {
-        throw new ValidationError('whatsapp_phone_number must be a phone number');
-    }
+    validateContactChannels(payload.email, payload.whatsapp_phone_number);
     if (
         payload.has_accepted_terms !== undefined
         && typeof payload.has_accepted_terms !== 'boolean'
     ) {
         throw new ValidationError('has_accepted_terms must be a boolean');
+    }
+}
+
+function validateContactChannels(email: unknown, phone: unknown): void {
+    if (email !== undefined && !isEmail(email)) {
+        throw new ValidationError('email must be a valid email address');
+    }
+    if (phone !== undefined && !isPhoneNumber(phone)) {
+        throw new ValidationError('whatsapp_phone_number must be a phone number');
     }
 }

@@ -85,6 +85,7 @@ export class ContractResource extends BaseResource {
      * @throws {ValidationError} If a filter is malformed or no account ID is available.
      * @throws {ApiError} `400` for invalid filters, `401` for invalid credentials,
      * or `500` when the API cannot list contracts.
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -463,15 +464,13 @@ export class ContractResource extends BaseResource {
 function buildListParams(params: IDocumentContractListParams): Record<string, unknown> {
     assertRecord(params, 'contract list params');
     const query: Record<string, unknown> = {};
-    if (params.status !== undefined) {
-        if (
-            !Array.isArray(params.status)
-            || params.status.length === 0
-            || params.status.some((status) => !CONTRACT_STATUSES.has(status))
-        ) {
+    const { status } = params;
+    if (status !== undefined) {
+        const statuses = Array.isArray(status) ? [...status] : [];
+        if (!statuses.length || statuses.some(value => !CONTRACT_STATUSES.has(value))) {
             throw new ValidationError('status must be a non-empty array of contract statuses');
         }
-        query['status'] = params.status.join(',');
+        query['status'] = statuses.join(',');
     }
     for (const key of ['counterparty', 'search', 'external_system', 'external_id'] as const) {
         if (params[key] !== undefined) assertOptionalString(params[key], key);

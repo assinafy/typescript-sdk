@@ -29,6 +29,7 @@ import {
 import { BaseResource } from './base';
 import {
     assertAutomaticReminder,
+    handoffPermission,
     normaliseAssignmentEntries,
     projectSignerOptions,
 } from './assignments';
@@ -158,6 +159,8 @@ export class EnvelopeResource extends BaseResource {
      * @param payload.name - 1–255 characters without `<`; invitations use it in
      * place of document names.
      * @param payload.message - Optional message for every signer.
+     * @param payload.allow_handoff - Paid plans. Let a verified Email or Whatsapp signer
+     * transfer all their eligible pending documents once. Envelopes cannot have approvers.
      * @param payload.reminder - `daily` or `weekly` automatic e-mail reminders
      * for the whole envelope, or `null`/omitted for none. Paid plans only; each
      * e-mail signer receives one reminder for all their unsigned documents,
@@ -476,8 +479,9 @@ export class EnvelopeResource extends BaseResource {
         accountId?: string,
     ): Promise<IEnvelope> {
         const body = buildEnvelopeDocument(payload, 'document');
-        assertCreditCeiling(payload.max_total_credits);
-        if (payload.max_total_credits !== undefined) body['max_total_credits'] = payload.max_total_credits;
+        const { max_total_credits } = payload;
+        assertCreditCeiling(max_total_credits);
+        if (max_total_credits !== undefined) body['max_total_credits'] = max_total_credits;
         return this.call('Failed to add document to envelope', () =>
             this.http.post(`${this.envelopePath(envelopeId, accountId)}/documents`, body),
         );
@@ -602,10 +606,15 @@ export class EnvelopeResource extends BaseResource {
  */
 export function buildEnvelopePayload(payload: ICreateEnvelopePayload): Record<string, unknown> {
     assertRecord(payload, 'envelope payload');
-    assertNonEmptyString(payload.name, 'name');
-    assertMessage(payload.message);
-    assertAutomaticReminder(payload.reminder);
-    assertCreditCeiling(payload.max_total_credits);
+    if ('approvers' in payload && payload.approvers !== undefined) {
+        throw new ValidationError('Envelopes do not support approvers');
+    }
+    const allowHandoff = handoffPermission(payload.allow_handoff);
+    const { name, message, reminder, max_total_credits } = payload;
+    assertNonEmptyString(name, 'name');
+    assertMessage(message);
+    assertAutomaticReminder(reminder);
+    assertCreditCeiling(max_total_credits);
     const signers = records(payload.signers, 'signers').map((signer, index) => {
         const label = `signers[${index}]`;
         const id = signer['id'];
@@ -616,10 +625,11 @@ export function buildEnvelopePayload(payload: ICreateEnvelopePayload): Record<st
     const documents = records(payload.documents, 'documents')
         .map((document, index) => buildEnvelopeDocument(document, `documents[${index}]`));
 
-    const body: Record<string, unknown> = { name: payload.name, signers, documents };
-    if (payload.message !== undefined) body['message'] = payload.message;
-    if (payload.reminder !== undefined) body['reminder'] = payload.reminder;
-    if (payload.max_total_credits !== undefined) body['max_total_credits'] = payload.max_total_credits;
+    const body: Record<string, unknown> = { name, signers, documents };
+    if (allowHandoff !== undefined) body['allow_handoff'] = allowHandoff;
+    if (message !== undefined) body['message'] = message;
+    if (reminder !== undefined) body['reminder'] = reminder;
+    if (max_total_credits !== undefined) body['max_total_credits'] = max_total_credits;
     return body;
 }
 
@@ -683,6 +693,8 @@ function assertMessage(message: unknown): void {
 
 function records(value: unknown, label: string): Array<Record<string, unknown>> {
     if (!Array.isArray(value)) throw new ValidationError(`${label} must be an array`);
-    value.forEach((item, index) => assertRecord(item, `${label}[${index}]`));
-    return value as Array<Record<string, unknown>>;
+    return Array.from(value, (item, index) => {
+        assertRecord(item, `${label}[${index}]`);
+        return item as Record<string, unknown>;
+    });
 }

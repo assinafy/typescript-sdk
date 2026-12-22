@@ -509,6 +509,19 @@ describe('WebhookResource', () => {
         ]);
     });
 
+    test('sends the validated endpoint fields and preserves explicit workflow subscriptions', async () => {
+        const { http, calls } = mockHttp();
+        const resource = new WebhookResource(http, 'account-1');
+        const events = ['document_approved', 'approval_rejected', 'signer_handoff', 'signer_replaced'];
+        let reads = 0;
+        const url = 'https://example.com/events';
+        const input = { get url() { return reads++ ? 'invalid' : url; }, events, email: 'ops@example.com', extra: 'unused' };
+        await resource.createEndpoint(input);
+        await resource.updateEndpoint('endpoint-1', { events: [], name: null });
+        expect(calls[0]?.body).toEqual({ url, events, email: input.email });
+        expect(calls[1]?.body).toEqual({ events: [], name: null });
+    });
+
     test('endpoint methods reject malformed input before any request', async () => {
         const { http, calls } = mockHttp();
         const resource = new WebhookResource(http, 'account-1');
@@ -527,6 +540,8 @@ describe('WebhookResource', () => {
             () => resource.updateEndpoint('endpoint-1', { url: 'not a url' }),
             () => resource.updateEndpoint('endpoint-1', { url: 'http://example.com' }),
             () => resource.updateEndpoint('endpoint-1', { events: [''] }),
+            () => resource.updateEndpoint('endpoint-1', { events: new Array(1) }),
+            () => resource.updateEndpoint('endpoint-1', { unrelated: true } as never),
             () => resource.updateEndpoint('', { is_active: true }),
             () => resource.getEndpoint(''),
             () => resource.deleteEndpoint('\uD800'),

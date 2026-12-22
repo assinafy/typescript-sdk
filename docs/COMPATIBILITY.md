@@ -29,7 +29,18 @@ For `{ "status": 200, "message": "", "data": { "period": "P6M" } }`,
 `{ data, meta }` with pagination from the response headers. Acknowledgements
 resolve to `void` and binary downloads return a `Buffer`. OAuth token responses
 and user info are flat objects. Inspect `ApiError.statusCode`, `code` and
-`fieldErrors` when a request fails.
+`fieldErrors` when a request fails. An unknown workspace returns `404`.
+For workspace lists, send scalar filters. The SDK handles documented array
+options such as tag expansions and contract statuses before serialization.
+
+## Approval and signer changes
+
+Use [the participant workflow](README.en.md#approvals-and-signer-changes)
+with a verified access code. The SDK sends the code in the query without workspace
+credentials. Approval sends `scrolled_to_end` in JSON. Signing sends it in the
+query. Only the original sender can preview or replace a signer with an existing
+workspace contact. Use the sender's API key. OAuth applications receive `403`
+even with both document scopes.
 
 ## Contract lifecycle management (CLM)
 
@@ -272,7 +283,11 @@ const { recipient } = await client.documents.sendToken(documentId, 'signer@examp
 
 ## Document tags
 
-The published contract specifies existing tag IDs for replace and attach:
+The published contract specifies existing tag IDs for replace and attach.
+**Check the IDs in the response.** Some servers resolve each supplied string
+as a name and can create a new tag named after the ID. If the IDs differ,
+stop and inspect `listTags()` before making another change. Detach uses the
+actual ID returned for the attachment.
 
 ```ts
 const tag = await client.tags.create({ name: 'Contracts', color: '#ff8800' });

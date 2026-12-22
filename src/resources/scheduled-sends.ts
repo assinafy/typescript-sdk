@@ -35,6 +35,8 @@ export class ScheduledSendResource extends BaseResource {
      * priced when scheduled, and pricing needs the signers.
      * @param payload.signer_ids - Compatibility alias for signer IDs.
      * @param payload.signerIds - Compatibility alias for signer IDs.
+     * @param payload.approvers - Distinct contacts who must approve before signing begins.
+     * @param payload.allow_handoff - Allow one transfer by each eligible verified signer.
      * @param payload.require_scroll_to_end - Require scrolling before signing. Omit or send null to disable.
      * @param payload.entries - Required field placements for `collect`.
      * @param payload.message - Invitation text.
@@ -69,13 +71,14 @@ export class ScheduledSendResource extends BaseResource {
      */
     async createAssignment(documentId: string, payload: IScheduleAssignmentPayload): Promise<IScheduledSend> {
         assertRecord(payload, 'scheduled assignment');
-        assertTimestamp(payload.send_at, 'send_at');
+        const { send_at } = payload;
+        assertTimestamp(send_at, 'send_at');
         const body = buildAssignmentPayload(payload);
         // Scheduling prices the request now, and pricing always needs the signers.
         if (body['signers'] === undefined) {
             throw new ValidationError('At least one signer is required to schedule an assignment');
         }
-        body['send_at'] = payload.send_at;
+        body['send_at'] = send_at;
         return this.call('Failed to schedule assignment', () =>
             this.http.post(`/documents/${this.pathSegment(documentId, 'Document ID')}/scheduled-sends`, body),
         );
@@ -90,6 +93,7 @@ export class ScheduledSendResource extends BaseResource {
      * @param payload.send_at - ISO date-time or Unix seconds, one hour to 90 days ahead.
      * @param payload.name - Envelope name, 1–255 characters without `<`.
      * @param payload.message - Invitation text or null.
+     * @param payload.allow_handoff - Allow one transfer of a signer's pending envelope documents.
      * @param payload.reminder - Automatic e-mail reminders with the same rules
      * as `envelopes.create()`; their interval starts when the envelope is sent.
      * @param payload.signers - 1–20 contacts with channel options and one optional `sign_as` each. No signing steps.
@@ -119,9 +123,10 @@ export class ScheduledSendResource extends BaseResource {
      */
     async createEnvelope(payload: IScheduleEnvelopePayload, accountId?: string): Promise<IScheduledSend> {
         assertRecord(payload, 'scheduled envelope');
-        assertTimestamp(payload.send_at, 'send_at');
+        const { send_at } = payload;
+        assertTimestamp(send_at, 'send_at');
         const body = buildEnvelopePayload(payload);
-        body['send_at'] = payload.send_at;
+        body['send_at'] = send_at;
         return this.call('Failed to schedule envelope', () => this.http.post(this.path(accountId), body));
     }
 

@@ -150,12 +150,13 @@ describe('EnvelopeResource', () => {
         const minimal: ICreateEnvelopePayload = {
             name: 'Kit',
             reminder: null,
+            allow_handoff: true,
             signers: [{ id: 's' }],
             documents: [{ id: 'd', signer_ids: ['s'] }],
         };
         await resource.create(minimal, {}, 'other');
         await resource.estimateCost(minimal);
-        const body = { name: 'Kit', reminder: null, signers: [{ id: 's' }], documents: [{ id: 'd', method: 'virtual', signer_ids: ['s'] }] };
+        const body = { ...minimal, documents: [{ id: 'd', method: 'virtual', signer_ids: ['s'] }] };
         expect(calls).toEqual([
             { method: 'POST', url: '/accounts/other/envelopes', body, config: {} },
             { method: 'POST', url: '/accounts/acc/envelopes/estimate-cost', body, config: undefined },
@@ -171,9 +172,12 @@ describe('EnvelopeResource', () => {
         });
         const variants: Array<(value: ICreateEnvelopePayload) => unknown> = [
             (value) => { value.name = ' '; },
+            (value) => { value.allow_handoff = 'false' as never; },
+            (value) => Object.assign(value, { approvers: [{ id: 'r' }] }),
             (value) => { value.message = 1 as never; },
             (value) => { value.reminder = 'monthly' as never; },
             (value) => { value.max_total_credits = -1; },
+            (value) => { value.signers = new Array(1); },
             (value) => { value.signers = 'signer' as never; },
             (value) => { value.signers = [null as never]; },
             (value) => { value.signers = [{ id: ' ' }]; },

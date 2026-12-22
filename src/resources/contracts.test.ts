@@ -97,6 +97,7 @@ describe('ContractResource', () => {
         const badParams = [
             null,
             { status: 'active' },
+            { status: new Array(1) },
             { status: [] },
             { status: ['unknown'] },
             { counterparty: 1 },

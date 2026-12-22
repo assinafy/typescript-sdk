@@ -28,6 +28,54 @@ const signerSelfResponse: ISignerSelf = {
     verification_method: 'IdDocumentFaceMatchBasic',
 };
 
+describe('signer workflow', () => {
+    test('uses link codes only in the query and approval declarations only in JSON', async () => {
+        const workflow = { role: 'approver', handoff: null } as const;
+        const { http, calls } = recordingHttp(workflow);
+        const resource = new SignerDocumentsResource(http);
+        const config = { params: { 'signer-access-code': 'code' } };
+        expect(await resource.getWorkflow('code')).toEqual(workflow);
+        await resource.approve('code');
+        for (const scrolledToEnd of [true, false]) await resource.approve('code', { scrolledToEnd });
+        expect(calls).toEqual([
+            { method: 'GET', url: '/signers/workflow', config },
+            { method: 'POST', url: '/signers/approve', body: {}, config },
+            { method: 'POST', url: '/signers/approve', body: { scrolled_to_end: true }, config },
+            { method: 'POST', url: '/signers/approve', body: { scrolled_to_end: false }, config },
+        ]);
+    });
+
+    test('forwards ordered IDs and only the recipient fields on handoff', async () => {
+        const { http, calls } = recordingHttp([]);
+        const resource = new SignerDocumentsResource(http);
+        const scope = { document_ids: ['b', 'a'], full_name: 'New recipient', reason: 'Delegate' };
+        for (const contact of [{ email: 'new@example.com' }, { whatsapp_phone_number: '+5511999990000' }]) {
+            const body = { ...scope, ...contact };
+            const payload = { ...body, signer_id: 'unused', max_total_credits: 1 };
+            await resource.handoff('code', payload);
+            expect(calls.at(-1)).toEqual({
+                method: 'POST', url: '/signers/handoff', body, config: { params: { 'signer-access-code': 'code' } },
+            });
+        }
+    });
+
+    test('refuses malformed scopes, missing channel details and blank codes before sending', async () => {
+        const { http, calls } = recordingHttp();
+        const resource = new SignerDocumentsResource(http);
+        const payload = { document_ids: ['d'], reason: 'Delegate', full_name: 'New recipient' };
+        for (const request of [
+            () => resource.getWorkflow(' '), () => resource.approve(''),
+            () => resource.approve('code', { scrolledToEnd: 1 as never }),
+            () => resource.handoff('', { ...payload, email: 'new@example.com' }),
+            () => resource.handoff('code', null as never),
+            ...[{}, { email: 'bad' }, { whatsapp_phone_number: 'invalid' }, { full_name: ' ', email: 'new@example.com' },
+                { reason: 'x'.repeat(256), email: 'new@example.com' }, { document_ids: [], email: 'new@example.com' }]
+                .map(change => () => resource.handoff('code', { ...payload, ...change })),
+        ]) await expect(request()).rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toHaveLength(0);
+    });
+});
+
 describe('SignerDocumentsResource identity verification', () => {
     test('preserves nullable status and the complete capture URL, and sends explicit consent', async () => {
         const state = { can_start: true, status: null, url: null, expires_at: null, completed_at: null };
@@ -653,6 +701,17 @@ describe('SignerDocumentsResource — signer-access-code query auth', () => {
         ]);
         expect(paramsOf(calls[0])).toEqual({ 'signer-access-code': 'code-xyz' });
         expect(result).toEqual({ signed: true });
+    });
+
+    test('sends exactly the field value validated and rejects missing entries', async () => {
+        const { http, calls } = mockHttp();
+        const resource = new SignerDocumentsResource(http);
+        let reads = 0;
+        const item = { itemId: 'i', pageId: 'p', fieldId: 'f' };
+        await resource.sign('d', 'a', 'code', [{ ...item, get value() { return reads++ === 0; } }]);
+        expect(calls[0]?.body).toEqual([{ ...item, value: true }]);
+        await expect(resource.sign('d', 'a', 'code', new Array(1))).rejects.toThrow(ValidationError);
+        expect(calls).toHaveLength(1);
     });
 
     test('sign preserves checkbox, numeric, choice and empty values', async () => {

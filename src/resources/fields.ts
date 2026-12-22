@@ -351,18 +351,13 @@ export class FieldsResource extends BaseResource {
         value: unknown,
         options: { signerAccessCode?: string; accountId?: string } = {},
     ): Promise<IFieldValidationResponse> {
-        assertRecord(options, 'field validation options');
-        validateSignerAccessCode(options.signerAccessCode);
+        const { http, params, id } = this.validationRequest(options);
         if (value === undefined) {
             throw new ValidationError('value is required');
         }
-        const id = this.accountId(options.accountId);
         const fid = this.requireId(fieldId, 'Field ID');
-        const params = options.signerAccessCode
-            ? { 'signer-access-code': options.signerAccessCode }
-            : undefined;
         return this.call('Failed to validate field value', () =>
-            this.transportFor(options.signerAccessCode).post(
+            http.post(
                 `/accounts/${this.pathSegment(id, 'Account ID')}/fields/${this.pathSegment(fid, 'Field ID')}/validate`,
                 { value },
                 { params },
@@ -416,33 +411,17 @@ export class FieldsResource extends BaseResource {
         entries: IFieldValidateMultipleEntry[],
         options: { signerAccessCode?: string; accountId?: string } = {},
     ): Promise<IFieldValidationMultipleResult[]> {
-        if (
-            !Array.isArray(entries)
-            || entries.length === 0
-            || entries.some(
-                (entry) =>
-                    !entry
-                    || typeof entry !== 'object'
-                    || Array.isArray(entry)
-                    || typeof entry.field_id !== 'string'
-                    || !entry.field_id.trim()
-                    || entry.value === undefined,
-            )
-        ) {
-            throw new ValidationError('entries must contain a non-empty field_id and value');
-        }
-        assertRecord(options, 'field validation options');
-        validateSignerAccessCode(options.signerAccessCode);
-        const id = this.accountId(options.accountId);
-        const params = options.signerAccessCode
-            ? { 'signer-access-code': options.signerAccessCode }
-            : undefined;
-        const body = entries.map((entry) => ({
-            field_id: entry.field_id,
-            value: entry.value,
-        }));
+        if (!Array.isArray(entries) || !entries.length) throw new ValidationError('entries must be a non-empty array');
+        const body = Array.from(entries, entry => {
+            assertRecord(entry, 'field validation entry');
+            const { field_id, value } = entry;
+            assertNonEmptyString(field_id, 'field_id');
+            if (value === undefined) throw new ValidationError('value is required');
+            return { field_id, value };
+        });
+        const { http, params, id } = this.validationRequest(options);
         return this.call('Failed to validate field values', () =>
-            this.transportFor(options.signerAccessCode).post(
+            http.post(
                 `/accounts/${this.pathSegment(id, 'Account ID')}/fields/validate-multiple`,
                 body,
                 { params },
@@ -479,8 +458,13 @@ export class FieldsResource extends BaseResource {
     }
 
     /** A signer access code must never travel with the workspace credentials. */
-    private transportFor(signerAccessCode: string | undefined): AxiosInstance {
-        return signerAccessCode === undefined ? this.http : this.signerHttp;
+    private validationRequest(options: { signerAccessCode?: string; accountId?: string }) {
+        assertRecord(options, 'field validation options');
+        const { signerAccessCode, accountId } = options;
+        const id = this.accountId(accountId);
+        if (signerAccessCode === undefined) return { http: this.http, params: undefined, id };
+        assertNonEmptyString(signerAccessCode, 'signerAccessCode');
+        return { http: this.signerHttp, params: { 'signer-access-code': signerAccessCode }, id };
     }
 }
 
@@ -527,8 +511,4 @@ function fieldBody(payload: IUpdateFieldPayload): IUpdateFieldPayload {
         body[key] = value;
     }
     return body;
-}
-
-function validateSignerAccessCode(value: unknown): void {
-    if (value !== undefined) assertNonEmptyString(value, 'signerAccessCode');
 }

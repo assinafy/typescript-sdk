@@ -6,7 +6,7 @@
  * endpoint additions/removals and stale method references do.
  */
 
-import { test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { AssinafyClient } from '../src';
@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = 'dfdab0eb9c9ef2dd0f15185e1f7e06cbce3293ac1ab384f374ffec8e6bf5b27d';
+const EXPECTED_CONTRACT_FINGERPRINT = 'd048825b546fd777df84a962a0c12c28e5957b88200d0f91c7a8b5e7f1a1c49a';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -133,6 +133,23 @@ function validateProductionStructure(spec: OpenApiDocument): number {
         checked++;
     };
 
+    const workspace = '/v1/accounts/{accountId}';
+    for (const [path, operations] of Object.entries(spec.paths ?? {})) {
+        if (!path.startsWith(workspace)) continue;
+        for (const [method, operation] of Object.entries(operations)) {
+            if (HTTP_METHODS.has(method.toUpperCase())) {
+                requireValue(isRecord(at(operation, 'responses', '404')), `${method} ${path} must document missing resources`);
+            }
+        }
+    }
+    for (const resource of ['signers', 'tags', 'templates', 'documents', 'webhooks']) {
+        requireValue(isRecord(at(spec, 'paths', `${workspace}/${resource}`, 'get', 'responses', '400')),
+            `${resource} list must document invalid filters`);
+    }
+    for (const method of ['put', 'post']) {
+        requireValue(isRecord(at(spec, 'paths', `${workspace}/documents/{documentId}/tags`, method, 'responses', '400')),
+            `${method} document tags must document invalid inputs`);
+    }
     requireValue(
         at(requestSchema(spec, '/v1/accounts/{accountId}', 'put'), 'properties', 'require_mfa', 'type') === 'boolean'
             && at(schemaOf(spec, 'Account'), 'properties', 'require_mfa', 'type') === 'boolean'
@@ -720,7 +737,8 @@ function validateSigningSurfaces(
     const envelopes = '/v1/accounts/{accountId}/envelopes';
     requireValue(
         sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties')),
-            ['name', 'message', 'reminder', 'max_total_credits', 'signers', 'documents'])
+            ['name', 'message', 'reminder', 'max_total_credits', 'signers', 'documents', 'allow_handoff'])
+            && at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'allow_handoff', 'type') === 'boolean'
             && sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'signers', 'items', 'properties')),
                 ['id', 'verification_method', 'notification_methods', 'embedded', 'sign_as'])
             && sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeDocumentRequest'), 'properties')),
@@ -750,6 +768,26 @@ function validateSigningSurfaces(
         );
     }
     const assignmentBody = requestSchema(spec, '/v1/documents/{documentId}/assignments', 'post');
+    for (const body of [assignmentBody, requestSchema(spec, '/v1/documents/{documentId}/assignments/estimate-cost', 'post')]) {
+        const approver = at(body, 'properties', 'approvers', 'items');
+        requireValue(at(body, 'properties', 'allow_handoff', 'type') === 'boolean'
+            && sameMembers(at(approver, 'required'), ['id'])
+            && sameMembers(at(approver, 'properties', 'verification_method', 'enum'), ['Email', 'Whatsapp']),
+        'assignment and estimate approval requirements changed');
+    }
+    for (const [method, path] of [['get', 'workflow'], ['post', 'approve'], ['post', 'handoff']] as const) {
+        requireValue(Array.isArray(at(spec, 'paths', `/v1/signers/${path}`, method, 'security', 0, 'signerAccessCode')),
+            `signers/${path} must use a signer access code`);
+    }
+    const replacement = requestSchema(spec, '/v1/documents/{documentId}/signers/{signerId}/replacement', 'post');
+    const handoff = requestSchema(spec, '/v1/signers/handoff', 'post');
+    requireValue(sameMembers(at(replacement, 'required'), ['document_ids', 'signer_id', 'reason'])
+        && at(replacement, 'properties', 'max_total_credits', 'type') === 'number'
+        && sameMembers(at(handoff, 'required'), ['document_ids', 'full_name', 'reason'])
+        && [replacement, handoff].every(body => at(body, 'properties', 'reason', 'maxLength') === 255),
+    'signer replacement or handoff payload changed');
+    requireValue(at(requestSchema(spec, '/v1/signers/approve', 'post'), 'properties', 'scrolled_to_end', 'type') === 'boolean',
+        'approval must accept a boolean scroll declaration in the body');
     requireValue(
         sameMembers(at(assignmentBody, 'properties', 'max_total_credits', 'type'), ['number', 'null'])
             && at(assignmentBody, 'properties', 'signers', 'items', 'properties', 'embedded', 'type') === 'boolean',
@@ -930,60 +968,29 @@ function officialOperations(spec: OpenApiDocument): Set<string> {
     return operations;
 }
 
-function documentedOperations(markdown: string): Set<string> {
-    const operations = new Set<string>();
-    for (const line of markdown.split(/\r?\n/u)) {
-        const columns = line.split('|').map((column) => column.trim().replace(/^`|`$/gu, ''));
-        if (columns.length < 6) continue;
-
-        const method = columns[1]?.toUpperCase() ?? '';
-        const path = columns[2] ?? '';
-        const sdkMethod = columns[3] ?? '';
-        const status = columns[4]?.toLowerCase() ?? '';
-        if (!HTTP_METHODS.has(method) || !path.startsWith('/')) continue;
-        // Compatibility routes are intentionally outside the official
-        // operation set.
-        if (status.includes('compatibility extension')) {
-            continue;
-        }
-        // Official routes the API reserves for Assinafy's own pages are listed
-        // without a method.
-        const notExposed = status.includes('not exposed');
-        if (!notExposed && (!sdkMethod || sdkMethod === '—' || sdkMethod === '-')) {
-            throw new Error(`Coverage row has no SDK method: ${method} ${path}`);
-        }
-        if (!notExposed && !status.includes('covered') && !status.includes('url helper')) {
-            throw new Error(`Coverage row has an unsupported status: ${method} ${path}`);
-        }
-
-        const key = operationKey(method, path);
-        if (operations.has(key)) throw new Error(`Duplicate coverage row: ${key}`);
-        operations.add(key);
-    }
-    return operations;
-}
-
-function validateExportedSdkMethods(markdown: string): number {
+function validateCoverage(markdown: string) {
     const client = new AssinafyClient({ maxRetries: 0 });
-    let validated = 0;
-
+    const operations = new Set<string>();
+    let appOnly = 0;
+    let exportedMethods = 0;
     for (const line of markdown.split(/\r?\n/u)) {
-        const columns = line.split('|').map((column) => column.trim());
-        if (columns.length < 6) continue;
-        const method = columns[1]?.replaceAll('`', '').toUpperCase() ?? '';
-        const path = columns[2]?.replaceAll('`', '') ?? '';
-        const sdkMethod = columns[3] ?? '';
-        const status = columns[4]?.toLowerCase() ?? '';
-        if (!HTTP_METHODS.has(method) || !path.startsWith('/')) continue;
-        if (
-            !status.includes('covered')
-            && !status.includes('url helper')
-            && !status.includes('compatibility extension')
-        ) {
-            continue;
+        const [, verb, path, sdkMethod, status] = line.split('|').map(column => column.trim().replace(/^`|`$/gu, ''));
+        const method = verb?.toUpperCase() ?? '';
+        if (!HTTP_METHODS.has(method) || !path?.startsWith('/')) continue;
+        const key = operationKey(method, path);
+        if (status !== 'Compatibility extension') {
+            if (operations.has(key)) throw new Error(`Duplicate coverage row: ${key}`);
+            operations.add(key);
+            const url = new URL('markdown', SPEC_URL);
+            url.searchParams.set('method', method.toLowerCase());
+            url.searchParams.set('path', path);
+            if (status === `[Not exposed](${url.href})` && sdkMethod === '—') {
+                appOnly++;
+                continue;
+            }
+            if (status !== `[Covered](${url.href})`) throw new Error(`Invalid operation reference: ${key}`);
         }
-
-        const references = [...sdkMethod.matchAll(/client\.([A-Za-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9]*)\s*\(/gu)];
+        const references = [...(sdkMethod ?? '').matchAll(/client\.([A-Za-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9]*)\s*\(/gu)];
         if (references.length === 0) {
             throw new Error(`Coverage row has no parseable SDK reference: ${method} ${path}`);
         }
@@ -1001,11 +1008,11 @@ function validateExportedSdkMethods(markdown: string): number {
                     `Coverage row references missing SDK method client.${resourceName}.${methodName}: ${method} ${path}`,
                 );
             }
-            validated += 1;
+            exportedMethods++;
         }
     }
 
-    return validated;
+    return { operations, exportedMethods, appOnly };
 }
 
 function difference(left: Set<string>, right: Set<string>): string[] {
@@ -1094,8 +1101,7 @@ async function main(): Promise<void> {
     const official = officialOperations(spec);
     const structuralChecks = validateProductionStructure(spec) + validateSchedulingStructure(spec);
     const markdown = await readFile(COVERAGE_FILE, 'utf8');
-    const coverage = documentedOperations(markdown);
-    const exportedMethods = validateExportedSdkMethods(markdown);
+    const { operations: coverage, exportedMethods, appOnly } = validateCoverage(markdown);
     const missing = difference(official, coverage);
     const stale = difference(coverage, official);
 
@@ -1107,7 +1113,6 @@ async function main(): Promise<void> {
         );
     }
 
-    console.log(`PASS: ${official.size} operations, ${exportedMethods} exports and ${structuralChecks} schema checks.`);
     const flow = at(spec, 'components', 'securitySchemes', 'oauth2', 'flows', 'authorizationCode');
     const discoveryChecks = await validateOAuthDiscovery(
         String(at(flow, 'authorizationUrl')), String(at(flow, 'tokenUrl')),
@@ -1117,11 +1122,18 @@ async function main(): Promise<void> {
         .digest('hex')
         .slice(0, 16);
     console.log(
-        `PASS: ${official.size}/${official.size} official operations are mapped to exported SDK methods (${exportedMethods} references and ${structuralChecks + discoveryChecks} named contracts checked; operation-set sha256:${operationFingerprint}; full-contract sha256:${currentContractFingerprint.slice(0, 16)}).`,
+        `PASS: ${official.size} operations, ${coverage.size - appOnly} covered and ${appOnly} app-only (${exportedMethods} references and ${structuralChecks + discoveryChecks} named contracts checked; operation-set sha256:${operationFingerprint}; full-contract sha256:${currentContractFingerprint.slice(0, 16)}).`,
     );
 }
 
 test('contract fingerprints retain payload names and ignore prose', validateFingerprintNormalization);
+
+test('coverage links must describe the operation in the same row', () => {
+    const row = '| GET | /v1/assignments | client.assignments.list() | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fassignments) |';
+    expect(validateCoverage(row).exportedMethods).toBe(1);
+    expect(() => validateCoverage(row.replace('method=get', 'method=post'))).toThrow('Invalid operation reference');
+    expect(() => validateCoverage(row.replace('%2Fassignments', '%2Fsigners'))).toThrow('Invalid operation reference');
+});
 
 test.skipIf(process.env['ASSINAFY_CONTRACT_CHECK'] !== '1')(
     'published API operations, schemas, exports and OAuth discovery', main, 120_000,

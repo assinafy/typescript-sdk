@@ -23,6 +23,7 @@ export class EmbedResource extends BaseResource {
      * ```
      * @throws {ValidationError} If no account ID is available.
      * @throws {ApiError} `403` (`PlanRestricted`, or an OAuth application token).
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
@@ -48,6 +49,7 @@ export class EmbedResource extends BaseResource {
      * @throws {ValidationError} If `origin` is blank.
      * @throws {ApiError} `400` when it is invalid, already registered, or the
      * account has 10; `403` (`PlanRestricted`, or an OAuth application token).
+     * An unknown workspace returns `404`.
      *
      * @example
      * ```ts
