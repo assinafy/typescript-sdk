@@ -11,9 +11,9 @@ Use the versions exercised by automation:
 
 | Runtime | Role |
 | --- | --- |
-| Bun 1.4.4 | Package manager, test runner, and primary development runtime |
+| Bun 1.4.5 | Package manager, test runner, and primary development runtime |
 | Node.js 22 | Minimum supported Node.js major |
-| Node.js 24 | CI build runtime and maintenance LTS compatibility target |
+| Node.js 24 | Maintenance LTS compatibility target |
 | Node.js 26 | GitHub build and release runtime (active LTS) |
 
 Install from the committed Bun lockfile:

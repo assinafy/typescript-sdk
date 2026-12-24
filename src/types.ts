@@ -214,7 +214,7 @@ export interface ICreateSignerPayload {
     whatsapp_phone_number?: string;
     /** Compatibility alias normalized to `whatsapp_phone_number` before sending. */
     phone?: string;
-    /** Compatibility extension. Brazilian CPF; non-digits are stripped. */
+    /** Compatibility input the API ignores; use `government_id`. Non-digits are stripped. */
     cpf?: string;
     /**
      * CPF (11 digits) or CNPJ (14 characters, letters allowed). Sent as given;
@@ -233,7 +233,7 @@ export interface IUpdateSignerPayload {
     whatsapp_phone_number?: string | null;
     /** Compatibility alias normalized to `whatsapp_phone_number` before sending. */
     phone?: string | null;
-    /** Compatibility extension. Brazilian CPF; non-digits are stripped. */
+    /** Compatibility input the API ignores; use `government_id`. Non-digits are stripped. */
     cpf?: string;
     /**
      * CPF (11 digits) or CNPJ (14 characters, letters allowed). Sent as given;
@@ -433,6 +433,11 @@ export interface ICreateAssignmentPayload extends IAssignmentWorkflow {
     reminder?: AutomaticReminderFrequency | null;
     /** Require each signer to scroll to the end before signing. */
     require_scroll_to_end?: boolean | null;
+    /**
+     * Require each signer to have a stored signature image before signing
+     * (`400 SignatureMissing` until then). Certificate signers and approvers need none.
+     */
+    require_signature_image?: boolean | null;
     /** Field placement entries used when `method` is `collect`. */
     entries?: IAssignmentEntry[];
     /**
@@ -721,6 +726,7 @@ export interface IWebhookPayload {
     /** @deprecated Part of a legacy envelope the API never sends; read `event`. */
     type?: string;
     message?: string | null;
+    /** Event parameters. An event without any can carry `[]` or `null`. */
     payload?: Record<string, unknown> | null;
     origin?: Record<string, unknown> | null;
     /**
@@ -981,7 +987,7 @@ export interface IDocumentListParams extends IListParams {
     search?: string;
     /** Sort expression accepted by the document list endpoint. */
     sort?: string;
-    /** Filter by document status, e.g. `pending_signature`. */
+    /** Document status, e.g. `pending_signature`; several, comma-separated, match any. */
     status?: DocumentStatus | AnyString;
     /** Filter by signature method (`virtual` or `collect`). */
     method?: AssignmentMethod;
@@ -1010,8 +1016,12 @@ export interface IDocumentSearchParams extends IListParams {
     expand?: 'awaiting_certification' | AnyString;
     /** Free-text term matched against the document name. */
     search?: string;
-    /** Filter by document status, e.g. `pending_signature`. */
+    /** Document status, e.g. `pending_signature`; several, comma-separated, match any. */
     status?: DocumentStatus | AnyString;
+    /** Signature method. */
+    method?: AssignmentMethod | AnyString;
+    /** Comma-separated list of tag IDs (AND semantics). */
+    tags?: string;
     /** Only the documents of this envelope. */
     envelope_id?: string;
     /** `name` or `updated_at`, `-` prefix for descending (`-updated_at` is the default). */
@@ -1443,7 +1453,7 @@ export interface IUploadAndRequestSignaturesSigner {
     whatsapp_phone_number?: string;
     /** PHP SDK compatibility alias for `whatsapp_phone_number`. */
     phone?: string;
-    /** Brazilian tax ID (CPF). Non-digits are stripped before sending. */
+    /** Compatibility input the API ignores. To store a CPF, create the signer with `government_id`. */
     cpf?: string;
 }
 
@@ -1599,6 +1609,8 @@ export interface ICreateDocumentFromTemplateOptions {
      * that rises after acceptance ends the document `failed` instead.
      */
     max_total_credits?: number;
+    /** Require each non-certificate signer to have a stored signature image before signing. */
+    require_signature_image?: boolean | null;
     /** New per document; a retry with the same key returns the first document without charging again. */
     idempotencyKey?: string;
 }
@@ -1699,8 +1711,8 @@ export interface IAuthenticatedUser {
 
 /**
  * Owner-facing document e-mail preferences returned by
- * `GET /users/self/notification-preferences`. The current response has fifteen
- * keys. Older responses can omit the two usage notices. `true` means that notification is enabled.
+ * `GET /users/self/notification-preferences`. The current response has sixteen
+ * keys. Older responses can omit `SignerEmailFailed` and the two usage notices. `true` means that notification is enabled.
  */
 export interface INotificationPreferences {
     DocumentCompleted: boolean;
@@ -1712,6 +1724,8 @@ export interface INotificationPreferences {
     DocumentProcessingFailed: boolean;
     TemplateProcessingFailed: boolean;
     SignerWhatsappFailed: boolean;
+    /** A signature request e-mail could not be delivered. */
+    SignerEmailFailed?: boolean;
     ContractRenewalNotice: boolean;
     ContractExpiring: boolean;
     ContractExpired: boolean;
@@ -2070,6 +2084,7 @@ export type NotificationPolicyEvent =
     | 'DocumentProcessingFailed'
     | 'TemplateProcessingFailed'
     | 'SignerWhatsappFailed'
+    | 'SignerEmailFailed'
     | 'ContractRenewalNotice'
     | 'ContractExpiring'
     | 'ContractExpired'
@@ -2213,6 +2228,8 @@ export interface ICreateEnvelopePayload {
     allow_handoff?: boolean;
     /** Automatic e-mail reminders for the whole envelope; `null` or omission disables them. */
     reminder?: AutomaticReminderFrequency | null;
+    /** Require a stored signature image on every document, later additions included. Certificate signers need none. */
+    require_signature_image?: boolean | null;
     /** Refuse with `409 CreditCeilingExceeded` when the total would exceed it. Ignored by the estimate. */
     max_total_credits?: number;
     /** 1–20 signers; each must be on at least one document. */
@@ -2362,8 +2379,18 @@ export interface IAcceptTermsResult {
     has_accepted_terms: boolean;
 }
 
-/** Filters accepted by the signer document list. */
+/** Filters accepted by the signer document list and search. */
 export interface ISignerDocumentListParams extends IListParams {
+    /** Partial match on the document name, signer name or signer email. */
+    search?: string;
+    /** Document status, e.g. `pending_signature`; several, comma-separated, match any. */
+    status?: DocumentStatus | AnyString;
+    /** Signature method. */
+    method?: AssignmentMethod | AnyString;
+    /** Comma-separated tag IDs (AND semantics). Ignored with a signer access code. */
+    tags?: string;
+    /** `name` or `updated_at`, `-` prefix for descending (`-updated_at` is the default). */
+    sort?: 'name' | '-name' | 'updated_at' | '-updated_at' | AnyString;
     /** Only the documents of this envelope. */
     envelope_id?: string;
 }

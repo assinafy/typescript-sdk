@@ -28,10 +28,12 @@ import { ValidationError } from '../errors';
 import {
     assertCreditCeiling,
     assertNonEmptyString,
+    assertOptIn,
     assertTimestamp,
     assertRecord,
     cleanListParams,
     cleanParams,
+    idempotencyConfig,
     requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
@@ -271,7 +273,7 @@ function validateDigitalCertificateMethod(
  * @param payload - Assignment method, signer references, and optional message,
  * expiration, copy-receiver signer IDs, or collect-field placements.
  * @returns A JSON-ready body shaped as
- * `{ method, signers?: [{ id, verification_method?, notification_methods?, embedded?, step?, sign_as? }], approvers?, allow_handoff?, message?, expires_at?, copy_receiver_ids?, reminder?, require_scroll_to_end?, entries?, max_total_credits? }`
+ * `{ method, signers?: [{ id, verification_method?, notification_methods?, embedded?, step?, sign_as? }], approvers?, allow_handoff?, message?, expires_at?, copy_receiver_ids?, reminder?, require_scroll_to_end?, require_signature_image?, entries?, max_total_credits? }`
  * (`signers` absent only for a collect assignment that names none);
  * `copy_receivers` goes on the wire as `copy_receiver_ids`.
  * @throws {ValidationError} If a virtual assignment has no signer, a signer
@@ -324,15 +326,16 @@ export function buildAssignmentPayload(
             throw new ValidationError('Every collect field requires display_settings');
         }
     }
-    const { message, reminder, expires_at, copy_receivers, max_total_credits } = payload;
+    const {
+        message, reminder, expires_at, copy_receivers, max_total_credits,
+        require_scroll_to_end, require_signature_image,
+    } = payload;
     if (message !== undefined && typeof message !== 'string') {
         throw new ValidationError('message must be a string');
     }
     assertAutomaticReminder(reminder);
-    const requireScroll = payload.require_scroll_to_end;
-    if (requireScroll != null && typeof requireScroll !== 'boolean') {
-        throw new ValidationError('require_scroll_to_end must be a boolean or null');
-    }
+    assertOptIn(require_scroll_to_end, 'require_scroll_to_end');
+    assertOptIn(require_signature_image, 'require_signature_image');
     // The API reads `null`, `0` and `''` as no deadline; `''` is sent as `null`.
     const expiresAt = expires_at === '' ? null : expires_at;
     if (expiresAt !== undefined && expiresAt !== null) {
@@ -359,7 +362,8 @@ export function buildAssignmentPayload(
         entries,
         max_total_credits,
     });
-    if (requireScroll !== undefined) body['require_scroll_to_end'] = requireScroll;
+    if (require_scroll_to_end !== undefined) body['require_scroll_to_end'] = require_scroll_to_end;
+    if (require_signature_image !== undefined) body['require_signature_image'] = require_signature_image;
     if (reminder === null) body['reminder'] = null;
     if (expiresAt === null) body['expires_at'] = null;
     return body;
@@ -719,6 +723,7 @@ export class AssignmentResource extends BaseResource {
      *   "approvers": [{ "id": "reviewer_example", "verification_method": "Email" }],
      *   "allow_handoff": true,
      *   "require_scroll_to_end": true,
+     *   "require_signature_image": true,
      *   "message": "Please sign this document.",
      *   "expires_at": "2027-12-31T23:59:59Z",
      *   "copy_receiver_ids": [
@@ -754,9 +759,6 @@ export class AssignmentResource extends BaseResource {
      * above that many credits (`null`: no ceiling). Signers may
      * set `embedded: true` (Embed feature; `Email`, `Whatsapp` or `Bypass`
      * verification) to sign in your app through `embed.createSession()`.
-     * This route takes no `Idempotency-Key`: a document takes one assignment,
-     * so a retry after a lost response answers `400` and charges nothing —
-     * read the document to see whether the first request went through.
      * @param payload.signers[].sign_as - Capacity printed on the certificate; omitted/null means `Sign`.
      * To request two capacities, list the same exact ID twice with distinct explicit
      * codes and equal channels, step and embedded setting. The contact signs once.
@@ -764,6 +766,17 @@ export class AssignmentResource extends BaseResource {
      * and place at least one per capacity.
      * @param payload.require_scroll_to_end - Require the signer to scroll to the end.
      * False, null or omission leaves signing unrestricted.
+     * @param payload.require_signature_image - Refuse a signature with
+     * `400 SignatureMissing` until the signer has a stored signature image
+     * (`signerDocuments.uploadSignature()`); one from an earlier document counts.
+     * It matters for `virtual`, since `collect` always needs one. Certificate signers
+     * and approvers need none. False, null or omission leaves it off.
+     * @param options - `idempotencyKey`: sent as the `Idempotency-Key` header, new
+     * for each assignment you mean to create. A retry with the same key returns the
+     * assignment the first request created, as it stands now, and sends and charges
+     * nothing. The SDK then also replays a `429` whose wait fits its retry cap. A document
+     * takes one assignment, so a retry without the key, or with another, answers `400`.
+     * An OAuth token without `documents:read` has its key ignored.
      * @returns The created {@link IAssignment}: `signers` (rich, with `step` /
      * `notified` / `verification_method`), `items` (one row per signer × field),
      * a `summary` count block, and `signing_urls` for the active step. With
@@ -839,14 +852,15 @@ export class AssignmentResource extends BaseResource {
      * @throws {ValidationError} If `documentId` is missing, a `virtual`
      * request has no signer, a `collect` request places no field, a signer
      * reference is invalid, `DigitalCertificate` is combined with `collect`,
-     * or `reminder` is invalid. The certificate case has `errors.code ===
+     * or `reminder`, a signing requirement or the idempotency key is invalid. The certificate case has `errors.code ===
      * 'digital_certificate_requires_virtual_method'`.
      * @throws {ApiError} `400` for an invalid assignment or unmet verification
      * precondition; `403` (`PlanRestricted` for a method, Embed, or automatic
      * reminders the plan lacks, `FreePlanSignerLimit` for a free workspace above three signers,
      * `InsufficientScope`); `404` for a document outside the workspace;
      * `409` (`CreditCeilingExceeded`, with `total_credits` and
-     * `max_total_credits` in `responseData`); `429` (`FreePlanEmailLimit`)
+     * `max_total_credits` in `responseData`, or `IdempotencyKeyInUse` while the
+     * first request with that key runs: try again); `429` (`FreePlanEmailLimit`)
      * when the free plan's daily signer e-mail limit has no room for the
      * invitations: `Retry-After` gives the seconds until it has (often hours),
      * and nothing is created or charged; `503` when the free plan's limit
@@ -854,21 +868,26 @@ export class AssignmentResource extends BaseResource {
      *
      * @example
      * ```ts
+     * // Save the key before sending: only the same key returns this assignment after a lost response.
+     * const idempotencyKey = await saveKey('doc-1', crypto.randomUUID());
      * const assignment = await client.assignments.create('doc-1', {
      *   signers: ['100000000000000000000000a01'],
      *   message: 'Please sign this contract',
      *   reminder: 'weekly',
-     * });
-     * // → wire body: { method: 'virtual', signers: [{ id: '1000…' }], message: 'Please sign this contract' }
+     * }, { idempotencyKey });
+     * // → wire body: { method: 'virtual', signers: [{ id: '1000…' }], message: 'Please sign this contract', reminder: 'weekly' }
      * console.log(assignment.signing_urls?.length); // one entry per notified signer; url is null for embedded or WhatsApp-only signers
      * ```
      */
     async create(
         documentId: string,
         payload: ICreateAssignmentPayload,
+        options: { idempotencyKey?: string } = {},
     ): Promise<ICreateAssignmentResponse> {
         const docId = this.requireId(documentId, 'Document ID');
         const body = buildAssignmentPayload(payload);
+        assertRecord(options, 'assignment options');
+        const config = idempotencyConfig(options.idempotencyKey);
         this.logger.info('Creating assignment', {
             // `collect` may omit signers; the API takes them from the placed fields.
             signerCount: (body['signers'] as unknown[] | undefined)?.length ?? 0,
@@ -877,6 +896,7 @@ export class AssignmentResource extends BaseResource {
             this.http.post(
                 `/documents/${this.pathSegment(docId, 'Document ID')}/assignments`,
                 body,
+                config,
             ),
         );
     }
@@ -1134,10 +1154,7 @@ export class AssignmentResource extends BaseResource {
      * @example
      * ```ts
      * const cost = await client.assignments.estimateResendCost('doc-1', 'asg-1', 'signer-1');
-     * const affordable = 'total_credits' in cost
-     *   ? cost.has_sufficient_resources
-     *   : cost.has_sufficient_credits;
-     * if (affordable) {
+     * if (cost.has_sufficient_credits) {
      *   await client.assignments.resendNotification('doc-1', 'asg-1', 'signer-1');
      * }
      * ```

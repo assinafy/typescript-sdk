@@ -2,7 +2,7 @@
 
 This ledger maps the official
 [`GET /v1/docs/openapi.json`](https://api.assinafy.com.br/v1/docs/openapi.json)
-contract to the public SDK API: 134 paths, 175 HTTP operations, and 72 component
+contract to the public SDK API: 134 paths, 175 HTTP operations, and 73 component
 schemas.
 
 All paths below include the `/v1` prefix shown by the OpenAPI document, except
@@ -49,7 +49,7 @@ Status meanings:
 | Method | Path | SDK method | Status |
 | --- | --- | --- | --- |
 | `GET` | `/v1/assignments` | `client.assignments.list(params?, accountId?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fassignments) |
-| `POST` | `/v1/documents/{documentId}/assignments` | `client.assignments.create(documentId, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments) |
+| `POST` | `/v1/documents/{documentId}/assignments` | `client.assignments.create(documentId, payload, options?)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments) |
 | `POST` | `/v1/documents/{documentId}/assignments/estimate-cost` | `client.assignments.estimateCost(documentId, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fassignments%2Festimate-cost) |
 | `GET` | `/v1/documents/{documentId}/signers/{signerId}/replacement` | `client.assignments.previewReplacement(documentId, signerId)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=get&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fsigners%2F%7BsignerId%7D%2Freplacement) |
 | `POST` | `/v1/documents/{documentId}/signers/{signerId}/replacement` | `client.assignments.replaceSigner(documentId, signerId, payload)` | [Covered](https://api.assinafy.com.br/v1/docs/markdown?method=post&path=%2Fv1%2Fdocuments%2F%7BdocumentId%7D%2Fsigners%2F%7BsignerId%7D%2Freplacement) |
@@ -214,7 +214,7 @@ ordinary OAuth applications use the two SDK methods listed below.
 All access-code methods in this section use the auth-free transport and reject
 a missing or blank code; they authenticate with the `signer-access-code` query
 parameter required by the OpenAPI security scheme. The signer document list and
-search also accept workspace credentials; only the explicit `listAsWorkspace` /
+search also accept an API key or user token; only the explicit `listAsWorkspace` /
 `searchAsWorkspace` methods send them, and never with an access code. The signer
 artifact download and the certified-copy link download do not follow redirects,
 so an expired link surfaces as an error instead of an HTML page. Field

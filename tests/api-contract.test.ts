@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = 'd048825b546fd777df84a962a0c12c28e5957b88200d0f91c7a8b5e7f1a1c49a';
+const EXPECTED_CONTRACT_FINGERPRINT = '1ea1bf8b1d3c4a64e0dbb633bef7f96e8b0c78cb8031352afee3436cbf9c1ddc';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -394,6 +394,7 @@ function validateProductionStructure(spec: OpenApiDocument): number {
                 'DocumentProcessingFailed',
                 'TemplateProcessingFailed',
                 'SignerWhatsappFailed',
+                'SignerEmailFailed',
                 'ContractRenewalNotice',
                 'ContractExpiring',
                 'ContractExpired',
@@ -712,7 +713,7 @@ function validateTeamsAndIdentity(
     requireValue(
         sameMembers(at(requestSchema(spec, '/v1/signers/language', 'put'), 'properties', 'language', 'enum'), ['pt-BR', 'en'])
             && Array.isArray(at(spec, 'paths', '/v1/signers/language', 'put', 'security', 0, 'signerAccessCode'))
-            && sameMembers(at(schemaOf(spec, 'Signer'), 'properties', 'language', 'enum'), ['pt-BR', 'en']),
+            && sameMembers(at(schemaOf(spec, 'Signer'), 'properties', 'language', 'enum'), ['pt-BR', 'en', null]),
         'signer language selection changed',
     );
     requireValue(
@@ -737,7 +738,7 @@ function validateSigningSurfaces(
     const envelopes = '/v1/accounts/{accountId}/envelopes';
     requireValue(
         sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties')),
-            ['name', 'message', 'reminder', 'max_total_credits', 'signers', 'documents', 'allow_handoff'])
+            ['name', 'message', 'reminder', 'max_total_credits', 'signers', 'documents', 'allow_handoff', 'require_signature_image'])
             && at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'allow_handoff', 'type') === 'boolean'
             && sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'signers', 'items', 'properties')),
                 ['id', 'verification_method', 'notification_methods', 'embedded', 'sign_as'])
@@ -836,7 +837,7 @@ function validateSigningSurfaces(
         sameMembers(keysOf(at(schemaOf(spec, 'NotificationPolicyEvents'), 'properties')), [
             'DocumentCompleted', 'SignerDeclined', 'DocumentCancelled', 'DocumentAboutToExpire',
             'DocumentExpired', 'DocumentExpirationReset', 'DocumentProcessingFailed',
-            'TemplateProcessingFailed', 'SignerWhatsappFailed', 'ContractRenewalNotice',
+            'TemplateProcessingFailed', 'SignerWhatsappFailed', 'SignerEmailFailed', 'ContractRenewalNotice',
             'ContractExpiring', 'ContractExpired', 'ContractRenewed', 'SignerViewed',
             'SignerSigned', 'SignerIdentityReviewRequired',
         ])
@@ -918,6 +919,25 @@ function validateSchedulingStructure(spec: OpenApiDocument): number {
     for (const path of [assignment, '/v1/documents/{documentId}/scheduled-sends']) {
         check(sameMembers(at(body(path), 'properties', 'require_scroll_to_end', 'type'), ['boolean', 'null']),
             `${path} must accept a scroll requirement`);
+    }
+    for (const request of [
+        body(assignment), body('/v1/documents/{documentId}/scheduled-sends'),
+        body(`${template}/documents`), schemaOf(spec, 'EnvelopeCreateRequest'),
+    ]) {
+        check(sameMembers(at(request, 'properties', 'require_signature_image', 'type'), ['boolean', 'null']),
+            'every send must accept the signature image requirement');
+    }
+    for (const path of [assignment, `${template}/documents`, '/v1/accounts/{accountId}/envelopes']) {
+        check(at(parameter(spec, path, 'post', 'Idempotency-Key'), 'in') === 'header'
+            && at(spec, 'paths', path, 'post', 'responses', '409', 'content', 'application/json', 'schema',
+                'allOf', 1, '$ref') === '#/components/schemas/SendConflict',
+        `${path} must deduplicate the Idempotency-Key`);
+    }
+    for (const suffix of ['', '/search']) {
+        for (const name of ['status', 'method', 'tags', 'sort', 'envelope_id']) {
+            check(at(parameter(spec, `/v1/signers/{signerId}/documents${suffix}`, 'get', name), 'in') === 'query',
+                `signer documents${suffix} must accept ${name}`);
+        }
     }
     const scroll = at(spec, 'components', 'parameters', 'ScrolledToEnd');
     check(at(scroll, 'name') === 'scrolled_to_end' && at(scroll, 'in') === 'query'

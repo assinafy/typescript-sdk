@@ -137,6 +137,8 @@ For a signer acting in two capacities, include the same contact ID and two disti
 `sign_as` values in both the estimate and the assignment. To require scrolling, set
 `require_scroll_to_end: true` on creation. A custom signing page must read that
 setting and wait for the signer to reach the end before confirming it.
+Set `require_signature_image: true` to require a drawn or uploaded signature, and pass
+`{ idempotencyKey }` to `assignments.create()` to retry safely after a lost response.
 See [assignment examples](docs/README.en.md#assignments).
 
 ## API resources

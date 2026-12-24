@@ -65,6 +65,7 @@ const payload: ICreateEnvelopePayload = {
     name: 'Admission kit',
     message: 'Please sign',
     reminder: 'weekly',
+    require_signature_image: true,
     max_total_credits: 2,
     signers: [
         { id: 'signer-1', sign_as: 'Party', verification_method: 'Bypass', notification_methods: ['Bypass'], embedded: true },
@@ -124,6 +125,7 @@ describe('EnvelopeResource', () => {
                 name: 'Admission kit',
                 message: 'Please sign',
                 reminder: 'weekly',
+                require_signature_image: true,
                 max_total_credits: 2,
                 signers: [
                     { id: 'signer-1', sign_as: 'Party', verification_method: 'Bypass', notification_methods: ['Bypass'], embedded: true },
@@ -205,6 +207,7 @@ describe('EnvelopeResource', () => {
         await expect(resource.create(null as never)).rejects.toBeInstanceOf(ValidationError);
         await expect(resource.create(base(), null as never)).rejects.toBeInstanceOf(ValidationError);
         await expect(resource.create(base(), { idempotencyKey: ' ' })).rejects.toBeInstanceOf(ValidationError);
+        await expect(resource.create({ ...base(), require_signature_image: 'yes' as never })).rejects.toBeInstanceOf(ValidationError);
         await expect(new EnvelopeResource(mockHttp().http).create(base())).rejects.toBeInstanceOf(ValidationError);
         expect(calls).toHaveLength(0);
     });

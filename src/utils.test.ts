@@ -70,6 +70,10 @@ describe('assertExpirationDate', () => {
             '2027-12-31T23:59:59',
             '2027-12-31T23:59:59Z',
             '2027-12-31T20:59:00-03:00',
+            '2027-12-31T20:59:00.5-0300',
+            '2027-12-31T23:59',
+            '2027-12-31T23:59Z',
+            '2027-12-31T24:00:00Z',
         ]) {
             expect(() => assertExpirationDate(value, 'expires_at')).not.toThrow();
         }
@@ -77,7 +81,10 @@ describe('assertExpirationDate', () => {
             'not-a-date',
             '2027-02-29',
             '2027-13-01T00:00:00',
-            '2027-01-01T24:00:00',
+            '2027-01-01T24:00:01',
+            '2027-01-01T24:30:00',
+            '2027-01-01T10',
+            '2027-01-01T10:00+99:00',
             null,
         ]) {
             expect(() => assertExpirationDate(value, 'expires_at')).toThrow(ValidationError);
@@ -464,11 +471,11 @@ describe('shared request guards', () => {
         }
     });
 
-    test('assertTimestamp accepts ISO dates and whole Unix seconds only', () => {
-        for (const value of [0, 1_800_000_000, '2027-01-15', '2027-01-15T12:00:00', '2027-01-15T12:00:00-03:00']) {
+    test('assertTimestamp accepts ISO dates and Unix seconds only', () => {
+        for (const value of [0, 1_800_000_000, 1_800_000_000.5, '1800000000.5', '2027-01-15', '2027-01-15T12:00:00', '2027-01-15T12:00:00-03:00']) {
             expect(() => assertTimestamp(value, 'send_at')).not.toThrow();
         }
-        for (const value of [-1, 1.5, NaN, Infinity, '', 'tomorrow', '2027-02-29', null, undefined, {}, []]) {
+        for (const value of [-1, -0.5, NaN, Infinity, '', 'tomorrow', '2027-02-29', null, undefined, {}, []]) {
             expect(() => assertTimestamp(value, 'send_at')).toThrow(ValidationError);
         }
     });

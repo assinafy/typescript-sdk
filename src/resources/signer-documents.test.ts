@@ -871,6 +871,44 @@ describe('SignerDocumentsResource signing page and envelope reads', () => {
         ]);
     });
 
+    test('forwards every documented filter and never lets params replace the access code', async () => {
+        const { resource, calls } = recorder([]);
+        const filters = {
+            status: 'pending_signature,certificated', method: 'virtual' as const, tags: 'tag-1,tag-2',
+            sort: '-name' as const, page: 2, per_page: 50,
+        };
+        const sent = {
+            status: 'pending_signature,certificated', method: 'virtual', tags: 'tag-1,tag-2',
+            sort: '-name', page: 2, 'per-page': 50,
+        };
+        const params = { ...filters, search: 'kit', 'signer-access-code': 'other', ' signer-access-code ': 'other' };
+        await resource.list('signer-1', 'code', params);
+        await resource.search('signer-1', 'code', undefined, params);
+        await resource.search('signer-1', 'code', 'agreement', params);
+        await resource.listAsWorkspace('signer-1', params);
+        await resource.searchAsWorkspace('signer-1', 'agreement', params);
+        expect(calls.map((call) => call.config)).toEqual([
+            { params: { ...sent, search: 'kit', ...code } },
+            { params: { ...sent, search: 'kit', ...code } },
+            { params: { ...sent, search: 'agreement', ...code } },
+            { params: { ...sent, search: 'kit' } },
+            { params: { ...sent, search: 'agreement' } },
+        ]);
+    });
+
+    test('search reads filters from getters and accepts an interface without an index signature', async () => {
+        interface Filters { envelope_id: string }
+        class EnvelopeFilter implements Filters { get envelope_id() { return 'env-1'; } }
+        const { resource, calls } = recorder([]);
+        const filter: Filters = new EnvelopeFilter();
+        await resource.search('signer-1', 'code', 'kit', filter);
+        await resource.searchAsWorkspace('signer-1', 'kit', filter);
+        expect(calls.map((call) => call.config)).toEqual([
+            { params: { envelope_id: 'env-1', search: 'kit', ...code } },
+            { params: { envelope_id: 'env-1', search: 'kit' } },
+        ]);
+    });
+
     test('brands the page, resends the certified copy, and downloads it without following redirects', async () => {
         const { resource, calls } = recorder({ available: true, notification_method: 'Email', resends_left: null, sent_to: 'j***@example.com' });
         await resource.getTheme('code');

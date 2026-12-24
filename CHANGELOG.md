@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-24
+
+### Added
+
+- Require a drawn or uploaded signature image with `require_signature_image` on
+  assignments, envelopes, scheduled sends and documents created from templates.
+- Pass `{ idempotencyKey }` to `assignments.create()` so a repeated request returns
+  the first assignment instead of sending and charging again.
+- Filter a signer's documents by status and method, sort them and page through
+  `signerDocuments.search()`. Workspace requests can also filter by `tags`, and
+  `documents.search()` accepts `method` and `tags`.
+- Choose who hears about undeliverable signer e-mails with `SignerEmailFailed`
+  in notification preferences and workspace policies.
+
+### Changed
+
+- Require axios 1.23.0 or later, which stops leaving timeout listeners on pooled
+  keep-alive sockets.
+
+### Fixed
+
+- Accept deadlines and send times without seconds, with offsets such as `-0300`,
+  at `24:00`, and with fractional Unix seconds.
+- Return from `documents.waitUntilReady()` while a document is being certificated.
+- Read OAuth callbacks from a request path such as `/oauth/callback?code=...`, and
+  keep tokens out of the error raised for an incomplete token response.
+- Verify webhooks when the configured secret has surrounding whitespace.
+- Refuse a contract update that carries only `updated_at` before sending it.
+
 ## [4.6.0] - 2026-12-22
 
 ### Added
@@ -1301,7 +1330,8 @@ signer fields with `cpf` and `whatsapp_phone_number`.
 - High-level `uploadAndRequestSignatures` helper on `AssinafyClient`.
 - `PaginatedResult<T>` with parsed `X-Pagination-*` header meta.
 
-[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.6.0...HEAD
+[Unreleased]: https://github.com/assinafy/typescript-sdk/compare/v4.7.0...HEAD
+[4.7.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.7.0
 [4.6.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.6.0
 [4.5.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.5.0
 [4.4.0]: https://github.com/assinafy/typescript-sdk/releases/tag/v4.4.0

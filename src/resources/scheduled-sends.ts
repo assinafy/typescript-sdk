@@ -38,6 +38,7 @@ export class ScheduledSendResource extends BaseResource {
      * @param payload.approvers - Distinct contacts who must approve before signing begins.
      * @param payload.allow_handoff - Allow one transfer by each eligible verified signer.
      * @param payload.require_scroll_to_end - Require scrolling before signing. Omit or send null to disable.
+     * @param payload.require_signature_image - Require a stored signature image before signing, as in `assignments.create()`.
      * @param payload.entries - Required field placements for `collect`.
      * @param payload.message - Invitation text.
      * @param payload.copy_receivers - Signer IDs receiving copies, sent as `copy_receiver_ids`.
@@ -96,6 +97,7 @@ export class ScheduledSendResource extends BaseResource {
      * @param payload.allow_handoff - Allow one transfer of a signer's pending envelope documents.
      * @param payload.reminder - Automatic e-mail reminders with the same rules
      * as `envelopes.create()`; their interval starts when the envelope is sent.
+     * @param payload.require_signature_image - Require a stored signature image before signing, as in `envelopes.create()`.
      * @param payload.signers - 1–20 contacts with channel options and one optional `sign_as` each. No signing steps.
      * @param payload.documents - 1–20 unassigned documents, signer IDs and optional placements/copy receivers.
      * Each document's expires_at must be at least two hours after send_at.

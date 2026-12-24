@@ -62,8 +62,9 @@ export class ApiError extends AssinafyError {
      *
      * - `400`: `SignerDataUnconfirmed`, `TermsNotAccepted`,
      *   `EmailVerificationRequired`, `WhatsappVerificationRequired`,
-     *   `IdentityVerificationRequired`, `DigitalCertificateRequired` (the signer
-     *   still has a step to complete), `SignatureImageInvalid`,
+     *   `IdentityVerificationRequired`, `DigitalCertificateRequired`,
+     *   `SignatureMissing`, `ScrollToEndRequired` (the signer still has a step
+     *   to complete), `SignatureImageInvalid`,
      *   `SignatureImageBlank`, `InvalidEmail`.
      * - `403`: `PlanRestricted` (offer the upgrade, don't retry),
      *   `FreePlanSignerLimit` (a free workspace above three signers),

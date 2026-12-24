@@ -316,10 +316,15 @@ fora porque registra que o signatário visualizou o assignment. Escritas não s�
 padrão, e `PUT` e `PATCH` nunca são. Um `Idempotency-Key` não vazio inscreve um `POST` na repetição do SDK.
 Quando o servidor pede uma espera maior que o teto de repetição (30 s) — o limite diário de e-mails
 a signatários do plano gratuito responde `429 FreePlanEmailLimit` com uma espera de horas —, o
-`ApiError` é lançado na hora. A criação de
-envelope e a criação de documento por template deduplicam a chave no servidor, então
+`ApiError` é lançado na hora. A criação de assignment, de envelope e de documento por
+template deduplica a chave no servidor, então `assignments.create(…, { idempotencyKey })`,
 `envelopes.create(…, { idempotencyKey })` e `documents.createFromTemplate(…, { idempotencyKey })`
 podem ser repetidas com segurança; as demais rotas ignoram o header. Nenhum outro status é retentado.
+
+Guarde a chave antes de enviar e reutilize-a se a resposta se perder. A API devolve o
+resultado da primeira requisição, qualquer que seja o novo corpo, sem enviar nem cobrar de
+novo. `409 IdempotencyKeyInUse` indica que ela ainda está em andamento: aguarde e tente
+outra vez. Em assignments, um token OAuth precisa de `documents:read` para a chave valer.
 
 ### Fábricas
 
@@ -1112,6 +1117,25 @@ no certificado. Em `signMultiple(ids, accessCode, { scrolledToEnd })`, vale para
 os documentos da lista. Sem a declaração exigida, a API retorna `400 ScrollToEndRequired`.
 Um código encerrado omite a opção e não permite assinar.
 
+Defina `require_signature_image: true` para que cada signatário desenhe ou envie a
+assinatura antes de assinar. A opção vale para assignments imediatos e agendados, envelopes
+e documentos de template. Sem ela, documentos virtuais aceitam a assinatura sem imagem.
+Signatários com certificado digital e aprovadores não precisam de imagem.
+
+```ts
+const assignment = await client.assignments.create(documentId, {
+  signers: [{ id: signerId }],
+  require_signature_image: true,
+}, { idempotencyKey: chaveGuardada }); // a mesma chave se a resposta se perder
+
+// Na sua tela de assinatura, após a verificação e a confirmação dos dados
+await client.signerDocuments.uploadSignature(accessCode, bytesDoPng);
+await client.signerDocuments.signMultiple([documentId], accessCode);
+```
+
+Sem imagem guardada, `sign()` e `signMultiple()` respondem `400 SignatureMissing` e nada é
+assinado. Vale a imagem que o signatário guardou em um documento anterior.
+
 ```ts
 // Lista todos os assignments do workspace.
 // → { data: IAssignment[], meta?: { current_page, per_page, total, last_page } }
@@ -1743,11 +1767,12 @@ await client.users.updateNotificationPreferences({
   SignerDeclined: false,
   DocumentExpired: false,
   ContractExpiring: true,
+  SignerEmailFailed: true,
   PlanLimitNear: true,
   PlanLimitReached: true,
 });
 // A atualização é um merge: chaves omitidas mantêm o valor atual. Os dois
-// métodos devolvem o mapa completo de quinze preferências.
+// métodos devolvem o mapa completo de dezesseis preferências.
 
 // Notificações push nos celulares do usuário, separadas do e-mail (não para apps OAuth).
 const push = await client.users.getPushPreferences(); // todas as chaves, padrão true

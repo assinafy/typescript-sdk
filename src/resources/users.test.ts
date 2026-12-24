@@ -125,6 +125,7 @@ describe('UserResource', () => {
             DocumentProcessingFailed: true,
             TemplateProcessingFailed: true,
             SignerWhatsappFailed: true,
+            SignerEmailFailed: true,
             ContractRenewalNotice: true,
             ContractExpiring: true,
             ContractExpired: true,

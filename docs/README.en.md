@@ -330,11 +330,16 @@ that the signer viewed the assignment. Writes are not replayed by default, and
 `PUT` and `PATCH` never are. A non-empty `Idempotency-Key` opts a `POST` into SDK replay. When
 the server asks to wait longer than the retry cap (30 s) — the free plan's daily
 signer e-mail limit answers `429 FreePlanEmailLimit` with a wait of hours — the
-`ApiError` is thrown at once instead. Envelope creation
-and template document creation deduplicate it server-side, so
-`envelopes.create(…, { idempotencyKey })` and `documents.createFromTemplate(…,
-{ idempotencyKey })` are safe to retry; other routes ignore the header. No
-other HTTP status is retried.
+`ApiError` is thrown at once instead. Assignment, envelope and template
+document creation deduplicate it server-side, so
+`assignments.create(…, { idempotencyKey })`, `envelopes.create(…, { idempotencyKey })`
+and `documents.createFromTemplate(…, { idempotencyKey })` are safe to retry; other
+routes ignore the header. No other HTTP status is retried.
+
+Store the key before sending and reuse it after a lost response. The API then returns
+the first request's result, whatever the new body says, and sends and charges nothing
+again. `409 IdempotencyKeyInUse` means that request is still running, so wait and try
+again. An OAuth token needs `documents:read` for the key to count on assignments.
 
 ### Factories
 
@@ -1158,6 +1163,25 @@ recorded on the certificate. For `signMultiple(ids, accessCode, { scrolledToEnd 
 it covers every listed document. A missing required declaration returns
 `400 ScrollToEndRequired`. A closed code omits the setting and cannot sign.
 
+Set `require_signature_image: true` to make every signer draw or upload a signature
+before signing. It works on immediate and scheduled assignments, envelopes and
+template documents. Virtual documents otherwise accept a signature without an image.
+Certificate signers and approvers need none.
+
+```ts
+const assignment = await client.assignments.create(documentId, {
+  signers: [{ id: signerId }],
+  require_signature_image: true,
+}, { idempotencyKey: storedKey }); // the same key after a lost response
+
+// On your signing page, after verification and data confirmation
+await client.signerDocuments.uploadSignature(accessCode, pngBytes);
+await client.signerDocuments.signMultiple([documentId], accessCode);
+```
+
+Without a stored image, `sign()` and `signMultiple()` answer `400 SignatureMissing`
+and sign nothing. An image the signer stored for an earlier document counts.
+
 ```ts
 // List every assignment in the workspace.
 // → { data: IAssignment[], meta?: { current_page, per_page, total, last_page } }
@@ -1784,11 +1808,12 @@ await client.users.updateNotificationPreferences({
   SignerDeclined: false,
   DocumentExpired: false,
   ContractExpiring: true,
+  SignerEmailFailed: true,
   PlanLimitNear: true,
   PlanLimitReached: true,
 });
 // Updates merge: omitted keys keep their current value. Both methods return
-// the complete fifteen-key notification preference map.
+// the complete sixteen-key notification preference map.
 
 // Push notifications on the user's phones, separate from e-mail (not for OAuth apps).
 const push = await client.users.getPushPreferences(); // every key, default true

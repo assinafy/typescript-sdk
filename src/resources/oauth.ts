@@ -142,7 +142,8 @@ export class OAuthResource extends BaseResource {
      *   "scopes_supported": [
      *     "documents:read", "documents:write",
      *     "templates:read", "templates:write",
-     *     "account:read", "webhooks:write", "openid", "profile", "email"
+     *     "account:read", "webhooks:write", "teams:read", "teams:write",
+     *     "openid", "profile", "email"
      *   ],
      *   "bearer_methods_supported": ["header"]
      * }
@@ -184,8 +185,9 @@ export class OAuthResource extends BaseResource {
      *   "userinfo_endpoint": "https://api.assinafy.com.br/v1/oauth/userinfo",
      *   "jwks_uri": "https://auth.assinafy.com.br/.well-known/jwks.json",
      *   "scopes_supported": ["documents:read", "documents:write", "templates:read",
-     *                        "templates:write", "account:read", "webhooks:write", "openid",
-     *                        "profile", "email", "offline_access"],
+     *                        "templates:write", "account:read", "webhooks:write",
+     *                        "teams:read", "teams:write", "openid", "profile", "email",
+     *                        "offline_access"],
      *   "response_types_supported": ["code"],
      *   "grant_types_supported": ["authorization_code", "refresh_token",
      *                             "urn:ietf:params:oauth:grant-type:token-exchange"],
@@ -770,7 +772,8 @@ export class OAuthResource extends BaseResource {
         }
         if (typeof tokens?.access_token !== 'string' || tokens.access_token.length === 0) {
             throw new ValidationError(`${label}: the token endpoint returned no access_token`, {
-                response: tokens as unknown as Record<string, unknown>,
+                // Names only: the body may still carry a refresh or ID token.
+                fields: Object.keys(tokens ?? {}),
             });
         }
         return tokens;
@@ -925,10 +928,12 @@ function toSearchParams(
     if (params instanceof URLSearchParams) return params;
     if (params instanceof URL) return params.searchParams;
     if (typeof params === 'string') {
-        // A full callback URL, or the bare `code=…&state=…` query behind it.
-        return params.includes('://')
-            ? new URL(params).searchParams
-            : new URLSearchParams(params.replace(/^\?/u, ''));
+        // A full URL, a path such as Express's `originalUrl`, or the bare query.
+        // Only the first two are cut at `?`: a bare query may hold one in a value.
+        if (!/^(?:\/|[a-z][a-z\d+.-]*:)/iu.test(params)) return new URLSearchParams(params);
+        const [target = ''] = params.split('#', 1);
+        const start = target.indexOf('?');
+        return new URLSearchParams(start < 0 ? '' : target.slice(start));
     }
     assertRecord(params, 'callback parameters');
     const search = new URLSearchParams();

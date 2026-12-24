@@ -390,10 +390,12 @@ describe('DocumentResource.rename', () => {
 });
 
 describe('DocumentResource.waitUntilReady error handling', () => {
-    test('returns a processed document waiting for identity review without waiting for certification', async () => {
-        const http = { get: async () => envelope({ id: 'doc-1', status: 'pending_identity_review' }) } as unknown as AxiosInstance;
-        const result = await new DocumentResource(http).waitUntilReady('doc-1', { maxWaitMs: 500, pollIntervalMs: 1 });
-        expect(result.status).toBe('pending_identity_review');
+    test('returns a processed document without waiting for its certification', async () => {
+        for (const status of ['pending_identity_review', 'certificating']) {
+            const http = { get: async () => envelope({ id: 'doc-1', status }) } as unknown as AxiosInstance;
+            const result = await new DocumentResource(http).waitUntilReady('doc-1', { maxWaitMs: 500, pollIntervalMs: 1 });
+            expect(result.status).toBe(status);
+        }
     });
     const envelope = (data: unknown) => ({ status: 200, data: { status: 200, data }, headers: {} });
 
@@ -1329,7 +1331,7 @@ describe('DocumentResource envelope expansion, signed renders and template safeg
         await new DocumentResource(http, 'acc').createFromTemplate(
             'tmpl-1',
             [{ role_id: 'role-1', id: 'signer-1', verification_method: 'Email', embedded: true }],
-            { max_total_credits: 1.5, idempotencyKey: 'key-1' },
+            { max_total_credits: 1.5, require_signature_image: true, idempotencyKey: 'key-1' },
         );
         expect(calls).toEqual([{
             method: 'POST',
@@ -1337,6 +1339,7 @@ describe('DocumentResource envelope expansion, signed renders and template safeg
             body: {
                 signers: [{ role_id: 'role-1', id: 'signer-1', verification_method: 'Email', embedded: true }],
                 max_total_credits: 1.5,
+                require_signature_image: true,
             },
             config: { headers: { 'Idempotency-Key': 'key-1' } },
         }]);
@@ -1354,6 +1357,7 @@ describe('DocumentResource envelope expansion, signed renders and template safeg
             () => resource.downloadPage('doc-1', 'page-1', null as never),
             () => resource.createFromTemplate('tmpl-1', signer, { max_total_credits: -1 }),
             () => resource.createFromTemplate('tmpl-1', signer, { idempotencyKey: '' }),
+            () => resource.createFromTemplate('tmpl-1', signer, { require_signature_image: 'yes' as never }),
             () => resource.createFromTemplate('tmpl-1', [{ role_id: 'role-1', id: 's', embedded: 'yes' as never }]),
             () => resource.createFromTemplate('tmpl-1', [
                 { role_id: 'role-1', id: 's', verification_method: 'DigitalCertificate', embedded: true },

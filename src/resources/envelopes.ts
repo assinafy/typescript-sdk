@@ -20,6 +20,7 @@ import {
     assertCreditCeiling,
     assertDocumentArtifactName,
     assertNonEmptyString,
+    assertOptIn,
     assertRecord,
     assertTimestamp,
     cleanListParams,
@@ -166,6 +167,10 @@ export class EnvelopeResource extends BaseResource {
      * e-mail signer receives one reminder for all their unsigned documents,
      * and a document added later inherits this setting. Stopping reminders
      * through any document stops them for the whole envelope.
+     * @param payload.require_signature_image - Refuse every signature of the envelope with
+     * `400 SignatureMissing` until its signer has a stored signature image; a
+     * document added later inherits it. Certificate signers need none. False,
+     * null or omission leaves it off.
      * @param payload.max_total_credits - Refuse with `409 CreditCeilingExceeded`
      * above this many credits.
      * @param payload.signers - 1–20 `{ id, verification_method?, notification_methods?, embedded?, sign_as? }`.
@@ -340,7 +345,7 @@ export class EnvelopeResource extends BaseResource {
      * @returns What happened to each document:
      * ```jsonc
      * [
-     *   { "id": "1000000000000000000000000010", "status": "cancelled", "cancelled": true },
+     *   { "id": "1000000000000000000000000010", "status": "rejected_by_user", "cancelled": true },
      *   { "id": "1000000000000000000000000012", "status": "certificated", "cancelled": false }
      * ]
      * ```
@@ -610,11 +615,12 @@ export function buildEnvelopePayload(payload: ICreateEnvelopePayload): Record<st
         throw new ValidationError('Envelopes do not support approvers');
     }
     const allowHandoff = handoffPermission(payload.allow_handoff);
-    const { name, message, reminder, max_total_credits } = payload;
+    const { name, message, reminder, max_total_credits, require_signature_image } = payload;
     assertNonEmptyString(name, 'name');
     assertMessage(message);
     assertAutomaticReminder(reminder);
     assertCreditCeiling(max_total_credits);
+    assertOptIn(require_signature_image, 'require_signature_image');
     const signers = records(payload.signers, 'signers').map((signer, index) => {
         const label = `signers[${index}]`;
         const id = signer['id'];
@@ -629,6 +635,7 @@ export function buildEnvelopePayload(payload: ICreateEnvelopePayload): Record<st
     if (allowHandoff !== undefined) body['allow_handoff'] = allowHandoff;
     if (message !== undefined) body['message'] = message;
     if (reminder !== undefined) body['reminder'] = reminder;
+    if (require_signature_image !== undefined) body['require_signature_image'] = require_signature_image;
     if (max_total_credits !== undefined) body['max_total_credits'] = max_total_credits;
     return body;
 }
@@ -647,9 +654,7 @@ function buildEnvelopeDocument(document: unknown, label: string): Record<string,
         throw new ValidationError(`${label}.entries is required for collect documents`);
     }
     if (input.expires_at != null && input.expires_at !== '') {
-        // Envelope deadlines also accept fractional seconds, truncated by the API.
-        const seconds = typeof input.expires_at === 'number' ? Math.floor(input.expires_at) : input.expires_at;
-        assertTimestamp(seconds, `${label}.expires_at`);
+        assertTimestamp(input.expires_at, `${label}.expires_at`);
     }
 
     const projected: Record<string, unknown> = {

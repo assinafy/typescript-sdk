@@ -333,13 +333,13 @@ export function assertExpirationDate(value: unknown, label: string): asserts val
     if (typeof value !== 'string') {
         throw new ValidationError(`${label} must be an ISO-8601 date or date-time`);
     }
-    const normalized = /^\d{4}-\d{2}-\d{2}$/u.test(value)
-        ? `${value}T00:00:00Z`
-        : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/u.test(value)
-            ? `${value}Z`
-            : value;
+    // The API also reads a bare date, minute precision, no offset (UTC), `-0300`
+    // and `24:00`, the end of the day.
+    const parts = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?(?:(Z)|([+-]\d{2}):?(\d{2}))?)?$/u.exec(value);
     try {
-        assertDateTime(normalized, label);
+        const [, date, time = '00:00', seconds = ':00', , hours, minutes] = parts ?? [];
+        const endOfDay = time === '24:00' && /^:00(?:\.0+)?$/u.test(seconds);
+        assertDateTime(`${date}T${endOfDay ? '00:00' : time}${seconds}${hours ? `${hours}:${minutes}` : 'Z'}`, label);
     } catch {
         throw new ValidationError(`${label} must be an ISO-8601 date or date-time`);
     }
@@ -350,9 +350,10 @@ export function assertExpirationDate(value: unknown, label: string): asserts val
  * (`send_at`, scheduled and envelope-document `expires_at`).
  */
 export function assertTimestamp(value: unknown, label: string): void {
-    if (typeof value === 'string' && /^\d+$/u.test(value)) value = Number(value);
+    if (typeof value === 'string' && /^\d+(?:\.\d+)?$/u.test(value)) value = Number(value);
     if (typeof value === 'number') {
-        if (!Number.isSafeInteger(value) || value < 0) {
+        // The API truncates fractional seconds.
+        if (!Number.isSafeInteger(Math.floor(value)) || value < 0) {
             throw new ValidationError(`${label} must be a non-negative Unix time in seconds`);
         }
     } else {
@@ -381,10 +382,17 @@ export function assertCreditCeiling(value: unknown): void {
     }
 }
 
+/** Validate a signing requirement that is on only when `true`; `null` or omission leaves it off. */
+export function assertOptIn(value: unknown, label: string): void {
+    if (value !== undefined && value !== null && typeof value !== 'boolean') {
+        throw new ValidationError(`${label} must be a boolean or null`);
+    }
+}
+
 /**
  * Request config carrying an optional `Idempotency-Key`. Only routes that
- * deduplicate the key server-side (envelope and template-document creation)
- * accept it; with it, the SDK's 429 replay is safe for those POSTs.
+ * deduplicate the key server-side (assignment, envelope and template-document
+ * creation) accept it; with it, the SDK's 429 replay is safe for those POSTs.
  */
 export function idempotencyConfig(key: unknown): { headers?: Record<string, string> } {
     if (key === undefined) return {};
@@ -396,8 +404,7 @@ export function idempotencyConfig(key: unknown): { headers?: Record<string, stri
 
 /**
  * Require a non-empty `{ code: boolean }` map, as the preference and policy
- * endpoints merge. With `known`, also reject codes outside it; without it the
- * API's own `400` judges codes, for maps the API says may grow.
+ * endpoints merge. The API's own `400` judges the codes, since the maps may grow.
  */
 export function assertBooleanMap(value: unknown, label: string): void {
     assertRecord(value, label);

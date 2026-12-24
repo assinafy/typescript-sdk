@@ -61,7 +61,7 @@ describe('ScheduledSendResource', () => {
         for (const expires_at of [undefined, null, 1_800_000_000, '2027-01-15T12:00:00']) {
             const payload = {
                 signer_ids: ['signer-1'], copy_receivers: ['copy-1'], send_at: 1_799_000_000,
-                reminder: 'weekly' as const, require_scroll_to_end: true,
+                reminder: 'weekly' as const, require_scroll_to_end: true, require_signature_image: true,
                 approvers: [{ id: 'r' }], allow_handoff: true,
                 ...(expires_at === undefined ? {} : { expires_at }),
             };
@@ -70,7 +70,7 @@ describe('ScheduledSendResource', () => {
             expect(calls.at(-1)).toEqual({
                 method: 'POST', url: '/documents/doc%2F1/scheduled-sends', config: undefined,
                 body: { method: 'virtual', signers: [{ id: 'signer-1' }], copy_receiver_ids: ['copy-1'],
-                    reminder: 'weekly', require_scroll_to_end: true, send_at: payload.send_at,
+                    reminder: 'weekly', require_scroll_to_end: true, require_signature_image: true, send_at: payload.send_at,
                     approvers: [{ id: 'r' }], allow_handoff: true,
                     ...(expires_at === undefined ? {} : { expires_at }) },
             });
@@ -82,7 +82,7 @@ describe('ScheduledSendResource', () => {
         const resource = new ScheduledSendResource(http, 'default');
         const payload = {
             name: 'Agreement', signers: [{ id: 'signer-1', sign_as: 'Witness' as const }],
-            allow_handoff: false,
+            allow_handoff: false, require_signature_image: null,
             documents: [{ id: 'doc-1', signer_ids: ['signer-1'], expires_at: null }],
             send_at: '2026-12-01T12:00:00', reminder: 'daily' as const, max_total_credits: 0,
         };
@@ -111,7 +111,7 @@ describe('ScheduledSendResource', () => {
     test('rejects invalid inputs before dispatch, including shared paid-channel rules', async () => {
         const { http, calls } = recordingHttp();
         const resource = new ScheduledSendResource(http, 'acc');
-        for (const value of [undefined, null, '', 'bad', '2027-02-29', NaN, Infinity, -1, 1.5, {}, []]) {
+        for (const value of [undefined, null, '', 'bad', '2027-02-29', NaN, Infinity, -1, {}, []]) {
             await expect(resource.createAssignment('d', { signers: ['s'], send_at: value as never })).rejects.toBeInstanceOf(ValidationError);
         }
         for (const operation of [

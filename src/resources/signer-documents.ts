@@ -158,8 +158,11 @@ export class SignerDocumentsResource extends BaseResource {
      *
      * @param signerId - The signer whose documents are listed.
      * @param signerAccessCode - The signer's access code, from their signing link.
-     * @param params - `envelope_id` (only that envelope's documents) and pagination:
-     * `page`, `per-page` (also accepts `per_page`).
+     * @param params - `search` (document name, signer name or email), `status`
+     * (several, comma-separated, match any), `method`, `envelope_id` (only that
+     * envelope's documents), `sort` (`name` or `updated_at`, `-` prefix for
+     * descending; `-updated_at` by default) and pagination: `page`, `per-page`
+     * (also accepts `per_page`). `tags` is ignored with an access code.
      * @returns Matching documents with pagination in `meta`. Each carries its
      * `assignment` (without `signing_urls` when read with a code) and `pages`:
      * ```jsonc
@@ -211,7 +214,7 @@ export class SignerDocumentsResource extends BaseResource {
         const code = this.requireId(signerAccessCode, 'signer-access-code');
         return this.callList<IDocumentListItem>('Failed to list signer documents', () =>
             this.http.get(`/signers/${this.pathSegment(sid, 'Signer ID')}/documents`, {
-                params: { ...cleanListParams(params), 'signer-access-code': code },
+                params: { ...withoutSignerCode(cleanListParams(params)), 'signer-access-code': code },
             }),
         );
     }
@@ -228,7 +231,7 @@ export class SignerDocumentsResource extends BaseResource {
      * @param signerId - The signer whose documents are searched.
      * @param signerAccessCode - The signer's access code, from their signing link.
      * @param search - Free-text term matched against the document name.
-     * @param params - `envelope_id`: only that envelope's documents.
+     * @param params - The filters, order and pagination of {@link SignerDocumentsResource.list}.
      * @returns Matching documents for that signer, with pagination in `meta`:
      * ```jsonc
      * {
@@ -269,13 +272,13 @@ export class SignerDocumentsResource extends BaseResource {
         signerId: string,
         signerAccessCode: string,
         search?: string,
-        params: Pick<ISignerDocumentListParams, 'envelope_id'> = {},
+        params: SignerDocumentSearchParams = {},
     ): Promise<IDocumentListResponse> {
         const sid = this.requireId(signerId, 'Signer ID');
         const code = this.requireId(signerAccessCode, 'signer-access-code');
         return this.callList<IDocumentListItem>('Failed to search signer documents', () =>
             this.http.get(`/signers/${this.pathSegment(sid, 'Signer ID')}/documents/search`, {
-                params: { 'signer-access-code': code, ...searchParams(search, params) },
+                params: { ...searchParams(search, params), 'signer-access-code': code },
             }),
         );
     }
@@ -285,11 +288,12 @@ export class SignerDocumentsResource extends BaseResource {
      * (`GET /signers/{signer_id}/documents`).
      *
      * The same operation as {@link SignerDocumentsResource.list}, authorised by
-     * the client's API key or OAuth bearer token instead of a signer access
-     * code. No `signer-access-code` is sent.
+     * the client's API key or user token instead of a signer access code. OAuth
+     * application tokens receive `403`, whatever their scopes. No `signer-access-code` is sent.
      *
      * @param signerId - The signer whose documents are listed.
-     * @param params - `envelope_id` and pagination: `page`, `per-page` (also accepts `per_page`).
+     * @param params - The filters, order and pagination of {@link SignerDocumentsResource.list},
+     * plus `tags`: comma-separated tag IDs, for documents having all of them.
      * @returns Documents in the {@link IDocumentListItem} shape, with
      * pagination in `meta` (same shape as {@link SignerDocumentsResource.list}):
      * ```jsonc
@@ -300,7 +304,7 @@ export class SignerDocumentsResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `signerId` is missing.
      * @throws {ApiError} `401` if the workspace credentials are rejected, `403` when a
-     * role or OAuth scope refuses it, `404` for a signer outside the workspace.
+     * role refuses it or for an OAuth application token, `404` for a signer outside the workspace.
      *
      * @example
      * ```ts
@@ -312,9 +316,7 @@ export class SignerDocumentsResource extends BaseResource {
         params: ISignerDocumentListParams = {},
     ): Promise<IDocumentListResponse> {
         const sid = this.pathSegment(signerId, 'Signer ID');
-        const query = cleanListParams(params);
-        // Never let a signer code ride the credentialed transport.
-        delete query['signer-access-code'];
+        const query = withoutSignerCode(cleanListParams(params));
         return this.callList<IDocumentListItem>('Failed to list signer documents', () =>
             this.workspaceHttp.get(`/signers/${sid}/documents`, { params: query }),
         );
@@ -325,12 +327,12 @@ export class SignerDocumentsResource extends BaseResource {
      * (`GET /signers/{signer_id}/documents/search`).
      *
      * The same operation as {@link SignerDocumentsResource.search}, authorised
-     * by the client's API key or OAuth bearer token instead of a signer access
-     * code. No `signer-access-code` is sent.
+     * by the client's API key or user token instead of a signer access code. OAuth
+     * application tokens receive `403`, whatever their scopes. No `signer-access-code` is sent.
      *
      * @param signerId - The signer whose documents are searched.
      * @param search - Free-text term matched against the document name.
-     * @param params - `envelope_id`: only that envelope's documents.
+     * @param params - The filters, order and pagination of {@link SignerDocumentsResource.listAsWorkspace}.
      * @returns Matching documents with pagination in `meta`, as
      * {@link SignerDocumentsResource.listAsWorkspace} returns.
      * @throws {ValidationError} If `signerId` is missing or `search` is not a string.
@@ -344,7 +346,7 @@ export class SignerDocumentsResource extends BaseResource {
     async searchAsWorkspace(
         signerId: string,
         search?: string,
-        params: Pick<ISignerDocumentListParams, 'envelope_id'> = {},
+        params: SignerDocumentSearchParams = {},
     ): Promise<IDocumentListResponse> {
         const sid = this.pathSegment(signerId, 'Signer ID');
         return this.callList<IDocumentListItem>('Failed to search signer documents', () =>
@@ -431,10 +433,10 @@ export class SignerDocumentsResource extends BaseResource {
      * ```
      *
      * @param documentIds - Non-empty array of document IDs to sign.
+     * @param signerAccessCode - The signer's access code, from their signing link.
      * @param options - Signing page declarations.
      * @param options.scrolledToEnd - Send `scrolled_to_end=true` only after the signer reaches
-     * the end of every listed document. A missing required declaration returns `400 ScrollToEndRequired`.
-     * @param signerAccessCode - The signer's access code, from their signing link.
+     * the end of every listed document.
      * @returns Resolves when the API acknowledges the operation. The documented
      *   empty-array response data is intentionally discarded.
      * @throws {ValidationError} If `documentIds` is empty/not an array, or
@@ -444,9 +446,12 @@ export class SignerDocumentsResource extends BaseResource {
      *   is outside the code's envelope, or with `code` `SignerDataUnconfirmed`
      *   (confirm the data first), `EmailVerificationRequired`,
      *   `WhatsappVerificationRequired`, `IdentityVerificationRequired`,
-     *   `TermsNotAccepted` (a digital-certificate signer) or
-     *   `DigitalCertificateRequired` (the signer signs with a certificate);
-     *   `401` for an invalid code; `404` naming listed IDs that do not exist;
+     *   `TermsNotAccepted` (a digital-certificate signer),
+     *   `DigitalCertificateRequired` (the signer signs with a certificate),
+     *   `SignatureMissing` (a document sent with `require_signature_image` and no
+     *   stored signature image) or `ScrollToEndRequired`. Every listed document is
+     *   checked before any is signed;
+     *   `401` for an invalid code; `403` for an approver's code (use `approve()`); `404` naming listed IDs that do not exist;
      *   `410` once the code is closed.
      *
      * @example
@@ -499,11 +504,12 @@ export class SignerDocumentsResource extends BaseResource {
      *   `declineReason` is empty or longer than 2000 characters, or
      *   `signerAccessCode` is missing.
      * @throws {ApiError} `400` when a listed document is not this signer's, is
-     *   not pending signature, waits for an earlier step or is outside the
-     *   code's envelope, or with `code` `EmailVerificationRequired`,
+     *   not pending signature, was already signed by them, waits for an earlier
+     *   step or is outside the code's envelope, or with `code` `EmailVerificationRequired`,
      *   `WhatsappVerificationRequired`, `IdentityVerificationRequired`, or
      *   `SignerDataUnconfirmed` / `TermsNotAccepted` (a digital-certificate
-     *   signer); nothing is declined then. `401` for an invalid code; `404`
+     *   signer); nothing is declined then. `401` for an invalid code; `403` for an
+     *   approver's code (use `decline()`); `404`
      *   naming listed IDs that do not exist; `410` once the code is closed.
      *
      * @example
@@ -1033,8 +1039,8 @@ export class SignerDocumentsResource extends BaseResource {
      *   `IdentityVerificationRequired` until the signer's code or identity check
      *   is done, `SignerDataUnconfirmed` / `TermsNotAccepted` until a
      *   digital-certificate signer confirms their data and accepts the terms, or
-     *   while their step has not started; `401` for an invalid code; `410` once
-     *   the code is closed.
+     *   while their step has not started; `401` for an invalid code; `403` for an
+     *   approver's code; `410` once the code is closed.
      *
      * @example
      * ```ts
@@ -1438,13 +1444,13 @@ export class SignerDocumentsResource extends BaseResource {
      * @param documentId - The document being signed.
      * @param assignmentId - The assignment within that document.
      * @param signerAccessCode - The signer's access code, from their signing link.
-     * @param options - Signing page declarations.
-     * @param options.scrolledToEnd - Set true only when the signer reaches the end.
-     * Sent as `?scrolled_to_end=true`. If required and absent the API returns `400 ScrollToEndRequired`.
      * @param entries - Array of {@link ISignFieldEntry} (`itemId`, `fieldId`,
      *   `pageId`, optional `value`). Send a boolean for checkboxes, the exact label for
      *   a choice and text or a finite number for numeric fields. Null or omission
      *   leaves an optional item empty. Use `[]` for a virtual assignment.
+     * @param options - Signing page declarations.
+     * @param options.scrolledToEnd - Set true only when the signer reaches the end.
+     * Sent as `?scrolled_to_end=true`. If required and absent the API returns `400 ScrollToEndRequired`.
      * @returns The assignment as the signer reads it in their document list:
      *   no `signing_urls`, only this signer's `items`, and the other parties'
      *   contact details and ID number `null`. The SDK keeps it as a
@@ -1499,11 +1505,12 @@ export class SignerDocumentsResource extends BaseResource {
      * @throws {ApiError} `400` with `code` `SignerDataUnconfirmed` (a virtual
      *   signer has not confirmed their data), `DigitalCertificateRequired`,
      *   `EmailVerificationRequired`, `WhatsappVerificationRequired`,
-     *   `IdentityVerificationRequired` or `TermsNotAccepted`, when a `collect`
-     *   signer has no stored signature or initial image, an entry names a page,
+     *   `IdentityVerificationRequired` or `TermsNotAccepted`, `SignatureMissing` or `InitialsMissing` when a `collect` signer has no
+     *   stored image, `SignatureMissing` also for a document sent with
+     *   `require_signature_image`; when an entry names a page,
      *   field or item that is not this signer's, a required field is left out,
      *   or the signer's step has not started (nothing is signed then); `401`
-     *   for an invalid code; `404` when the assignment or document is not the
+     *   for an invalid code; `403` for an approver's code (use `approve()`); `404` when the assignment or document is not the
      *   code's; `409` `DocumentNotReady` while the document cannot be signed yet
      *   (retry with backoff) or `DocumentClosed` once it closed (do not retry);
      *   `410` once the code is closed.
@@ -1574,7 +1581,8 @@ export class SignerDocumentsResource extends BaseResource {
      *   `signerAccessCode` is missing, or `declineReason` is empty or longer than
      *   2000 characters.
      * @throws {ApiError} `400` when `decline_reason` is missing or longer than
-     *   2000 characters, the assignment or document is no longer pending, with
+     *   2000 characters, the assignment or document is no longer pending, the
+     *   signer already signed it, with
      *   `code` `EmailVerificationRequired`, `WhatsappVerificationRequired` or
      *   `IdentityVerificationRequired` until the signer's code or identity check
      *   is done, `SignerDataUnconfirmed` / `TermsNotAccepted` until a
@@ -1645,15 +1653,42 @@ function scrollDeclaration(options: ISigningOptions): Record<string, unknown> {
     return cleanParams({ scrolled_to_end: scrolledToEnd });
 }
 
+/**
+ * Drop a signer code given as a filter: only the method's own argument sets it,
+ * and never on the credentialed transport. Axios trims names when serializing.
+ */
+function withoutSignerCode(query: Record<string, unknown>): Record<string, unknown> {
+    return Object.fromEntries(
+        Object.entries(query).filter(([key]) => !/^\s*signer-access-code/iu.test(key)),
+    );
+}
+
+/** Named keys only, so the list type's index signature does not constrain callers' own types. */
+type SignerDocumentSearchParams = Pick<
+    ISignerDocumentListParams,
+    'search' | 'status' | 'method' | 'tags' | 'sort' | 'envelope_id' | 'page' | 'per_page' | 'per-page'
+>;
+
 function searchParams(
     search: string | undefined,
-    params: Pick<ISignerDocumentListParams, 'envelope_id'>,
+    params: SignerDocumentSearchParams,
 ): Record<string, unknown> {
     if (search !== undefined && typeof search !== 'string') {
         throw new ValidationError('search must be a string');
     }
     assertRecord(params, 'search params');
-    return cleanListParams({ search, envelope_id: params.envelope_id });
+    // Read by name: a class may expose a filter through a getter, and nothing else is sent.
+    return cleanListParams({
+        envelope_id: params.envelope_id,
+        status: params.status,
+        method: params.method,
+        tags: params.tags,
+        sort: params.sort,
+        page: params.page,
+        per_page: params.per_page,
+        'per-page': params['per-page'],
+        search: search ?? params.search,
+    });
 }
 
 function assertDeclineReason(declineReason: string): void {

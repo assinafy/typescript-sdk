@@ -115,7 +115,7 @@ export class UserResource extends BaseResource {
      *
      * Request body: none. Authentication: `X-Api-Key` or Bearer token.
      *
-     * @returns The complete fifteen-key preference map:
+     * @returns The complete sixteen-key preference map:
      * ```json
      * {
      *   "DocumentCompleted": true,
@@ -127,6 +127,7 @@ export class UserResource extends BaseResource {
      *   "DocumentProcessingFailed": true,
      *   "TemplateProcessingFailed": true,
      *   "SignerWhatsappFailed": true,
+     *   "SignerEmailFailed": true,
      *   "ContractRenewalNotice": true,
      *   "ContractExpiring": true,
      *   "ContractExpired": true,
@@ -167,6 +168,7 @@ export class UserResource extends BaseResource {
      *   "DocumentProcessingFailed": true,
      *   "TemplateProcessingFailed": true,
      *   "SignerWhatsappFailed": true,
+     *   "SignerEmailFailed": true,
      *   "ContractRenewalNotice": true,
      *   "ContractExpiring": true,
      *   "ContractExpired": true,
@@ -176,7 +178,7 @@ export class UserResource extends BaseResource {
      * }
      * ```
      *
-     * @param preferences - One or more of the fifteen documented keys, each with
+     * @param preferences - One or more of the sixteen documented keys, each with
      * a boolean value. Request example:
      * ```json
      * { "DocumentCompleted": true, "SignerDeclined": false }
@@ -190,13 +192,14 @@ export class UserResource extends BaseResource {
      * @param preferences.DocumentProcessingFailed - Notify after document processing fails.
      * @param preferences.TemplateProcessingFailed - Notify after template processing fails.
      * @param preferences.SignerWhatsappFailed - Notify after WhatsApp delivery fails.
+     * @param preferences.SignerEmailFailed - Notify when a signature request e-mail cannot be delivered.
      * @param preferences.ContractRenewalNotice - Notify when the contract notice period starts.
      * @param preferences.ContractExpiring - Notify before a tracked contract ends.
      * @param preferences.ContractExpired - Notify when a tracked contract expires.
      * @param preferences.ContractRenewed - Notify when a tracked contract renews.
      * @param preferences.PlanLimitNear - Notify a Free workspace owner when most monthly documents are used.
      * @param preferences.PlanLimitReached - Notify the owner after the final monthly document.
-     * @returns The complete updated fifteen-key preference map:
+     * @returns The complete updated sixteen-key preference map:
      * ```json
      * {
      *   "DocumentCompleted": true,
@@ -208,6 +211,7 @@ export class UserResource extends BaseResource {
      *   "DocumentProcessingFailed": true,
      *   "TemplateProcessingFailed": true,
      *   "SignerWhatsappFailed": true,
+     *   "SignerEmailFailed": true,
      *   "ContractRenewalNotice": true,
      *   "ContractExpiring": true,
      *   "ContractExpired": true,

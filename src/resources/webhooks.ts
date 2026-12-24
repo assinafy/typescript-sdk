@@ -308,6 +308,8 @@ export class WebhookResource extends BaseResource {
      * - `signature_request_opened` — an e-mail was opened or a link in it
      *   clicked; approximate, since prefetching or link scanners can count as
      *   an opening. Neither e-mail event is listed in document activities.
+     *
+     * OAuth tokens need the `documents:read` scope.
      * @throws {ApiError} If the API rejects the request.
      *
      * @example
@@ -332,7 +334,8 @@ export class WebhookResource extends BaseResource {
      * a row, the endpoint is paused and probed after 3, 15 and 60 minutes, then
      * every six hours. A successful delivery or probe resumes the endpoint and
      * replays missed events oldest first. Response bodies are truncated to
-     * 2,000 characters and delivery entries are retained for seven days.
+     * 2,000 characters and delivery entries are retained for seven days. `payload`
+     * and `response_body` are `null` unless the caller owns the workspace.
      * OAuth tokens need the `documents:read` scope.
      *
      * @param params - Optional filters and pagination:

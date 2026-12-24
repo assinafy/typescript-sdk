@@ -330,6 +330,8 @@ describe('OAuthResource.readAuthorizationCallback', () => {
             query,
             `?${query}`,
             `https://myapp.example.com/oauth/callback?${query}`,
+            `/oauth/callback?${query}#fragment`,
+            query.replaceAll('%3A', ':').replaceAll('%2F', '/'),
             new URL(`https://myapp.example.com/oauth/callback?${query}`),
             new URLSearchParams(query),
             { code: 'the-code', state: 'stored-state', iss: ISSUER },
@@ -359,6 +361,15 @@ describe('OAuthResource.readAuthorizationCallback', () => {
         ]) {
             expect(() => oauth.readAuthorizationCallback(params, stored)).toThrow(ValidationError);
         }
+    });
+
+    test('keeps a question mark inside a bare callback query', () => {
+        const query = `code=c&state=flow?tab=docs&iss=${ISSUER}`;
+        const stored = { ...expected, state: 'flow?tab=docs' };
+        for (const shape of [query, `?${query}`, `/callback?${query}`]) {
+            expect(oauth.readAuthorizationCallback(shape, stored).code).toBe('c');
+        }
+        expect(() => oauth.readAuthorizationCallback('/callback', stored)).toThrow(ValidationError);
     });
 
     test('rejects repeated protocol parameters in every callback representation', () => {
@@ -572,12 +583,13 @@ describe('OAuthResource token endpoints', () => {
 
     test('rejects a 2xx token response that carries no access_token', async () => {
         const transport = discoveryTransport({
-            '/oauth/token': { data: { token_type: 'Bearer', expires_in: 3600 } },
+            '/oauth/token': { data: { token_type: 'Bearer', refresh_token: 'refresh-example' } },
         });
 
-        await expect(resourceFor(transport).exchangeCode(exchange)).rejects.toBeInstanceOf(
-            ValidationError,
-        );
+        const error = await resourceFor(transport).exchangeCode(exchange).catch((err) => err);
+        expect(error).toBeInstanceOf(ValidationError);
+        // The refresh token must not travel in an error that loggers serialize.
+        expect(error.errors).toEqual({ fields: ['token_type', 'refresh_token'] });
     });
 
     test('rejects malformed exchange and refresh arguments before requesting', async () => {

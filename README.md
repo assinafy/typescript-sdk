@@ -138,6 +138,8 @@ Quando alguém assina em duas qualificações, use o mesmo ID de contato e dois 
 distintos de `sign_as` na estimativa e no assignment. Para exigir a rolagem até o fim,
 defina `require_scroll_to_end: true` na criação. Uma tela de assinatura própria deve
 consultar essa opção e aguardar a rolagem antes de confirmá-la.
+Use `require_signature_image: true` para exigir a assinatura desenhada ou enviada e passe
+`{ idempotencyKey }` a `assignments.create()` para repetir com segurança após perder a resposta.
 Veja os [exemplos de assignments](docs/README.md#assignments).
 
 ## Recursos da API

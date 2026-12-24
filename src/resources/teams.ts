@@ -482,7 +482,6 @@ export class TeamResource extends BaseResource {
     }
 }
 
-/** A destination team: an ID, or `null` for none (never an empty string). */
 /**
  * Read each team field once, so a getter cannot drop `visibility` on its way to
  * the wire. A blank visibility would fall back to `team` server-side and widen
@@ -496,6 +495,7 @@ function teamBody(payload: IUpdateTeamPayload): Record<string, unknown> {
     return cleanParams({ name, visibility });
 }
 
+/** A destination team: an ID, or `null` for none (never an empty string). */
 function targetTeam(teamId: unknown): string | null {
     if (teamId === null) return null;
     assertNonEmptyString(teamId, 'team_id');

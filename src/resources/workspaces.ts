@@ -359,7 +359,7 @@ export class WorkspaceResource extends BaseResource {
      *     "DocumentCompleted": true, "SignerDeclined": true, "DocumentCancelled": true,
      *     "DocumentAboutToExpire": true, "DocumentExpired": true, "DocumentExpirationReset": true,
      *     "DocumentProcessingFailed": true, "TemplateProcessingFailed": true, "SignerWhatsappFailed": true,
-     *     "ContractRenewalNotice": true, "ContractExpiring": true, "ContractExpired": true,
+     *     "SignerEmailFailed": true, "ContractRenewalNotice": true, "ContractExpiring": true, "ContractExpired": true,
      *     "ContractRenewed": true, "SignerViewed": true, "SignerSigned": true,
      *     "SignerIdentityReviewRequired": true
      *   }
@@ -688,8 +688,7 @@ export class WorkspaceResource extends BaseResource {
      * Delete a workspace (`DELETE /accounts/{accountId}`).
      *
      * Owners only. A workspace with an active paid subscription is rejected
-     * with `400` and a `restrictions` list (`ActivePaidSubscription`, plus
-     * `PendingDocuments` when documents are still in progress). Without a paid
+     * with `400` and a `restrictions` list (`ActivePaidSubscription`). Without a paid
      * subscription, pending documents do not block deletion.
      *
      * `{ force: true }` skips that check: it cancels the active subscription

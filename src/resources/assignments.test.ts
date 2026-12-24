@@ -23,7 +23,7 @@ describe('assignment workflow', () => {
             const expected = { method: 'virtual', signers, allow_handoff, approvers: [...approvers, { id: 'e', verification_method: 'Email' }] };
             expect(calls.splice(0)).toEqual([
                 { method: 'POST', url: '/documents/d/assignments/estimate-cost', body: expected, config: undefined },
-                { method: 'POST', url: '/documents/d/assignments', body: expected, config: undefined },
+                { method: 'POST', url: '/documents/d/assignments', body: expected, config: {} },
             ]);
         }
     });
@@ -111,15 +111,31 @@ describe('assignment capacities and notification history', () => {
         expect(() => buildAssignmentEstimatePayload({ signers: [{ id: ' ' }] })).toThrow(ValidationError);
     });
 
-    test('accepts boolean or null scroll requirements', () => {
-        for (const require_scroll_to_end of [false, true, null]) {
-            expect(buildAssignmentPayload({ signers: ['s'], require_scroll_to_end })['require_scroll_to_end'])
-                .toBe(require_scroll_to_end);
+    test.each(['require_scroll_to_end', 'require_signature_image'] as const)('accepts a boolean or null %s', (key) => {
+        for (const value of [false, true, null]) {
+            expect(buildAssignmentPayload({ signers: ['s'], [key]: value })[key]).toBe(value);
         }
+        expect(buildAssignmentPayload({ signers: ['s'] })).not.toHaveProperty(key);
         for (const invalid of ['false', {}, 1]) {
-            expect(() => buildAssignmentPayload({ signers: ['s'], require_scroll_to_end: invalid as never }))
-                .toThrow(ValidationError);
+            expect(() => buildAssignmentPayload({ signers: ['s'], [key]: invalid as never })).toThrow(ValidationError);
         }
+    });
+
+    test('create sends the Idempotency-Key only when one is given', async () => {
+        const { http, calls } = recordingHttp({ id: 'a' });
+        const resource = new AssignmentResource(http);
+        await resource.create('d', { signers: ['s'], require_signature_image: true }, { idempotencyKey: 'key-1' });
+        await resource.create('d', { signers: ['s'] });
+        const call = { method: 'POST', url: '/documents/d/assignments' };
+        expect(calls).toEqual([
+            { ...call, body: { method: 'virtual', signers: [{ id: 's' }], require_signature_image: true },
+                config: { headers: { 'Idempotency-Key': 'key-1' } } },
+            { ...call, body: { method: 'virtual', signers: [{ id: 's' }] }, config: {} },
+        ]);
+        for (const options of [null, { idempotencyKey: ' ' }, { idempotencyKey: 1 }]) {
+            await expect(resource.create('d', { signers: ['s'] }, options as never)).rejects.toBeInstanceOf(ValidationError);
+        }
+        expect(calls).toHaveLength(2);
     });
 
     test('reads capacities and detailed delivery history without dropping timestamps', async () => {
@@ -459,7 +475,7 @@ describe('buildAssignmentPayload', () => {
         // `0` and `''` also mean no deadline; `''` goes out as null.
         expect(buildAssignmentPayload({ signers: ['s'], expires_at: 0 })['expires_at']).toBe(0);
         expect(buildAssignmentPayload({ signers: ['s'], expires_at: '' })['expires_at']).toBeNull();
-        for (const expires_at of [-1, 1.5, 'tomorrow']) {
+        for (const expires_at of [-1, 'tomorrow']) {
             expect(() => buildAssignmentPayload({ signers: ['s'], expires_at })).toThrow(ValidationError);
         }
     });
@@ -1094,7 +1110,7 @@ describe('Assignment Bypass, embedded signers and credit ceiling', () => {
             method: 'POST',
             url: '/documents/doc-1/assignments',
             body: { method: 'virtual', signers: [{ id: 's1', embedded: true }], max_total_credits: 3 },
-            config: undefined,
+            config: {},
         }]);
     });
 });

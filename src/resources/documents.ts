@@ -34,6 +34,7 @@ import {
     assertDocumentArtifactName,
     assertTimestamp,
     assertNonEmptyString,
+    assertOptIn,
     assertRecord,
     cleanListParams,
     expandParam,
@@ -64,6 +65,7 @@ const READY_STATUSES: ReadonlySet<DocumentStatus | string> = new Set([
     'metadata_ready',
     'pending_signature',
     'pending_identity_review',
+    'certificating',
     'certificated',
 ]);
 
@@ -274,8 +276,9 @@ export class DocumentResource extends BaseResource {
      * a true flag means everyone signed but certification has yet to start.
      * The status is still `pending_signature` during that interval.
      *
-     * @param params - `search`, `status`, `envelope_id` (only the documents of
-     * that envelope), `page`, `per-page`, and `sort` (`name` or `updated_at`,
+     * @param params - `search`, `status` (several, comma-separated, match any),
+     * `method`, `tags` (comma-separated IDs; documents having all of them),
+     * `envelope_id` (only the documents of that envelope), `page`, `per-page`, and `sort` (`name` or `updated_at`,
      * ascending; prefix `-` for descending, `-updated_at` being the default).
      * @param params.expand - Pass `awaiting_certification` to include the flag.
      * @param accountId - Override the client's default account ID.
@@ -502,7 +505,7 @@ export class DocumentResource extends BaseResource {
     /**
      * Poll {@link DocumentResource.details} until the document reaches a ready
      * status (`metadata_ready`, `pending_signature`, `pending_identity_review`,
-     * or `certificated`),
+     * `certificating` or `certificated`),
      * throwing on a terminal failure status or timeout.
      *
      * Transient errors are tolerated — a `5xx` or `429` is retried on the next
@@ -1124,6 +1127,7 @@ export class DocumentResource extends BaseResource {
      *   "tags": [
      *     "Contracts"
      *   ],
+     *   "require_signature_image": true,
      *   "max_total_credits": 5
      * }
      * ```
@@ -1146,7 +1150,8 @@ export class DocumentResource extends BaseResource {
      * `IdDocumentFaceMatchBasic` needs the ID Document + Face Match feature
      * and a valid CPF in `government_id`; estimate the per-signer fee first.
      * @param options - Optional `name`, `message`, `expires_at`,
-     * `editor_fields`, `tags`, `team_id`, `max_total_credits`, `idempotencyKey`.
+     * `editor_fields`, `tags`, `team_id`, `require_signature_image`,
+     * `max_total_credits`, `idempotencyKey`.
      * @param options.name - Generated document display name.
      * @param options.message - Signing invitation message.
      * @param options.expires_at - ISO-8601 deadline: date-only (ends at 23:59
@@ -1156,6 +1161,9 @@ export class DocumentResource extends BaseResource {
      * @param options.tags - Tag names attached to the generated document.
      * @param options.team_id - A team template always files documents in its own team.
      * Otherwise choose a team or use null for none.
+     * @param options.require_signature_image - Refuse a signature with
+     * `400 SignatureMissing` until the signer has a stored signature image.
+     * Certificate signers need none. False, null or omission leaves it off.
      * @param options.max_total_credits - Credit ceiling: the API refuses with
      * `409 CreditCeilingExceeded` when the document would cost more. A cost
      * that rises after acceptance ends the document `failed` instead.
@@ -1212,7 +1220,8 @@ export class DocumentResource extends BaseResource {
     ): Promise<IDocumentDetailsResponse> {
         assertRecord(options, 'template document options');
         const {
-            name, message, expires_at, editor_fields, tags: tagNames, team_id, max_total_credits, idempotencyKey,
+            name, message, expires_at, editor_fields, tags: tagNames, team_id, max_total_credits,
+            require_signature_image, idempotencyKey,
         } = options;
         if (name !== undefined && typeof name !== 'string') {
             throw new ValidationError('name must be a string');
@@ -1227,6 +1236,7 @@ export class DocumentResource extends BaseResource {
         const tags = tagNames === undefined ? undefined : requireIdList(tagNames, 'tags');
         if (team_id !== undefined && team_id !== null) assertNonEmptyString(team_id, 'team_id');
         assertCreditCeiling(max_total_credits);
+        assertOptIn(require_signature_image, 'require_signature_image');
         const config = idempotencyConfig(idempotencyKey);
         const tmplId = this.requireId(templateId, 'Template ID');
         const accId = this.accountId(accountId);
@@ -1240,6 +1250,7 @@ export class DocumentResource extends BaseResource {
         if (tags !== undefined) body['tags'] = tags;
         if (team_id !== undefined) body['team_id'] = team_id;
         if (max_total_credits !== undefined) body['max_total_credits'] = max_total_credits;
+        if (require_signature_image !== undefined) body['require_signature_image'] = require_signature_image;
         this.logger.info('Creating document from template', { templateId: tmplId, accountId: accId });
         return this.call('Failed to create document from template', () =>
             this.http.post(

@@ -568,7 +568,7 @@ function buildContractInput(payload: IDocumentContractInput): Record<string, unk
             id,
         }));
     }
-    if (Object.keys(body).length === 0) {
+    if (!Object.keys(body).some((key) => key !== 'updated_at')) {
         throw new ValidationError('contract payload must include at least one attribute');
     }
     return body;

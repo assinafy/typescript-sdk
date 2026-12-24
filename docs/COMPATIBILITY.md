@@ -78,7 +78,7 @@ up after the plan returns, as defined by the API's integration guide.
 
 `documents.details()` can expose `has_contract` only in a workspace context and
 only when contract tracking is available. A missing key means unknown, not
-false. The fifteen notification preferences include
+false. The sixteen notification preferences include
 `ContractRenewalNotice`, `ContractExpiring`, `ContractExpired`, and
 `ContractRenewed`. Contract changes also use the typed
 `document_contract_*` webhook event names; obtain the current subscribable
@@ -458,6 +458,10 @@ code, `expand: ['require_scroll_to_end']` reads the scroll requirement.
 If required, the page waits until the signer reaches the end before supplying
 `{ scrolledToEnd: true }` to `sign` or `signMultiple`. The latter declaration
 covers all listed documents.
+
+A document sent with `require_signature_image: true` answers `400
+SignatureMissing` until its signer uploads a signature image. The assignment
+response does not return this setting, so keep what you sent.
 
 `getAssignment()` uses `GET /sign`, but the API records the signer as having
 viewed the assignment. The SDK therefore excludes this request from automatic

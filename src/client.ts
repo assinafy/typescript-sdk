@@ -107,7 +107,8 @@ export class AssinafyClient {
      * receives the API's normal `401` {@link ApiError}.
      *
      * @param options - Credentials and configuration. `apiKey` or `token`
-     * authenticates protected operations; `accountId` sets the default
+     * authenticates protected operations (`apiKey` is used when both are set);
+     * `accountId` sets the default
      * workspace used by every account-scoped resource; `baseUrl` (default the
      * production API), `timeout`
      * (default 30 s), `maxRetries` (default 2, for HTTP 429 on replay-safe
@@ -723,8 +724,7 @@ function isRetryableRequest(config: InternalAxiosRequestConfig): boolean {
             return false;
         }
     }
-    // Only POST routes deduplicate an Idempotency-Key (envelope and template
-    // document creation); PUT and PATCH change credentials, legal state and
+    // Only POST routes deduplicate an Idempotency-Key; PUT and PATCH change credentials, legal state and
     // notifications, so a key never opts them in.
     if (method === 'POST') {
         return Boolean(readHeader(config.headers as unknown as Record<string, unknown>, 'idempotency-key')?.trim());

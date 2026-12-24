@@ -249,6 +249,7 @@ describe('ContractResource', () => {
             { parent_document_id: 1 },
             { relation_type: 'replacement' },
             { updated_at: 'yesterday' },
+            { updated_at: '2027-05-10T15:00:00Z' },
         ];
 
         for (const payload of badPayloads) {
