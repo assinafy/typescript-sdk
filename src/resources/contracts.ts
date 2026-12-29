@@ -8,7 +8,7 @@ import type {
     ITerminateDocumentContractPayload,
 } from '../types';
 import { ValidationError } from '../errors';
-import { assertDateTime, assertRecord, cleanListParams } from '../utils';
+import { assertDateTime, assertRecord, cleanListParams, pick } from '../utils';
 import { BaseResource } from './base';
 
 const CONTRACT_STATUSES = new Set(['draft', 'active', 'expired', 'terminated']);
@@ -170,7 +170,9 @@ export class ContractResource extends BaseResource {
      *
      * Only supplied fields are sent. `external_references` replaces the list;
      * `parent_document_id` links this document as an instrument. Pass the
-     * `updated_at` previously read to reject concurrent changes with `409`.
+     * `updated_at` previously read to reject concurrent changes with `409`. It has
+     * second precision, so two writes in the same second can both pass: serialize
+     * writers that share a contract.
      * OAuth tokens need `documents:write`; writes require a contract-tracking plan.
      *
      * `status` follows the lifecycle. When the terms are created any status is
@@ -178,8 +180,8 @@ export class ContractResource extends BaseResource {
      * `expired` needs an `end_date` in the past, `terminated` needs an
      * `end_date`. Afterwards the only change is `draft` to `active`; resending
      * the current status is not a change. An active contract cannot return to
-     * `draft`, and an expired or terminated one is reopened with
-     * {@link ContractResource.renew}, not here.
+     * `draft`. An expired one reopens when its `end_date` moves to today or later,
+     * here or with {@link ContractResource.renew}; a terminated one never reopens.
      *
      * An amendment, renewal or termination link (a payload with
      * `parent_document_id`, or a document already linked) carries only the
@@ -347,7 +349,7 @@ export class ContractResource extends BaseResource {
      * @param payload.end_date - Explicit new end date, or null to renew by term.
      * @param payload.value - New value; omitted keeps it and null clears it.
      * @param payload.term - Current term, required by the API when no date is sent.
-     * @param payload.updated_at - Optional optimistic-concurrency timestamp.
+     * @param payload.updated_at - Optional optimistic-concurrency timestamp; null checks nothing.
      * @param accountId - Override the client's default account ID.
      * @returns The renewed contract:
      * ```jsonc
@@ -406,7 +408,7 @@ export class ContractResource extends BaseResource {
      * @param documentId - Root contract document ID.
      * @param payload - Optional reason and concurrency precondition.
      * @param payload.reason - Activity reason (up to 500 characters), or null.
-     * @param payload.updated_at - Optional optimistic-concurrency timestamp.
+     * @param payload.updated_at - Optional optimistic-concurrency timestamp; null checks nothing.
      * @param accountId - Override the client's default account ID.
      * @returns The terminated contract:
      * ```jsonc
@@ -514,8 +516,9 @@ function buildListParams(params: IDocumentContractListParams): Record<string, un
     return cleanListParams(query);
 }
 
-function buildContractInput(payload: IDocumentContractInput): Record<string, unknown> {
-    assertRecord(payload, 'contract payload');
+function buildContractInput(input: IDocumentContractInput): Record<string, unknown> {
+    assertRecord(input, 'contract payload');
+    const payload = pick(input, CONTRACT_INPUT_KEYS);
     if (payload.status !== undefined && !CONTRACT_STATUSES.has(payload.status)) {
         throw new ValidationError('status must be draft, active, expired, or terminated');
     }
@@ -535,13 +538,6 @@ function buildContractInput(payload: IDocumentContractInput): Record<string, unk
     }
     for (const key of ['start_date', 'end_date'] as const) {
         if (payload[key] !== undefined && payload[key] !== null) assertDate(payload[key], key);
-    }
-    if (
-        typeof payload.start_date === 'string'
-        && typeof payload.end_date === 'string'
-        && payload.end_date < payload.start_date
-    ) {
-        throw new ValidationError('end_date must be on or after start_date');
     }
     if (payload.auto_renew !== undefined && payload.auto_renew !== null && typeof payload.auto_renew !== 'boolean') {
         throw new ValidationError('auto_renew must be a boolean or null');
@@ -574,8 +570,9 @@ function buildContractInput(payload: IDocumentContractInput): Record<string, unk
     return body;
 }
 
-function buildRenewPayload(payload: IRenewDocumentContractPayload): Record<string, unknown> {
-    assertRecord(payload, 'contract renewal payload');
+function buildRenewPayload(input: IRenewDocumentContractPayload): Record<string, unknown> {
+    assertRecord(input, 'contract renewal payload');
+    const payload = pick(input, ['end_date', 'value', 'term', 'updated_at']);
     const hasExplicitEndDate = payload.end_date !== undefined
         && payload.end_date !== null
         && payload.end_date !== '';
@@ -589,17 +586,14 @@ function buildRenewPayload(payload: IRenewDocumentContractPayload): Record<strin
     if (!hasExplicitEndDate && payload.term === undefined) {
         throw new ValidationError('term is required when end_date is absent, empty, or null');
     }
-    if (payload.updated_at !== undefined) assertDateTime(payload.updated_at, 'updated_at');
+    if (payload.updated_at != null) assertDateTime(payload.updated_at, 'updated_at');
 
-    const body: Record<string, unknown> = {};
-    for (const key of ['end_date', 'value', 'term', 'updated_at'] as const) {
-        if (payload[key] !== undefined) body[key] = payload[key];
-    }
-    return body;
+    return payload;
 }
 
-function buildTerminatePayload(payload: ITerminateDocumentContractPayload): Record<string, unknown> {
-    assertRecord(payload, 'contract termination payload');
+function buildTerminatePayload(input: ITerminateDocumentContractPayload): Record<string, unknown> {
+    assertRecord(input, 'contract termination payload');
+    const payload = pick(input, ['reason', 'updated_at']);
     if (
         payload.reason !== undefined
         && payload.reason !== null
@@ -607,12 +601,9 @@ function buildTerminatePayload(payload: ITerminateDocumentContractPayload): Reco
     ) {
         throw new ValidationError('reason must be a string of at most 500 characters or null');
     }
-    if (payload.updated_at !== undefined) assertDateTime(payload.updated_at, 'updated_at');
+    if (payload.updated_at != null) assertDateTime(payload.updated_at, 'updated_at');
 
-    const body: Record<string, unknown> = {};
-    if (payload.reason !== undefined) body['reason'] = payload.reason;
-    if (payload.updated_at !== undefined) body['updated_at'] = payload.updated_at;
-    return body;
+    return payload;
 }
 
 function assertDate(value: unknown, label: string): asserts value is string {

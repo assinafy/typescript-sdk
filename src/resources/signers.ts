@@ -1,6 +1,7 @@
 import type {
     ICreateSignerPayload,
     ICreateSignerResponse,
+    IIdempotencyOptions,
     ISigner,
     ISignerListResponse,
     IUpdateSignerPayload,
@@ -8,11 +9,15 @@ import type {
 } from '../types';
 import { ApiError, ValidationError } from '../errors';
 import {
+    assertRecord,
     cleanListParams,
     cleanParams,
+    idempotencyConfig,
     isPhoneNumber,
     isEmail,
     MAX_LIST_PAGE_SIZE,
+    optIns,
+    pick,
 } from '../utils';
 import { BaseResource } from './base';
 
@@ -27,7 +32,9 @@ export class SignerResource extends BaseResource {
      * duplicate POST is answered by the API with `400 "Um signatário com este
      * e-mail já existe."`, which this method recovers from transparently).
      * A reused signer is returned unchanged; this method does not overwrite its
-     * existing name, phone or CPF with the create payload.
+     * existing name, phone or CPF with the create payload. When other contacts
+     * carry the same address (a signer typed it), the `400` is thrown: pick the
+     * contact by ID with {@link SignerResource.list}.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -39,13 +46,18 @@ export class SignerResource extends BaseResource {
      * }
      * ```
      *
-     * @param payload - The signer to create. The official fields are required
+     * @param input - The signer to create. The official fields are required
      * `full_name` plus optional `email`, `whatsapp_phone_number` (E.164, or Brazilian without `+`) and
      * `government_id` (CPF, or a CNPJ that may contain letters; the API strips
-     * formatting). `phone` and `cpf` are compatibility extensions; the SDK
+     * formatting); null leaves one out. `phone` and `cpf` are compatibility extensions; the SDK
      * normalizes the phone alias and strips non-digits from CPF. The deprecated
      * `metadata` is not sent: the API neither stores nor returns it.
      * @param accountId - Override the client's default account ID.
+     * @param options - `idempotencyKey`: new for each signer you mean to create, sent as
+     * `Idempotency-Key`. A retry with the same key returns the first signer instead of
+     * creating another, and lets the SDK replay a `429`. An OAuth token without
+     * `documents:read` has its key ignored and cannot look up an existing signer.
+     * It matters for a signer without an email, whom nothing else deduplicates.
      * @returns The created (or reused) signer. `government_id` comes back
      * normalized; `cpf` is **never echoed back**:
      * ```jsonc
@@ -63,8 +75,9 @@ export class SignerResource extends BaseResource {
      * account ID is available.
      * @throws {ApiError} `400` with `code` `InvalidEmail` when the API finds the
      * e-mail undeliverable, or `400` for another invalid field; a duplicate
-     * e-mail is not an error (the existing signer is returned).
-     * An unknown workspace returns `404`.
+     * e-mail is not an error (the existing signer is returned). `409` with
+     * `code` `IdempotencyKeyInUse` while the first request with that key runs.
+     * An unknown workspace returns `404`, as does a key whose signer was deleted.
      *
      * @example
      * ```ts
@@ -84,17 +97,17 @@ export class SignerResource extends BaseResource {
      * await client.signers.create({ full_name: 'Carla Sem Contato' });
      * ```
      */
-    async create(payload: ICreateSignerPayload, accountId?: string): Promise<ICreateSignerResponse> {
+    async create(
+        input: ICreateSignerPayload,
+        accountId?: string,
+        options: IIdempotencyOptions = {},
+    ): Promise<ICreateSignerResponse> {
         const id = this.accountId(accountId);
+        assertRecord(input, 'Signer payload');
+        const payload = pick(input, SIGNER_FIELDS);
         validateCreateSignerPayload(payload);
-
-        if (payload.email) {
-            const existing = await this.findByEmail(payload.email, id);
-            if (existing) {
-                this.logger.info('Using existing signer');
-                return existing;
-            }
-        }
+        assertRecord(options, 'signer options');
+        const config = idempotencyConfig(options.idempotencyKey);
 
         this.logger.info('Creating signer');
         try {
@@ -102,17 +115,18 @@ export class SignerResource extends BaseResource {
                 this.http.post(
                     `/accounts/${this.pathSegment(id, 'Account ID')}/signers`,
                     normaliseSignerPayload(payload),
+                    config,
                 ),
             );
         } catch (err) {
-            // Lost race: another caller created the same signer between the
-            // lookup above and this POST. The API answers a duplicate e-mail with
-            // 400 ("Um signatário com este e-mail já existe."); the second lookup
-            // tells it apart from an unrelated 400, which finds nothing and is
-            // rethrown.
+            // The API answers a duplicate e-mail with 400 ("Um signatário com este
+            // e-mail já existe."). The only contact with that address is reused.
+            // Several (a signer can type another contact's address) name no one, so
+            // the 400 stands, as it does when the lookup itself fails (a token
+            // without `documents:read`).
             if (err instanceof ApiError && err.statusCode === 400 && payload.email) {
-                const duplicate = await this.findByEmail(payload.email, id);
-                if (duplicate) {
+                const [duplicate, ...others] = await this.matchesByEmail(payload.email, 2, id).catch(() => []);
+                if (duplicate && others.length === 0) {
                     this.logger.info('Signer already exists, using existing signer');
                     return duplicate;
                 }
@@ -162,7 +176,8 @@ export class SignerResource extends BaseResource {
      *
      * @param params - `page`, `per-page`, and `search` (matches `full_name` or
      * `email`). The server clamps `per-page` to {@link MAX_LIST_PAGE_SIZE}
-     * (50); a larger value is not rejected, it is silently reduced.
+     * (50); a larger value is not rejected, it is silently reduced. `sort` takes
+     * `full_name` (default) or `updated_at`, prefixed with `-` for descending.
      * @param accountId - Override the client's default account ID.
      * @returns The matching signers, with pagination in `meta`. Each item:
      * ```jsonc
@@ -197,8 +212,11 @@ export class SignerResource extends BaseResource {
     /**
      * Update a signer (`PUT /accounts/{accountId}/signers/{signerId}`). A name
      * can always be updated. A verified email or WhatsApp channel cannot change
-     * while it belongs to an in-flight document; changing an unverified channel
-     * rotates its access/verification codes, so resend the notification.
+     * while it belongs to an in-flight document. Changing an unverified channel
+     * replaces the links that ask for a code sent there, so resend the
+     * notification. Links that open with no code to type (Bypass, digital
+     * certificate, identity check) keep working at the old address unless
+     * `cancel_previous_links` is true.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -206,7 +224,8 @@ export class SignerResource extends BaseResource {
      *   "full_name": "Example Signer",
      *   "email": "signer@example.com",
      *   "whatsapp_phone_number": "+5548999990000",
-     *   "government_id": "12.ABC.345/01DE-35"
+     *   "government_id": "12.ABC.345/01DE-35",
+     *   "cancel_previous_links": true
      * }
      * ```
      *
@@ -214,6 +233,10 @@ export class SignerResource extends BaseResource {
      * @param payload - Fields to change. `government_id` is sent as given (the
      * API normalizes it and keeps CNPJ letters); the legacy `cpf` extension is
      * stripped to digits.
+     * @param payload.cancel_previous_links - With a new email or WhatsApp number, also
+     * replace the links already sent to the old one. Give the new contact rather
+     * than clearing it (`400`), then resend the notification. Links of a request the
+     * signer already finished stay. False, null or omission keeps them all.
      * @param accountId - Override the client's default account ID.
      * @returns The updated signer (as with create, `cpf` is never echoed back):
      * ```jsonc
@@ -230,7 +253,7 @@ export class SignerResource extends BaseResource {
      * @throws {ValidationError} If `signerId` is missing, the payload changes no
      * field or carries a malformed value, or no account ID is available.
      * @throws {ApiError} `400` for an invalid field (`code` `InvalidEmail` for an
-     * undeliverable new e-mail) or when the change would replace an e-mail or
+     * undeliverable new e-mail), `cancel_previous_links` with a contact being cleared, or when the change would replace an e-mail or
      * WhatsApp number the signer verified on an in-flight document; `403` when a
      * role, membership or OAuth scope refuses it; `404` if the signer does not
      * exist.
@@ -250,11 +273,17 @@ export class SignerResource extends BaseResource {
     ): Promise<ICreateSignerResponse> {
         const id = this.accountId(accountId);
         const sid = this.requireId(signerId, 'Signer ID');
-        validateUpdateSignerPayload(payload);
+        assertRecord(payload, 'Signer update payload');
+        const fields = pick(payload, SIGNER_FIELDS);
+        validateUpdateSignerPayload(fields);
         return this.call('Failed to update signer', () =>
             this.http.put(
                 `/accounts/${this.pathSegment(id, 'Account ID')}/signers/${this.pathSegment(sid, 'Signer ID')}`,
-                { ...normaliseSignerPayload(payload), ...clearedContacts(payload) },
+                {
+                    ...normaliseSignerPayload(fields),
+                    ...clearedContacts(fields),
+                    ...optIns(payload, 'cancel_previous_links'),
+                },
             ),
         );
     }
@@ -293,11 +322,12 @@ export class SignerResource extends BaseResource {
      * re-filtered here for an exact, case-insensitive email match.
      *
      * Page size is pinned to {@link MAX_LIST_PAGE_SIZE}, the largest page the
-     * server actually returns. Pages are searched until an exact match is found
-     * or the result set ends, so substring matches cannot hide an existing signer.
+     * server actually returns. Pages are searched until an exact match is found or
+     * the results end, so substring matches cannot hide an existing signer.
      *
-     * A `404` from the underlying list is treated as "no match" and mapped to
-     * `null`; any other {@link ApiError} propagates.
+     * Two contacts can share an address when a signer typed it while confirming
+     * their data; the first one listed is returned. Use {@link SignerResource.list}
+     * to choose between them.
      *
      * @param email - Exact email address to look for.
      * @param accountId - Override the client's default account ID.
@@ -313,7 +343,7 @@ export class SignerResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If `email` is not a valid address.
-     * @throws {ApiError} If the list request fails with a status other than 404.
+     * @throws {ApiError} If the list request fails; `404` for an unknown workspace.
      *
      * @example
      * ```ts
@@ -322,34 +352,29 @@ export class SignerResource extends BaseResource {
      * ```
      */
     async findByEmail(email: string, accountId?: string): Promise<ISigner | null> {
-        this.assertEmail(email);
-        try {
-            const lower = email.toLowerCase();
-            for (let page = 1; ; page++) {
-                const { data, meta } = await this.list(
-                    { search: email, 'per-page': MAX_LIST_PAGE_SIZE, page },
-                    accountId,
-                );
-                const match = data.find((s) => (s.email ?? '').toLowerCase() === lower);
-                if (match) return match;
-                if (data.length === 0 || (meta?.last_page !== undefined
-                    ? page >= meta.last_page
-                    : data.length < MAX_LIST_PAGE_SIZE)) return null;
-            }
-        } catch (err) {
-            if (err instanceof ApiError && err.statusCode === 404) {
-                return null;
-            }
-            throw err;
-        }
-    }
-
-    private assertEmail(email: string): void {
         if (!isEmail(email)) {
             throw new ValidationError('Invalid email address', { email });
         }
+        return (await this.matchesByEmail(email, 1, accountId))[0] ?? null;
+    }
+
+    private async matchesByEmail(email: string, enough: number, accountId?: string): Promise<ISigner[]> {
+        const lower = email.toLowerCase();
+        const matches: ISigner[] = [];
+        for (let page = 1; ; page++) {
+            const { data, meta } = await this.list(
+                { search: email, 'per-page': MAX_LIST_PAGE_SIZE, page },
+                accountId,
+            );
+            matches.push(...data.filter((s) => (s.email ?? '').toLowerCase() === lower));
+            if (matches.length >= enough || data.length === 0 || (meta?.last_page !== undefined
+                ? page >= meta.last_page
+                : data.length < MAX_LIST_PAGE_SIZE)) return matches;
+        }
     }
 }
+
+const SIGNER_FIELDS = ['full_name', 'email', 'whatsapp_phone_number', 'phone', 'cpf', 'government_id'] as const;
 
 /** Validate a create payload without performing a request. */
 export function validateCreateSignerPayload(payload: ICreateSignerPayload): void {
@@ -360,7 +385,7 @@ export function validateCreateSignerPayload(payload: ICreateSignerPayload): void
         throw new ValidationError('full_name is required');
     }
     const phone = payload.whatsapp_phone_number ?? payload.phone;
-    if (payload.email !== undefined && !isEmail(payload.email)) {
+    if (payload.email != null && !isEmail(payload.email)) {
         throw new ValidationError('Invalid email address', { email: payload.email });
     }
     validateOptionalPhone(phone);
@@ -411,15 +436,15 @@ function updatePhone(payload: IUpdateSignerPayload): string | null | undefined {
     return payload.whatsapp_phone_number !== undefined ? payload.whatsapp_phone_number : payload.phone;
 }
 
-function validateOptionalDigits(value: string | undefined, field: 'cpf' | 'government_id'): void {
-    if (value === undefined) return;
+function validateOptionalDigits(value: string | null | undefined, field: 'cpf' | 'government_id'): void {
+    if (value == null) return;
     if (typeof value !== 'string' || value.replace(/\D/g, '').length === 0) {
         throw new ValidationError(`${field} must contain digits`);
     }
 }
 
-function validateOptionalPhone(value: string | undefined): void {
-    if (value === undefined) return;
+function validateOptionalPhone(value: string | null | undefined): void {
+    if (value == null) return;
     if (!isPhoneNumber(value)) {
         throw new ValidationError('whatsapp_phone_number must be a phone number');
     }

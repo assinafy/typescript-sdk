@@ -283,27 +283,24 @@ const { recipient } = await client.documents.sendToken(documentId, 'signer@examp
 
 ## Document tags
 
-The published contract specifies existing tag IDs for replace and attach.
-**Check the IDs in the response.** Some servers resolve each supplied string
-as a name and can create a new tag named after the ID. If the IDs differ,
-stop and inspect `listTags()` before making another change. Detach uses the
-actual ID returned for the attachment.
+`addTags()` and `replaceTags()` take tag **names**. The API matches each one to a
+workspace tag, ignoring case, accents and extra spaces, and creates the tag when
+none matches. An ID is read as a name too, so sending one creates a tag called
+after it. `detachTag()` takes the tag's **ID**, which the other two return.
 
 ```ts
 const tag = await client.tags.create({ name: 'Contracts', color: '#ff8800' });
-await client.documents.addTags(documentId, [tag.id]);
-await client.documents.replaceTags(documentId, [tag.id]);
+await client.documents.addTags(documentId, ['Contracts']);
+await client.documents.replaceTags(documentId, ['contracts', '2026-Q1']); // '2026-Q1' is created
 const result = await client.documents.detachTag(documentId, tag.id);
 // result → { detached: true }
 ```
 
 The API accepts a tag color with or without a leading `#` and returns the
-stored six-character value without it. Unknown tag names are not the normal
-attachment input; create or list the tag first and send its ID. An empty array
-passed to `replaceTags` detaches every tag. The SDK sends the supplied strings
-unchanged; it does not retry a successful mutation or translate names to IDs.
+stored six-character value without it. An empty array passed to `replaceTags`
+detaches every tag. `409` means another request is changing the document's tags.
 Use `tags.list({ expand: ['in_use', 'documents_count', 'templates_count', 'default_for_templates_count'] })`
-for usage details. Team visibility affects document counts.
+for usage details; `documents.listTags(id, undefined, { expand })` takes the same list. Team visibility affects document counts.
 
 ## Account branding fields
 

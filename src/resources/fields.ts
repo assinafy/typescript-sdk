@@ -6,11 +6,12 @@ import type {
     IFieldValidateMultipleEntry,
     IFieldValidationMultipleResult,
     IFieldValidationResponse,
+    IIdempotencyOptions,
     IUpdateFieldPayload,
     Logger,
 } from '../types';
 import { ValidationError } from '../errors';
-import { assertNonEmptyString, assertRecord, cleanListParams } from '../utils';
+import { assertNonEmptyString, assertRecord, cleanListParams, idempotencyConfig } from '../utils';
 import { BaseResource } from './base';
 import { withoutCredentials } from '../support/transport';
 
@@ -69,6 +70,9 @@ export class FieldsResource extends BaseResource {
      * characters without outer spaces, control characters, angle brackets or HTML entities.
      * @param payload.display - `radio` or `menu` (default, also for null).
      * @param accountId - Override the client's default account ID.
+     * @param options - `idempotencyKey`: new for each field you mean to create, sent as
+     * `Idempotency-Key`. A retry with the same key returns the first field instead of
+     * creating another, and lets the SDK replay a `429`.
      * @returns The created field definition. Response shape:
      * ```jsonc
      * {
@@ -88,8 +92,10 @@ export class FieldsResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} For missing name, type, account ID, required choices
-     * or malformed field options.
-     * @throws {ApiError} If the API rejects the request (e.g. `400` invalid type).
+     * or malformed field options, or a blank idempotency key.
+     * @throws {ApiError} `400` for an invalid field; `409` with `code`
+     * `IdempotencyKeyInUse` while the first request with that key runs; `404` for
+     * an unknown workspace or a key whose field was deleted.
      *
      * @example
      * ```ts
@@ -99,7 +105,13 @@ export class FieldsResource extends BaseResource {
      * });
      * ```
      */
-    async create(payload: ICreateFieldPayload, accountId?: string): Promise<IFieldDefinition> {
+    async create(
+        payload: ICreateFieldPayload,
+        accountId?: string,
+        options: IIdempotencyOptions = {},
+    ): Promise<IFieldDefinition> {
+        assertRecord(options, 'field options');
+        const config = idempotencyConfig(options.idempotencyKey);
         const body = fieldBody(payload);
         assertNonEmptyString(body.type, 'field type');
         assertNonEmptyString(body.name, 'field name');
@@ -108,7 +120,7 @@ export class FieldsResource extends BaseResource {
         }
         const id = this.accountId(accountId);
         return this.call('Failed to create field definition', () =>
-            this.http.post(`/accounts/${this.pathSegment(id, 'Account ID')}/fields`, body),
+            this.http.post(`/accounts/${this.pathSegment(id, 'Account ID')}/fields`, body, config),
         );
     }
 
@@ -394,7 +406,7 @@ export class FieldsResource extends BaseResource {
      *   { "field_id": "field-name", "type": "text", "success": true, "error_message": "" }
      * ]
      * ```
-     * @throws {ValidationError} If `entries` is empty or the account ID is missing.
+     * @throws {ValidationError} If `entries` is not an array, an entry is malformed or the account ID is missing.
      * @throws {ApiError} `400`, `403`, `404` or `410`, as for {@link FieldsResource.validate}.
      *
      * @example
@@ -411,7 +423,7 @@ export class FieldsResource extends BaseResource {
         entries: IFieldValidateMultipleEntry[],
         options: { signerAccessCode?: string; accountId?: string } = {},
     ): Promise<IFieldValidationMultipleResult[]> {
-        if (!Array.isArray(entries) || !entries.length) throw new ValidationError('entries must be a non-empty array');
+        if (!Array.isArray(entries)) throw new ValidationError('entries must be an array');
         const body = Array.from(entries, entry => {
             assertRecord(entry, 'field validation entry');
             const { field_id, value } = entry;

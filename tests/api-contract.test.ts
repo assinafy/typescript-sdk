@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = '1ea1bf8b1d3c4a64e0dbb633bef7f96e8b0c78cb8031352afee3436cbf9c1ddc';
+const EXPECTED_CONTRACT_FINGERPRINT = '959a4a049b47e0ae8d5d98978b2bf9c2b6f82e2fba33c82559c1a51269a34490';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -120,10 +120,13 @@ function parameter(
 ): Record<string, unknown> | undefined {
     const parameters = at(spec, 'paths', path, method, 'parameters');
     if (!Array.isArray(parameters)) return undefined;
-    return parameters.find(
-        (candidate): candidate is Record<string, unknown> =>
-            isRecord(candidate) && candidate['name'] === name,
-    );
+    return parameters
+        .map((candidate: unknown) => {
+            const ref = at(candidate, '$ref');
+            return typeof ref === 'string' ? at(spec, ...ref.split('/').slice(1)) : candidate;
+        })
+        .find((candidate): candidate is Record<string, unknown> =>
+            isRecord(candidate) && candidate['name'] === name);
 }
 
 function validateProductionStructure(spec: OpenApiDocument): number {
@@ -738,8 +741,9 @@ function validateSigningSurfaces(
     const envelopes = '/v1/accounts/{accountId}/envelopes';
     requireValue(
         sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties')),
-            ['name', 'message', 'reminder', 'max_total_credits', 'signers', 'documents', 'allow_handoff', 'require_signature_image'])
-            && at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'allow_handoff', 'type') === 'boolean'
+            ['name', 'message', 'reminder', 'max_total_credits', 'signers', 'documents', 'allow_handoff', 'require_signature_image',
+                'hide_signers', 'hide_signer_count'])
+            && sameMembers(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'allow_handoff', 'type'), ['boolean', 'null'])
             && sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeCreateRequest'), 'properties', 'signers', 'items', 'properties')),
                 ['id', 'verification_method', 'notification_methods', 'embedded', 'sign_as'])
             && sameMembers(keysOf(at(schemaOf(spec, 'EnvelopeDocumentRequest'), 'properties')),
@@ -771,7 +775,7 @@ function validateSigningSurfaces(
     const assignmentBody = requestSchema(spec, '/v1/documents/{documentId}/assignments', 'post');
     for (const body of [assignmentBody, requestSchema(spec, '/v1/documents/{documentId}/assignments/estimate-cost', 'post')]) {
         const approver = at(body, 'properties', 'approvers', 'items');
-        requireValue(at(body, 'properties', 'allow_handoff', 'type') === 'boolean'
+        requireValue(sameMembers(at(body, 'properties', 'allow_handoff', 'type'), ['boolean', 'null'])
             && sameMembers(at(approver, 'required'), ['id'])
             && sameMembers(at(approver, 'properties', 'verification_method', 'enum'), ['Email', 'Whatsapp']),
         'assignment and estimate approval requirements changed');
@@ -783,7 +787,7 @@ function validateSigningSurfaces(
     const replacement = requestSchema(spec, '/v1/documents/{documentId}/signers/{signerId}/replacement', 'post');
     const handoff = requestSchema(spec, '/v1/signers/handoff', 'post');
     requireValue(sameMembers(at(replacement, 'required'), ['document_ids', 'signer_id', 'reason'])
-        && at(replacement, 'properties', 'max_total_credits', 'type') === 'number'
+        && sameMembers(at(replacement, 'properties', 'max_total_credits', 'type'), ['number', 'null'])
         && sameMembers(at(handoff, 'required'), ['document_ids', 'full_name', 'reason'])
         && [replacement, handoff].every(body => at(body, 'properties', 'reason', 'maxLength') === 255),
     'signer replacement or handoff payload changed');
@@ -933,6 +937,25 @@ function validateSchedulingStructure(spec: OpenApiDocument): number {
                 'allOf', 1, '$ref') === '#/components/schemas/SendConflict',
         `${path} must deduplicate the Idempotency-Key`);
     }
+    for (const path of ['/v1/accounts', ...['documents', 'fields', 'signers', 'tags', 'teams']
+        .map((name) => `/v1/accounts/{accountId}/${name}`)]) {
+        check(at(parameter(spec, path, 'post', 'Idempotency-Key'), 'in') === 'header',
+            `${path} must deduplicate the Idempotency-Key`);
+    }
+    for (const request of [
+        body(assignment), body(`${assignment}/estimate-cost`), body('/v1/documents/{documentId}/scheduled-sends'),
+        body(`${template}/documents`), body(`${template}/documents/estimate-cost`), schemaOf(spec, 'EnvelopeCreateRequest'),
+    ]) {
+        check(['hide_signers', 'hide_signer_count'].every((name) =>
+            sameMembers(at(request, 'properties', name, 'type'), ['boolean', 'null'])), 'every send must accept hidden signers');
+    }
+    for (const request of [body(assignment), schemaOf(spec, 'EnvelopeDocumentRequest')]) {
+        const field = at(request, 'properties', 'entries', 'items', 'properties', 'fields', 'items', 'properties');
+        check(at(field, 'field_name', 'maxLength') === 255
+            && sameMembers(at(field, 'field_required', 'type'), ['boolean', 'null']), 'placed fields must accept a name and a required flag');
+    }
+    check(sameMembers(at(requestSchema(spec, '/v1/accounts/{accountId}/signers/{signerId}', 'put'), 'properties', 'cancel_previous_links', 'type'),
+        ['boolean', 'null']), 'signer updates must accept cancel_previous_links');
     for (const suffix of ['', '/search']) {
         for (const name of ['status', 'method', 'tags', 'sort', 'envelope_id']) {
             check(at(parameter(spec, `/v1/signers/{signerId}/documents${suffix}`, 'get', name), 'in') === 'query',

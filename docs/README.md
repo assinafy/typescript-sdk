@@ -219,7 +219,7 @@ Descoberta e identidade, quando precisar:
 ```ts
 await client.oauth.getProtectedResourceMetadata();    // RFC 9728, na raiz do host da API
 await client.oauth.getAuthorizationServerMetadata();  // RFC 8414, em auth.assinafy.com.br
-await client.oauth.getUserInfo(tokens.access_token);  // claims OIDC; exige `openid`
+await client.oauth.getUserInfo(tokens.access_token);  // claims OIDC; peça `openid` em `scopes`
 ```
 
 ### Permissões (escopos)
@@ -316,15 +316,17 @@ fora porque registra que o signatário visualizou o assignment. Escritas não s�
 padrão, e `PUT` e `PATCH` nunca são. Um `Idempotency-Key` não vazio inscreve um `POST` na repetição do SDK.
 Quando o servidor pede uma espera maior que o teto de repetição (30 s) — o limite diário de e-mails
 a signatários do plano gratuito responde `429 FreePlanEmailLimit` com uma espera de horas —, o
-`ApiError` é lançado na hora. A criação de assignment, de envelope e de documento por
-template deduplica a chave no servidor, então `assignments.create(…, { idempotencyKey })`,
-`envelopes.create(…, { idempotencyKey })` e `documents.createFromTemplate(…, { idempotencyKey })`
-podem ser repetidas com segurança; as demais rotas ignoram o header. Nenhum outro status é retentado.
+`ApiError` é lançado na hora. Os métodos a seguir aceitam `{ idempotencyKey }` e podem ser
+repetidos com segurança, pois a API deduplica a chave: `assignments.create`,
+`envelopes.create`, `documents.createFromTemplate`, `documents.upload`, `workspaces.create`
+e, no terceiro argumento, depois de `accountId`, `signers.create`, `fields.create`,
+`tags.create` e `teams.create`. As demais rotas ignoram o header. Nenhum outro status é retentado.
 
 Guarde a chave antes de enviar e reutilize-a se a resposta se perder. A API devolve o
 resultado da primeira requisição, qualquer que seja o novo corpo, sem enviar nem cobrar de
 novo. `409 IdempotencyKeyInUse` indica que ela ainda está em andamento: aguarde e tente
-outra vez. Em assignments, um token OAuth precisa de `documents:read` para a chave valer.
+outra vez. `404` indica que o item criado com a chave foi excluído. Um token OAuth precisa do
+escopo que lê o item criado (`documents:read` em assignments); sem ele, a chave é ignorada.
 
 ### Fábricas
 
@@ -577,8 +579,8 @@ type SignerShape = {
 };
 ```
 
-Quando há e-mail, `signers.create()` primeiro procura esse endereço no workspace e reaproveita o
-signatário correspondente; uma requisição só com nome ou só com telefone sempre cria um novo.
+Quando um contato do workspace já tem esse e-mail, `signers.create()` o devolve (com OAuth, essa
+busca exige `documents:read`); uma requisição só com nome ou só com telefone sempre cria um novo.
 
 ### 4. Orce, depois peça as assinaturas
 
@@ -854,18 +856,15 @@ await client.documents.getPublic(doc.id);
 // Corpo: { channel: 'email', recipient: 'signer@example.com' } (só e-mail)
 await client.documents.sendToken(doc.id, 'signer@example.com');
 
-// O contrato OpenAPI atual exige IDs de tags já existentes.
-const tagContratos = await client.tags.create({ name: 'Contratos' });
-const tagTrimestre = await client.tags.create({ name: '2026-T1' });
-const tagUrgente = await client.tags.create({ name: 'Urgente' });
-await client.documents.listTags(doc.id);
-await client.documents.replaceTags(doc.id, [tagContratos.id, tagTrimestre.id]); // [] desanexa tudo
-await client.documents.addTags(doc.id, [tagUrgente.id]);                          // acrescenta
-await client.documents.detachTag(doc.id, tagUrgente.id); // → { detached: true }
+// Tags são anexadas pelo nome (criadas quando faltam) e desanexadas pelo ID.
+await client.documents.replaceTags(doc.id, ['Contratos', '2026-T1']); // [] desanexa tudo
+await client.documents.addTags(doc.id, ['Urgente']);                  // acrescenta; devolve todas com seus ids
+await client.documents.detachTag(doc.id, tagId); // → { detached: true }
+await client.documents.listTags(doc.id, undefined, { expand: ['documents_count'] });
 ```
 
-Confira os IDs devolvidos ao anexar tags. Alguns servidores interpretam IDs como
-nomes. Se houver divergência, pare e [confira as tags anexadas](COMPATIBILITY.md#document-tags).
+Os nomes são comparados sem diferenciar maiúsculas nem acentos. Veja as
+[tags de documentos](COMPATIBILITY.md#document-tags).
 
 Os uploads são validados localmente: arquivos `.pdf`, `.doc`, `.docx` e `.odt` de até 25 MB cujos
 bytes começam com a assinatura do formato (`%PDF-`, o cabeçalho ZIP de DOCX/ODT, o cabeçalho OLE de
@@ -938,7 +937,7 @@ fica suspensa enquanto o plano não for elegível.
 | `setPeriod('P12M')` | `{"period":"P12M"}` | Prazo salvo, um entre P3M, P6M, P12M, P24M e P60M |
 | `setPeriod(null)` | `{"period":null}` | `{"period":null}` |
 | `keep(documentId)` | Nenhum | `{"deletes_on":null,"kept":true}` preserva o documento permanentemente |
-| `restore(documentId)` | Nenhum | O documento oculto volta ao time com `{"deletes_on":null,"kept":true}` |
+| `restore(documentId)` | Nenhum | Volta a aparecer no time em que está agora, com `{"deletes_on":null,"kept":true}` |
 
 Restaurar um documento visível mantém seu estado. A exclusão manual resulta em
 `404`. Quando a exclusão definitiva começa, a restauração retorna `410`. O hash
@@ -970,7 +969,7 @@ const contrato = await client.contracts.set(documento.id, {
   external_references: [{ system: 'crm', id: '98765' }],
 });
 
-// 2. Leia ou sincronize a carteira. `updated_at` muda após toda alteração.
+// 2. Leia ou sincronize a carteira. `updated_at` tem precisão de segundos.
 const atual = await client.contracts.get(documento.id);
 const vencendo = await client.contracts.list({
   status: ['active'],
@@ -1066,6 +1065,8 @@ await client.signers.update(signerId, {
   full_name: 'Signatário Atualizado',
   government_id: '390.533.447-05', // enviado como informado; a API normaliza a formatação
 });
+// Novo endereço, trocando também os links já enviados ao antigo; depois reenvie a notificação
+await client.signers.update(signerId, { email: 'novo@example.com', cancel_previous_links: true });
 await client.signers.delete(signerId);
 
 const existente = await client.signers.findByEmail('signatario@exemplo.com.br');
@@ -1135,6 +1136,30 @@ await client.signerDocuments.signMultiple([documentId], accessCode);
 
 Sem imagem guardada, `sign()` e `signMultiple()` respondem `400 SignatureMissing` e nada é
 assinado. Vale a imagem que o signatário guardou em um documento anterior.
+
+Defina `hide_signers: true` (planos pagos) para que os signatários não saibam uns dos
+outros: a página, a cópia e as mensagens de cada um omitem os demais. O nome do remetente e
+os nomes escritos no documento continuam visíveis, e aprovadores e destinatários de cópia
+recebem o documento inteiro, mesmo quando também assinam. Acrescente
+`hide_signer_count: true` para ocultar também quantos são. As duas opções valem para
+assignments, envelopes, agendamentos, documentos de template e suas estimativas, mas não
+com signatário de certificado digital (`400`).
+
+Um campo de `collect` pode ter nome e obrigatoriedade próprios em um documento:
+
+```ts
+await client.assignments.create(documentId, {
+  method: 'collect',
+  hide_signers: true,
+  signers: [{ id: primeiroSignerId }, { id: segundoSignerId }],
+  entries: [{ page_id: pageId, fields: [
+    { signer_id: primeiroSignerId, field_id: campoTextoId, field_name: 'Cargo', field_required: false,
+      display_settings: { left: 100, top: 100, width: 300, height: 40, fontSize: 12 } },
+    { signer_id: segundoSignerId, field_id: campoTextoId, // mantém o nome e a regra do campo
+      display_settings: { left: 100, top: 200, width: 300, height: 40, fontSize: 12 } },
+  ] }],
+}, { idempotencyKey: chaveGuardada });
+```
 
 ```ts
 // Lista todos os assignments do workspace.
@@ -1589,8 +1614,8 @@ await client.tags.delete(tag.id, { force: true });        // desanexa de tudo e 
 Anexe/desanexe tags em um documento específico com `client.documents.listTags / replaceTags /
 addTags / detachTag` (veja [Documentos](#documentos)).
 
-O contrato publicado usa IDs para anexar tags: crie ou liste a tag antes e envie o ID dela. Veja a
-[compatibilidade de tags](COMPATIBILITY.md#document-tags).
+Ao anexar, envie nomes de tags; as que faltam são criadas. Ao desanexar, envie o ID da tag.
+Veja as [tags de documentos](COMPATIBILITY.md#document-tags).
 
 ### Workspaces
 
@@ -1665,7 +1690,7 @@ await client.workspaces.delete(contaRestrita, { force: true });
 ### Times
 
 Times separam o que cada um vê no workspace. Um documento, envelope ou template arquivado num time é visto
-pelos seus membros (ou, com `visibility: 'sender'`, só por quem o enviou) e pelos donos; sem time,
+pelos seus membros (ou, com `visibility: 'sender'`, só por quem o enviou, exceto modelos) e pelos donos; sem time,
 todos o veem. Criar times, adicionar membros e arquivar num time exigem o recurso Teams do plano
 (`403 PlanRestricted`); listar, remover e tirar itens de um time, nunca. A gestão de times é só
 dos donos; aplicações OAuth precisam de `teams:read` / `teams:write`.
@@ -1805,18 +1830,14 @@ const endpoint = await client.webhooks.createEndpoint({
 
 const secret = endpoint.secret; // 'whsec_…'; guarde em armazenamento seguro na criação
 await client.webhooks.listEndpoints();                                  // IWebhookEndpoint[]
-await client.webhooks.listEndpoints(undefined, { url: endpoint.url });   // filtro exato por URL
+await client.webhooks.listEndpoints(undefined, { url: 'https://exemplo.com.br/webhooks/assinafy' }); // filtro exato por URL
 await client.webhooks.getEndpoint(endpoint.id);
-await client.webhooks.updateEndpoint(endpoint.id, { is_active: false }); // só os campos enviados
-await client.webhooks.rotateEndpointSecret(endpoint.id); // o segredo antigo para na hora
+// Troca imediata, com o segredo antigo parando na hora: rotateEndpointSecret(endpoint.id).
 // Ou mantenha o segredo antigo assinando junto com o novo por 24 horas durante a troca:
 // → { secret: 'whsec_…', previous_secret_expires_at: '2026-11-12T14:00:00Z' }
-await client.webhooks.rotateEndpointSecret(endpoint.id, undefined, { keep_previous: true });
+const { secret: novoSegredo } = await client.webhooks.rotateEndpointSecret(endpoint.id, undefined, { keep_previous: true }); // guarde-o
 // Uma entrega `webhook_test` assinada agora (também a um endpoint retido); 10 a cada 10 minutos.
 const tentativa = await client.webhooks.testEndpoint(endpoint.id); // IWebhookDispatch, kind: 'manual'
-await client.webhooks.deleteEndpoint(endpoint.id);       // libera a vaga do plano
-// Alternativa quando a integração guardou somente a URL:
-// await client.webhooks.deleteEndpointByUrl(endpoint.url);
 
 await client.webhooks.listEventTypes();
 const historico = await client.webhooks.listDispatches({
@@ -1825,7 +1846,13 @@ const historico = await client.webhooks.listDispatches({
   page: 1,
   'per-page': 20,
 }); // { data: IWebhookDispatch[], meta?: PaginationMeta }
-const reenviado = await client.webhooks.retryDispatch(dispatchId); // IWebhookDispatch
+const failed = historico.data.find((item) => item.event !== 'webhook_test'); // Uma entrega de teste não pode ser reenviada
+if (failed) await client.webhooks.retryDispatch(failed.id); // IWebhookDispatch
+
+await client.webhooks.updateEndpoint(endpoint.id, { is_active: false }); // só os campos enviados
+await client.webhooks.deleteEndpoint(endpoint.id);       // libera a vaga do plano
+// Alternativa quando a integração guardou somente a URL:
+// await client.webhooks.deleteEndpointByUrl('https://exemplo.com.br/webhooks/assinafy');
 ```
 
 URLs novas ou alteradas de webhook devem usar HTTPS. `createEndpoint()` devolve `403` quando o
@@ -1837,7 +1864,7 @@ do workspace já usa a mesma `url`. Quando `events` é omitido ou vazio, o SDK e
 segredo uma vez; `false` o descarta.
 
 As rotas anteriores continuam disponíveis e operam sobre o endpoint mais antigo da conta:
-`register()` (cria ou atualiza), `get()` (`IWebhookSubscription | null`) e `inactivate()`.
+`register()` (cria ou atualiza), `get()` (`url` é `null` enquanto não há endpoint) e `inactivate()`.
 
 A Assinafy entrega cada evento como um `POST` HTTP com `Content-Type: application/json`,
 `Connection: close` e os headers `webhook-id` (igual em todas as tentativas do mesmo evento para o
@@ -1847,7 +1874,7 @@ recebem até seis tentativas, separadas por cerca de dez minutos; outros status 
 de dez entregas falhas seguidas, `is_held` fica verdadeiro e o evento perdido mais antigo é testado
 após 3, 15 e 60 minutos, e depois a cada seis horas. O sucesso retoma as entregas e envia os eventos
 perdidos do mais antigo para o mais novo. `retryDispatch()` envia uma vez imediatamente, mesmo
-durante a pausa. O histórico guarda os primeiros 2.000 caracteres da resposta por sete dias.
+durante a pausa. O histórico guarda os primeiros 2.000 bytes da resposta por sete dias.
 
 Cada item do histórico (ou resultado de reenvio) é um `IWebhookDispatch`:
 
@@ -1855,7 +1882,7 @@ Cada item do histórico (ou resultado de reenvio) é um `IWebhookDispatch`:
 type WebhookDispatchShape = {
   resource?: string;
   id: string;
-  event: string;
+  event: string | null;
   activity_id: number;
   endpoint_id?: string | null; // null depois que o endpoint é excluído
   endpoint: string | null;
@@ -2139,8 +2166,10 @@ Além dos códigos citados em cada seção, estas recusas trazem `ApiError.code`
 | `EmailVerificationRequired`, `WhatsappVerificationRequired`, `IdentityVerificationRequired`, `TermsNotAccepted` | `400` | Uma rota do signatário exige essa etapa antes |
 | `SignatureImageInvalid`, `SignatureImageBlank` | `400` | Envio da assinatura: o arquivo não é PNG nem JPEG, ou a imagem está em branco |
 | `InvalidEmail` | `400` | Criação/atualização de signatário ou `confirmData()`: o endereço não pode receber mensagens |
+| `InactiveWorkspaceMember` | `403` | O acesso do membro ao workspace foi desativado |
 | `FreeWorkspaceLimit` | `403` | Criação de um workspace adicional sem plano pago |
 | `FreePlanEmailLimit` | `429` | `scheduledSends.sendNow()` atingiu o limite diário de e-mails a signatários do plano gratuito; leia `Retry-After`. Nada é cobrado, o agendamento continua pendente e o SDK nunca o repete automaticamente |
+| `FreePlanEmailLimitExceeded` | `429` | Só esta requisição convida por e-mail mais signatários do que o plano gratuito permite em um dia; não repita. Nada é enviado nem cobrado |
 
 ## Host da API
 

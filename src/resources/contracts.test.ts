@@ -228,7 +228,6 @@ describe('ContractResource', () => {
             { currency: 'REAL' },
             { start_date: '2026-02-30' },
             { end_date: '999-01-01' },
-            { start_date: '2026-02-02', end_date: '2026-02-01' },
             { auto_renew: 'yes' },
             { renewal_term_months: 0 },
             { renewal_term_months: 601 },

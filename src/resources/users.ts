@@ -64,12 +64,13 @@ export class UserResource extends BaseResource {
     }
 
     /**
-     * Return document-funnel KPIs summed across all accounts the user currently
-     * belongs to (`GET /users/self/stats`).
+     * Return document-funnel KPIs summed across the user's workspaces
+     * (`GET /users/self/stats`), leaving out those where team visibility hides
+     * documents from the user.
      *
      * @param params - Omit for the latest 12 monthly rows. For daily rows pass
      * `{ granularity: 'daily', month: '2026-06' }`.
-     * @returns A zero-filled series, most recent period first:
+     * @returns A zero-filled series: months from the most recent, days from the first:
      * ```jsonc
      * [{
      *   "period": "2026-06",

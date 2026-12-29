@@ -334,7 +334,7 @@ export class WebhookResource extends BaseResource {
      * a row, the endpoint is paused and probed after 3, 15 and 60 minutes, then
      * every six hours. A successful delivery or probe resumes the endpoint and
      * replays missed events oldest first. Response bodies are truncated to
-     * 2,000 characters and delivery entries are retained for seven days. `payload`
+     * 2,000 bytes and delivery entries are retained for seven days. `payload`
      * and `response_body` are `null` unless the caller owns the workspace.
      * OAuth tokens need the `documents:read` scope.
      *
@@ -343,7 +343,9 @@ export class WebhookResource extends BaseResource {
      *   - `event` — restrict to a single {@link WebhookEventType}
      *     (e.g. `'signer_signed_document'`).
      *   - `delivered` — `true`/`false` to filter by delivery success.
-     *   - `from` / `to` — Unix epoch seconds bounding `created_at`.
+     *   - `from` / `to` — Unix epoch seconds bounding `created_at`, both included.
+     *   - `sort` — `created_at` or `delivered`; prefix with `-` for descending
+     *     (default `-created_at`).
      *   - `page` — 1-based page number.
      *   - `per-page` — page size (`per_page` is normalized to `per-page`).
      * @param accountId - Override the client's default account ID.
@@ -370,7 +372,7 @@ export class WebhookResource extends BaseResource {
      *   "kind": "scheduled",
      *   "will_retry": false,
      *   "http_status": 200,
-     *   "response_body": "{ ... }", // receiving endpoint body, max 2,000 chars
+     *   "response_body": "{ ... }", // receiving endpoint body, cut after 2,000 bytes
      *   "error": null,
      *   "created_at": "2026-07-15T20:04:36Z",
      *   "updated_at": "2026-07-15T20:04:36Z"
@@ -438,7 +440,7 @@ export class WebhookResource extends BaseResource {
      *   "kind": "manual",
      *   "will_retry": false,
      *   "http_status": 200,
-     *   "response_body": "{ ... }", // max 2,000 characters
+     *   "response_body": "{ ... }", // cut after 2,000 bytes
      *   "error": null,
      *   "created_at": "2026-07-15T20:04:36Z",
      *   "updated_at": "2026-07-15T20:05:10Z"
@@ -655,8 +657,8 @@ export class WebhookResource extends BaseResource {
      *
      * @param endpointId - The endpoint ID.
      * @param payload - Fields to change; at least one is required. `url`
-     * (absolute HTTPS), `email`, `events`, `name` (string, or `null` to clear),
-     * `is_active` and `signing_enabled`.
+     * (absolute HTTPS; omit an unchanged legacy HTTP address), `email`, `events`,
+     * `name` (string, or `null` to clear), `is_active` and `signing_enabled`.
      * @param accountId - Override the client's default account ID.
      * @returns The updated endpoint:
      * ```jsonc

@@ -138,7 +138,8 @@ For a signer acting in two capacities, include the same contact ID and two disti
 `require_scroll_to_end: true` on creation. A custom signing page must read that
 setting and wait for the signer to reach the end before confirming it.
 Set `require_signature_image: true` to require a drawn or uploaded signature, and pass
-`{ idempotencyKey }` to `assignments.create()` to retry safely after a lost response.
+`{ idempotencyKey }` to creation calls to retry safely after a lost response.
+Set `hide_signers: true` to keep signers from learning about each other (paid plans).
 See [assignment examples](docs/README.en.md#assignments).
 
 ## API resources

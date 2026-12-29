@@ -4,6 +4,7 @@ import type {
     DocumentStatus,
     ICostEstimate,
     ICreateDocumentFromTemplateOptions,
+    IHiddenSignersOptions,
     IDetachDocumentTagResponse,
     IDocumentActivity,
     IDocumentDetailsOptions,
@@ -34,11 +35,11 @@ import {
     assertDocumentArtifactName,
     assertTimestamp,
     assertNonEmptyString,
-    assertOptIn,
     assertRecord,
     cleanListParams,
     expandParam,
     idempotencyConfig,
+    optIns,
     isEmail,
     isPhoneNumber,
     requireIdList,
@@ -46,7 +47,8 @@ import {
 import { BaseResource } from './base';
 import type { DocumentUploadSource } from './upload';
 import { withoutCredentials } from '../support/transport';
-import { projectSignerOptions } from './assignments';
+import { hiddenSigners, projectSignerOptions } from './assignments';
+import { TAG_EXPANSIONS, type TagExpansion } from './tags';
 
 export type { DocumentUploadSource } from './upload';
 
@@ -94,6 +96,8 @@ export interface IDocumentUploadOptions {
     team_id?: string | null;
     /** Override the default account ID configured on the client. */
     accountId?: string;
+    /** New per upload; a retry with the same key returns the first document instead of storing another. */
+    idempotencyKey?: string;
 }
 
 export class DocumentResource extends BaseResource {
@@ -132,6 +136,9 @@ export class DocumentResource extends BaseResource {
      * @param options.team_id - Team to file the document under (sent as a
      * multipart field); `403 PlanRestricted` without the Teams feature.
      * @param options.accountId - Override the client's default workspace.
+     * @param options.idempotencyKey - New for each document you mean to upload, sent as
+     * `Idempotency-Key`. A retry with the same key returns the first document, and
+     * lets the SDK replay a `429`.
      * @returns The created document, freshly uploaded (`status: 'uploaded'`,
      * empty `pages` until `metadata_ready`). Response shape:
      * ```jsonc
@@ -160,8 +167,9 @@ export class DocumentResource extends BaseResource {
      * available, or the API returns no document ID.
      * @throws {ApiError} `400` for a password-protected PDF or one over 2,000
      * pages; `415` for content the API does not recognise as one of the
-     * accepted formats.
-     * An unknown workspace returns `404`.
+     * accepted formats; `409` with `code` `IdempotencyKeyInUse` while the first
+     * upload with that key runs.
+     * An unknown workspace returns `404`, as does a key whose document was deleted.
      *
      * @example
      * ```ts
@@ -180,6 +188,7 @@ export class DocumentResource extends BaseResource {
     ): Promise<IDocumentUploadResponse> {
         assertRecord(options, 'document upload options');
         const accountId = this.accountId(options.accountId);
+        const config = idempotencyConfig(options.idempotencyKey);
         const document = await this.uploadFile<IDocumentUploadResponse>(
             `/accounts/${this.pathSegment(accountId, 'Account ID')}/documents`,
             source,
@@ -188,6 +197,7 @@ export class DocumentResource extends BaseResource {
                 errorLabel: 'Document upload failed',
                 missingId: 'Upload succeeded but no document ID was returned',
             },
+            config,
         );
 
         this.logger.info('Document uploaded', { documentId: document.id });
@@ -524,7 +534,8 @@ export class DocumentResource extends BaseResource {
      * `rejected_by_user`, `expired` — message
      * `Document processing failed with status: <status>`), or the wait times
      * out (`Timeout waiting for document to be ready`).
-     * @throws {ApiError} On a non-retryable `4xx` other than `429`.
+     * @throws {ApiError} On a non-retryable `4xx`, or a `429` whose `Retry-After`
+     * passes the deadline.
      *
      * @example
      * ```ts
@@ -551,6 +562,7 @@ export class DocumentResource extends BaseResource {
 
         while (Date.now() - start < maxWaitMs) {
             attempts++;
+            let waitMs = pollIntervalMs;
             try {
                 const remainingMs = maxWaitMs - (Date.now() - start);
                 const requestTimeoutMs = Math.min(Math.max(Math.ceil(remainingMs), 1), 2_147_483_647);
@@ -568,11 +580,13 @@ export class DocumentResource extends BaseResource {
                 if (err instanceof ValidationError) throw err;
                 // Only transient failures are worth another poll. A 4xx (bad key,
                 // wrong account, deleted document) will never resolve by waiting,
-                // so surface it now instead of masking it as a timeout — 429 is
-                // the exception: it is transient and may carry a Retry-After
-                // hint that the retry interceptor honors.
-                if (err instanceof ApiError && err.statusCode < 500 && err.statusCode !== 429) {
-                    throw err;
+                // so surface it now instead of masking it as a timeout. A 429 is
+                // transient: poll again after the wait it asks for, or surface it
+                // when that wait passes the deadline.
+                if (err instanceof ApiError && err.statusCode < 500) {
+                    const hintMs = (err.rateLimit?.retryAfter ?? 0) * 1000;
+                    if (err.statusCode !== 429 || hintMs > maxWaitMs - (Date.now() - start)) throw err;
+                    waitMs = Math.max(waitMs, hintMs);
                 }
                 this.logger.warn('Error checking document status', {
                     error: err instanceof Error ? err.message : String(err),
@@ -580,7 +594,7 @@ export class DocumentResource extends BaseResource {
             }
             const remainingAfterRequestMs = maxWaitMs - (Date.now() - start);
             if (remainingAfterRequestMs <= 0) break;
-            await sleep(Math.min(pollIntervalMs, remainingAfterRequestMs));
+            await sleep(Math.min(waitMs, remainingAfterRequestMs));
         }
 
         throw new ValidationError('Timeout waiting for document to be ready', {
@@ -807,9 +821,10 @@ export class DocumentResource extends BaseResource {
      * Only documents in a deletable status can be removed — the API returns
      * `400` while the document is still `uploading` / `metadata_processing`
      * (await {@link DocumentResource.waitUntilReady} first) or once it has been
-     * certificated. Deleting a `pending_signature` or `pending_identity_review`
+     * certificated, or once everyone has signed and it awaits its certificate.
+     * Deleting a `pending_signature` or `pending_identity_review`
      * document first cancels it exactly as {@link DocumentResource.cancel}
-     * does — signers and owner are told — then deletes it; use `cancel()` to
+     * does — signers, copy receivers, watchers and owner are told — then deletes it; use `cancel()` to
      * keep the document. A document of an envelope with an open document
      * cannot be deleted on its own: cancel the envelope.
      *
@@ -847,15 +862,16 @@ export class DocumentResource extends BaseResource {
      * identity review (`pending_identity_review`) can be cancelled. It moves to
      * `rejected_by_user`; its signers and owner are told and the cancellation
      * is recorded, while the document, its files and its history stay. Once
-     * every signer has signed, certification is underway and the document can
-     * no longer be cancelled. A document of an open envelope is cancelled with
+     * every signer has signed it can be cancelled only while an identity review
+     * is pending. A document of an open envelope is cancelled with
      * {@link EnvelopeResource.cancel} or taken out with
      * {@link EnvelopeResource.removeDocument}, which also keeps it.
      *
      * Not retried automatically: it notifies people.
      *
      * @param documentId - The document to cancel.
-     * @returns The cancelled document:
+     * @returns The cancelled document, without `pages` or `assignment` (read them
+     * with {@link DocumentResource.details}):
      * ```jsonc
      * {
      *   "resource": "document",
@@ -870,17 +886,6 @@ export class DocumentResource extends BaseResource {
      *   "declined_by": null,
      *   "tags": [],
      *   "team_id": null,                     // team the document is filed under
-     *   "assignment": {
-     *     "id": "assignment_example", "document_id": "1000000000000000000000000001",
-     *     "method": "virtual", "message": null, "expires_at": null, "copy_receivers": [],
-     *     "signers": [{ "id": "signer_example", "full_name": "Example Signer", "completed": false }],
-     *     "items": [{ "id": "item_example", "signer": { "id": "signer_example" },
-     *       "page": null, "field": null, "value": null, "completed": false }],
-     *     "summary": { "signer_count": 1, "completed_count": 0,
-     *       "signers": [{ "id": "signer_example", "completed": false }] }
-     *   },
-     *   "pages": [{ "id": "page_example", "number": 1, "height": 1651, "width": 1275,
-     *     "download_url": "https://api.assinafy.com.br/v1/documents/doc_example/pages/page_example/download" }],
      *   "created_at": "2026-07-19T17:24:43Z",
      *   "updated_at": "2026-07-20T09:02:11Z"
      * }
@@ -891,7 +896,7 @@ export class DocumentResource extends BaseResource {
      * `pending_identity_review`; `403` when a role or OAuth scope
      * (`documents:write`) refuses it; `404` if it does not exist; `409` with
      * `code` `EnvelopeOpen` for a document of an open envelope, or
-     * `DocumentClosed` once every signer has signed.
+     * `DocumentClosed` once every signer has signed and no identity review is pending.
      *
      * @example
      * ```ts
@@ -899,7 +904,7 @@ export class DocumentResource extends BaseResource {
      * console.log(cancelled.status); // 'rejected_by_user'
      * ```
      */
-    async cancel(documentId: string): Promise<IDocumentDetailsResponse> {
+    async cancel(documentId: string): Promise<IRenameDocumentResponse> {
         const id = this.requireId(documentId, 'Document ID');
         this.logger.info('Cancelling document');
         return this.call('Failed to cancel document', () =>
@@ -913,6 +918,8 @@ export class DocumentResource extends BaseResource {
      *
      * @param documentId - The document whose tags to list.
      * @param accountId - Override the client's default account ID.
+     * @param options - `expand`: usage details to include, as in `tags.list()`
+     * (`in_use`, `documents_count`, `templates_count`, `default_for_templates_count`).
      * @returns The attached tags:
      * ```jsonc
      * [
@@ -926,21 +933,29 @@ export class DocumentResource extends BaseResource {
      *   }
      * ]
      * ```
-     * @throws {ValidationError} If `documentId` is missing or no account ID is
-     * available.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ValidationError} If `documentId` is missing, `expand` names another
+     * detail, or no account ID is available.
+     * @throws {ApiError} `404` for an unknown workspace or document.
      *
      * @example
      * ```ts
      * const tags = await client.documents.listTags('doc-1');
+     * const counted = await client.documents.listTags('doc-1', undefined, { expand: ['documents_count'] });
      * ```
      */
-    async listTags(documentId: string, accountId?: string): Promise<ITag[]> {
+    async listTags(
+        documentId: string,
+        accountId?: string,
+        options: { expand?: TagExpansion[] } = {},
+    ): Promise<ITag[]> {
+        assertRecord(options, 'document tag options');
+        const params = expandParam(options.expand, TAG_EXPANSIONS);
         const accId = this.accountId(accountId);
         const docId = this.requireId(documentId, 'Document ID');
         return this.call('Failed to list document tags', () =>
             this.http.get(
                 `/accounts/${this.pathSegment(accId, 'Account ID')}/documents/${this.pathSegment(docId, 'Document ID')}/tags`,
+                { params },
             ),
         );
     }
@@ -949,23 +964,23 @@ export class DocumentResource extends BaseResource {
      * Replace the document's tag set
      * (`PUT /accounts/{accountId}/documents/{documentId}/tags`).
      *
-     * `tags` is an array of tag **IDs**. An empty array detaches all tags. Tag
-     * names are not portable identifiers and should not be used here. This
-     * overwrites the existing set — use
+     * `tags` is an array of tag **names**. Each finds the workspace tag of that
+     * name, ignoring case, accents and extra spaces, or creates it. An ID is read
+     * as a name too, so sending one creates a tag called after it. An empty array
+     * detaches all tags. This overwrites the existing set: use
      * {@link DocumentResource.addTags} to append.
-     * Check returned IDs. Servers that resolve strings as names can create a tag named after an ID.
      *
      * Request body (`application/json`):
      * ```jsonc
      * {
      *   "tags": [
-     *     "tag_example"
+     *     "Contracts"
      *   ]
      * }
      * ```
      *
      * @param documentId - The document to retag.
-     * @param tags - The complete desired set of tag IDs (`[]` clears all).
+     * @param tags - The complete desired set of tag names, up to 64 characters each (`[]` clears all).
      * @param accountId - Override the client's default account ID.
      * @returns The document's tags after the replace:
      * ```jsonc
@@ -976,22 +991,23 @@ export class DocumentResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `tags` is not an array, `documentId` is
      * missing, or no account ID is available.
-     * @throws {ApiError} `400` for invalid tags or `404` for an unknown workspace or document.
+     * @throws {ApiError} `400` for an invalid name, `404` for an unknown workspace
+     * or document, `409` while another request changes the document's tags.
      *
      * @example
      * ```ts
-     * await client.documents.replaceTags('doc-1', ['tag-signed', 'tag-archived']);
+     * await client.documents.replaceTags('doc-1', ['Signed', 'Archived']);
      * await client.documents.replaceTags('doc-1', []); // detach all
      * ```
      */
     async replaceTags(documentId: string, tags: string[], accountId?: string): Promise<ITag[]> {
         const accId = this.accountId(accountId);
         const docId = this.requireId(documentId, 'Document ID');
-        const ids = requireIdList(tags, 'tags');
+        const names = requireIdList(tags, 'tags');
         return this.call('Failed to replace document tags', () =>
             this.http.put(
                 `/accounts/${this.pathSegment(accId, 'Account ID')}/documents/${this.pathSegment(docId, 'Document ID')}/tags`,
-                { tags: ids },
+                { tags: names },
             ),
         );
     }
@@ -1000,22 +1016,21 @@ export class DocumentResource extends BaseResource {
      * Attach additional tags without removing existing ones
      * (`POST /accounts/{accountId}/documents/{documentId}/tags`).
      *
-     * `tags` is a non-empty array of tag **IDs**. Attaching an ID already
-     * present is a no-op. To replace the whole set instead, use
-     * {@link DocumentResource.replaceTags}.
-     * Check returned IDs. Servers that resolve strings as names can create a tag named after an ID.
+     * `tags` is a non-empty array of tag **names**, resolved or created as in
+     * {@link DocumentResource.replaceTags}, which replaces the whole set
+     * instead. Attaching a tag already present changes nothing.
      *
      * Request body (`application/json`):
      * ```jsonc
      * {
      *   "tags": [
-     *     "tag_example"
+     *     "Contracts"
      *   ]
      * }
      * ```
      *
      * @param documentId - The document to tag.
-     * @param tags - Tag IDs to attach (must be non-empty).
+     * @param tags - Tag names to attach (must be non-empty).
      * @param accountId - Override the client's default account ID.
      * @returns The document's tags after the attach:
      * ```jsonc
@@ -1026,22 +1041,23 @@ export class DocumentResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `tags` is empty or not an array,
      * `documentId` is missing, or no account ID is available.
-     * @throws {ApiError} `400` for invalid tags or `404` for an unknown workspace or document.
+     * @throws {ApiError} `400` for an invalid name, `404` for an unknown workspace
+     * or document, `409` while another request changes the document's tags.
      *
      * @example
      * ```ts
-     * await client.documents.addTags('doc-1', ['tag-urgent']);
+     * await client.documents.addTags('doc-1', ['Urgent']);
      * ```
      */
     async addTags(documentId: string, tags: string[], accountId?: string): Promise<ITag[]> {
         const accId = this.accountId(accountId);
         const docId = this.requireId(documentId, 'Document ID');
-        const ids = requireIdList(tags, 'tags');
-        if (!ids.length) throw new ValidationError('tags must not be empty');
+        const names = requireIdList(tags, 'tags');
+        if (!names.length) throw new ValidationError('tags must not be empty');
         return this.call('Failed to add document tags', () =>
             this.http.post(
                 `/accounts/${this.pathSegment(accId, 'Account ID')}/documents/${this.pathSegment(docId, 'Document ID')}/tags`,
-                { tags: ids },
+                { tags: names },
             ),
         );
     }
@@ -1051,8 +1067,9 @@ export class DocumentResource extends BaseResource {
      * (`DELETE /accounts/{accountId}/documents/{documentId}/tags/{tagId}`).
      *
      * Removes the association only — the workspace tag itself is not deleted.
-     * Like {@link DocumentResource.addTags} /
-     * {@link DocumentResource.replaceTags}, this takes the tag's **ID**.
+     * Unlike {@link DocumentResource.addTags} and
+     * {@link DocumentResource.replaceTags}, this takes the tag's **ID**, which
+     * they return.
      *
      * @param documentId - The document to detach from.
      * @param tagId - The ID of the tag to detach.
@@ -1128,6 +1145,8 @@ export class DocumentResource extends BaseResource {
      *     "Contracts"
      *   ],
      *   "require_signature_image": true,
+     *   "hide_signers": true,
+     *   "hide_signer_count": true,
      *   "max_total_credits": 5
      * }
      * ```
@@ -1151,20 +1170,25 @@ export class DocumentResource extends BaseResource {
      * and a valid CPF in `government_id`; estimate the per-signer fee first.
      * @param options - Optional `name`, `message`, `expires_at`,
      * `editor_fields`, `tags`, `team_id`, `require_signature_image`,
-     * `max_total_credits`, `idempotencyKey`.
-     * @param options.name - Generated document display name.
-     * @param options.message - Signing invitation message.
+     * `hide_signers`, `hide_signer_count`, `max_total_credits`, `idempotencyKey`.
+     * @param options.name - Generated document display name, or null for the template's.
+     * @param options.message - Signing invitation message; null or omission sends none (the
+     * template's message is not used).
      * @param options.expires_at - ISO-8601 deadline: date-only (ends at 23:59
      * UTC), date-time without an offset (treated as UTC), or an offset-aware
      * date-time. Unix seconds are also accepted. Null, zero or empty text sets no deadline.
      * @param options.editor_fields - Template editor values as `{ field_id, value }` entries.
+     * A value is non-empty text, a number or `true`.
      * @param options.tags - Tag names attached to the generated document.
      * @param options.team_id - A team template always files documents in its own team.
      * Otherwise choose a team or use null for none.
      * @param options.require_signature_image - Refuse a signature with
      * `400 SignatureMissing` until the signer has a stored signature image.
      * Certificate signers need none. False, null or omission leaves it off.
-     * @param options.max_total_credits - Credit ceiling: the API refuses with
+     * @param options.hide_signers - Paid plans. Hide the signers from each other, as in
+     * `assignments.create()`. Not with a `DigitalCertificate` signer.
+     * @param options.hide_signer_count - Only with `hide_signers: true`: do not tell signers how many they are.
+     * @param options.max_total_credits - Credit ceiling (null for none): the API refuses with
      * `409 CreditCeilingExceeded` when the document would cost more. A cost
      * that rises after acceptance ends the document `failed` instead.
      * @param options.idempotencyKey - Sent as the `Idempotency-Key` header; a
@@ -1203,7 +1227,10 @@ export class DocumentResource extends BaseResource {
      * plan lacks), or `InsufficientScope` (an OAuth token without
      * `documents:write`); `404` if the template does not exist; `409` with
      * `code` `CreditCeilingExceeded` (above `max_total_credits`) or
-     * `IdempotencyKeyInUse` (a request with the same key is still running).
+     * `IdempotencyKeyInUse` (a request with the same key is still running);
+     * `429` with `code` `FreePlanEmailLimit` (wait `Retry-After`, often hours) or
+     * `FreePlanEmailLimitExceeded` (more invitations than a whole day allows: do
+     * not retry); `503` when that limit could not be checked. Nothing is kept or charged.
      *
      * @example
      * ```ts
@@ -1221,13 +1248,13 @@ export class DocumentResource extends BaseResource {
         assertRecord(options, 'template document options');
         const {
             name, message, expires_at, editor_fields, tags: tagNames, team_id, max_total_credits,
-            require_signature_image, idempotencyKey,
+            idempotencyKey,
         } = options;
-        if (name !== undefined && typeof name !== 'string') {
-            throw new ValidationError('name must be a string');
+        if (name != null && typeof name !== 'string') {
+            throw new ValidationError('name must be a string or null');
         }
-        if (message !== undefined && typeof message !== 'string') {
-            throw new ValidationError('message must be a string');
+        if (message != null && typeof message !== 'string') {
+            throw new ValidationError('message must be a string or null');
         }
         if (expires_at != null && expires_at !== '') assertTimestamp(expires_at, 'expires_at');
         const editorFields = editor_fields === undefined
@@ -1236,12 +1263,14 @@ export class DocumentResource extends BaseResource {
         const tags = tagNames === undefined ? undefined : requireIdList(tagNames, 'tags');
         if (team_id !== undefined && team_id !== null) assertNonEmptyString(team_id, 'team_id');
         assertCreditCeiling(max_total_credits);
-        assertOptIn(require_signature_image, 'require_signature_image');
+        // Only the API knows which roles sign, so it judges a hidden certificate signer.
+        const flags = { ...optIns(options, 'require_signature_image'), ...hiddenSigners(options) };
         const config = idempotencyConfig(idempotencyKey);
         const tmplId = this.requireId(templateId, 'Template ID');
         const accId = this.accountId(accountId);
         const body: Record<string, unknown> = {
             signers: normaliseTemplateSigners(signers),
+            ...flags,
         };
         if (name !== undefined) body['name'] = name;
         if (message !== undefined) body['message'] = message;
@@ -1250,7 +1279,6 @@ export class DocumentResource extends BaseResource {
         if (tags !== undefined) body['tags'] = tags;
         if (team_id !== undefined) body['team_id'] = team_id;
         if (max_total_credits !== undefined) body['max_total_credits'] = max_total_credits;
-        if (require_signature_image !== undefined) body['require_signature_image'] = require_signature_image;
         this.logger.info('Creating document from template', { templateId: tmplId, accountId: accId });
         return this.call('Failed to create document from template', () =>
             this.http.post(
@@ -1265,8 +1293,10 @@ export class DocumentResource extends BaseResource {
      * Estimate the credit cost of creating a document from a template
      * (`POST /accounts/{accountId}/templates/{templateId}/documents/estimate-cost`).
      *
-     * A dry run: sends only `{ signers }` and consumes nothing. Use it to check
-     * balances before calling {@link DocumentResource.createFromTemplate}.
+     * A dry run that consumes nothing. Use it to check balances before calling
+     * {@link DocumentResource.createFromTemplate}. Pass the same `embedded` and
+     * hiding options as on creation: they do not change the price, but the API
+     * refuses them here for the same reasons.
      * Estimate the current `DigitalCertificate` fee here; the API returns `400`
      * for a certificate signer when the template has placed signer fields.
      *
@@ -1287,11 +1317,12 @@ export class DocumentResource extends BaseResource {
      *
      * @param templateId - The template that would be instantiated.
      * @param signers - One channel descriptor per template role. Cost requests
-     * use `role_id`, `verification_method`, `notification_methods`, optional `sign_as` and the
+     * use `role_id`, `verification_method`, `notification_methods`, optional `embedded` and `sign_as`, and the
      * role's creation `step`, which the API reads to keep each
      * `DigitalCertificate` signer alone in its step; they send no signer ID,
      * and editor roles are ignored by the cost calculation.
      * @param accountId - Override the client's default account ID.
+     * @param options - `hide_signers` and `hide_signer_count`, as on creation.
      * @returns An {@link ICostEstimate}: `total_credits`, balances, and a
      * per-line `breakdown` of what the operation would consume:
      * ```jsonc
@@ -1324,7 +1355,7 @@ export class DocumentResource extends BaseResource {
      * ```ts
      * const estimate = await client.documents.estimateCostFromTemplate('tmpl_id', [
      *   { role_id: 'role_id', verification_method: 'Email' },
-     * ]);
+     * ], undefined, { hide_signers: true });
      * if (!estimate.has_sufficient_resources) throw new Error(estimate.blocking_reason ?? 'insufficient');
      * ```
      */
@@ -1332,14 +1363,17 @@ export class DocumentResource extends BaseResource {
         templateId: string,
         signers: ITemplateCostSigner[],
         accountId?: string,
+        options: IHiddenSignersOptions = {},
     ): Promise<ICostEstimate> {
+        assertRecord(options, 'template estimate options');
+        const flags = hiddenSigners(options);
         const tmplId = this.requireId(templateId, 'Template ID');
         const accId = this.accountId(accountId);
         const costSigners = normaliseTemplateCostSigners(signers);
         return this.call('Failed to estimate cost from template', () =>
             this.http.post(
                 `/accounts/${this.pathSegment(accId, 'Account ID')}/templates/${this.pathSegment(tmplId, 'Template ID')}/documents/estimate-cost`,
-                { signers: costSigners },
+                { signers: costSigners, ...flags },
             ),
         );
     }
@@ -1362,7 +1396,7 @@ export class DocumentResource extends BaseResource {
      *   "agreement_code": "550E8400-E29B-41D4-A716-446655440000", // printed on the certificate
      *   "status": "certificated",
      *   "page_count": "1",
-     *   "signer_count": "1",
+     *   "signer_count": "1",      // null, as completed_count, when sent with hide_signer_count
      *   "completed_count": 1,
      *   "completed_at": "2023-01-27T19:27:44Z",
      *   "certificated_at": "2023-01-27T19:27:45Z",
@@ -1430,30 +1464,18 @@ export class DocumentResource extends BaseResource {
      * Public, unauthenticated lookup of a document
      * (`GET /public/documents/{documentId}`).
      *
-     * Returns either the full document response or a compact `page_count` /
-     * `created_by` compatibility variant.
+     * Returns what anyone holding the ID may see: its name, page count and who
+     * sent it. Use {@link DocumentResource.details} for its status and signers.
      *
      * @param documentId - The document to look up.
-     * @returns The current document representation:
+     * @returns The public summary:
      * ```jsonc
      * {
      *   "resource": "document",
      *   "id": "1000000000000000000000000001",
-     *   "account_id": "acc_example",
-     *   "template_id": null,
      *   "name": "Service agreement.pdf",
-     *   "status": "pending_signature",
-     *   "artifacts": { "original": "https://…/download/original" },
-     *   "is_closed": false,
-     *   "signing_url": "https://…/sign/10000000…",
-     *   "decline_reason": null,
-     *   "declined_by": null,
-     *   "tags": [],
-     *   "team_id": null,                     // team the document is filed under
-     *   "assignment": null,
-     *   "pages": [],
-     *   "created_at": "2026-07-19T17:24:43Z",
-     *   "updated_at": "2026-07-19T17:24:46Z"
+     *   "page_count": "3",
+     *   "created_by": "Example Sender"       // who sent it, or the workspace
      * }
      * ```
      * @throws {ValidationError} If `documentId` is missing.
@@ -1502,7 +1524,7 @@ export class DocumentResource extends BaseResource {
      *     "resource": "document",
      *     "id": "a1b2c3d4e5f6a7b8c9d0",
      *     "name": "Contract.pdf",
-     *     "page_count": 3,
+     *     "page_count": "3",
      *     "created_by": "Jane Doe"
      *   },
      *   "channel": "email",
@@ -1723,7 +1745,7 @@ function renderConfig(options: IDocumentRenderOptions): {
 
 function normaliseTemplateEditorFields(
     fields: ICreateDocumentFromTemplateOptions['editor_fields'],
-): Array<{ field_id: string; value: string }> {
+): Array<{ field_id: string; value: string | number | true }> {
     if (!Array.isArray(fields)) {
         throw new ValidationError('editor_fields must be an array');
     }
@@ -1731,13 +1753,14 @@ function normaliseTemplateEditorFields(
         if (!field || typeof field !== 'object' || Array.isArray(field)) {
             throw new ValidationError(`Editor field ${index + 1} must be an object`);
         }
-        if (typeof field.field_id !== 'string' || !field.field_id.trim()) {
+        const { field_id, value } = field;
+        if (typeof field_id !== 'string' || !field_id.trim()) {
             throw new ValidationError(`Editor field ${index + 1} requires field_id`);
         }
-        if (typeof field.value !== 'string') {
-            throw new ValidationError(`Editor field ${index + 1} value must be a string`);
+        if ((typeof value !== 'string' || !value) && value !== true && !Number.isFinite(value)) {
+            throw new ValidationError(`Editor field ${index + 1} value must be non-empty text, a finite number or true`);
         }
-        return { field_id: field.field_id, value: field.value };
+        return { field_id, value };
     });
 }
 
@@ -1746,10 +1769,7 @@ function normaliseTemplateCostSigners(signers: ITemplateCostSigner[]): ITemplate
         throw new ValidationError('At least one template role is required for cost estimation');
     }
     return Array.from(signers, (signer, index) => {
-        const role = templateRole(signer, index);
-        // Only template creation takes the embedded flag.
-        delete role.embedded;
-        return role;
+        return templateRole(signer, index);
     });
 }
 

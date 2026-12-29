@@ -92,7 +92,8 @@ export class RetentionResource extends BaseResource {
      * { "deletes_on": null, "kept": true }
      * ```
      * @throws {ValidationError} For a missing or invalid ID.
-     * @throws {ApiError} `401`, `403` for role, token or plan restrictions, `404` for an unknown document.
+     * @throws {ApiError} `401`, `403` for role, token or plan restrictions, `404` for an unknown
+     * document or one already hidden (use `restore()`).
      * @example
      * ```ts
      * await client.retention.keep(documentId);
@@ -132,7 +133,7 @@ export class RetentionResource extends BaseResource {
 
     /**
      * Restore a hidden document (`PUT /accounts/{accountId}/document-retention/hidden/{documentId}/restore`).
-     * Takes no body. Restores the original team and permanently exempts the
+     * Takes no body. Keeps the team the document is filed under now and permanently exempts the
      * document. An already visible document stays unchanged.
      * @param documentId - Document ID from listHidden().
      * @param accountId - Override the client's default workspace.

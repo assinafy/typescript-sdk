@@ -139,7 +139,8 @@ distintos de `sign_as` na estimativa e no assignment. Para exigir a rolagem até
 defina `require_scroll_to_end: true` na criação. Uma tela de assinatura própria deve
 consultar essa opção e aguardar a rolagem antes de confirmá-la.
 Use `require_signature_image: true` para exigir a assinatura desenhada ou enviada e passe
-`{ idempotencyKey }` a `assignments.create()` para repetir com segurança após perder a resposta.
+`{ idempotencyKey }` às chamadas de criação para repetir com segurança após perder a resposta.
+Com `hide_signers: true`, um signatário não fica sabendo dos demais (planos pagos).
 Veja os [exemplos de assignments](docs/README.md#assignments).
 
 ## Recursos da API

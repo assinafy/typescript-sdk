@@ -590,14 +590,15 @@ function validateUniqueWorkflowSignerContacts(payloads: ICreateSignerPayload[]):
     const emails = new Set<string>();
     const phones = new Set<string>();
     for (const payload of payloads) {
-        if (payload.email !== undefined) {
+        if (payload.email != null) {
             const email = payload.email.toLowerCase();
             if (emails.has(email)) {
                 throw new ValidationError('Signer email addresses must be unique');
             }
             emails.add(email);
         }
-        if (payload.whatsapp_phone_number !== undefined) {
+        // The number identifies only a signer without an email; others may share one.
+        if (payload.email == null && payload.whatsapp_phone_number != null) {
             if (phones.has(payload.whatsapp_phone_number)) {
                 throw new ValidationError('Signer WhatsApp numbers must be unique');
             }
@@ -685,7 +686,7 @@ const SOCKET_OVERRIDES = ['socketPath', 'transport', 'lookup'] as const;
  * route deduplicates that key server-side. Otherwise a potentially
  * side-effecting 429 is returned immediately because the server may already
  * have accepted it. A wait longer than the retry cap is never shortened: the
- * 429 is returned at once.
+ * 429 is returned at once, as is `FreePlanEmailLimitExceeded`, which no wait lifts.
  */
 function installRateLimitRetry(http: AxiosInstance, maxRetries: number, logger: Logger): void {
     http.interceptors.response.use(
@@ -696,6 +697,7 @@ function installRateLimitRetry(http: AxiosInstance, maxRetries: number, logger: 
             }
             const config = error.config as RetryableConfig;
             if (!isRetryableRequest(config)) throw error;
+            if ((error.response.data as { code?: unknown } | null)?.code === 'FreePlanEmailLimitExceeded') throw error;
             const attempt = (config._retryCount ?? 0) + 1;
             if (attempt > maxRetries) throw error;
             config._retryCount = attempt;

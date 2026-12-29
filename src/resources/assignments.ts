@@ -1,4 +1,5 @@
 import type {
+    AssignmentVerificationMethod,
     IAssignment,
     IAssignmentApprover,
     IAssignmentEntry,
@@ -9,6 +10,7 @@ import type {
     ICreateAssignmentPayload,
     ICreateAssignmentResponse,
     IEstimateAssignmentCostPayload,
+    IHiddenSignersOptions,
     IDisplaySettings,
     IResendCostEstimate,
     IResendEmailResponse,
@@ -28,12 +30,12 @@ import { ValidationError } from '../errors';
 import {
     assertCreditCeiling,
     assertNonEmptyString,
-    assertOptIn,
     assertTimestamp,
     assertRecord,
     cleanListParams,
     cleanParams,
     idempotencyConfig,
+    optIns,
     requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
@@ -58,11 +60,22 @@ const SIGNER_CAPACITIES = new Set<SignerCapacity>([
 const EMBEDDED_VERIFICATION_METHODS = new Set(['Email', 'Whatsapp', 'Bypass']);
 const AUTOMATIC_REMINDERS = new Set(['daily', 'weekly']);
 
-export function handoffPermission(value: boolean | undefined): boolean | undefined {
-    if (value !== undefined && typeof value !== 'boolean') {
-        throw new ValidationError('allow_handoff must be a boolean');
+/**
+ * The `hide_signers` and `hide_signer_count` to send. A digital certificate
+ * signature names every signer in the shared file, so the two cannot combine.
+ */
+export function hiddenSigners(
+    source: IHiddenSignersOptions,
+    signers: ReadonlyArray<{ verification_method?: AssignmentVerificationMethod }> = [],
+): IHiddenSignersOptions {
+    const flags = optIns(source, 'hide_signers', 'hide_signer_count');
+    if (flags.hide_signer_count && !flags.hide_signers) {
+        throw new ValidationError('hide_signer_count requires hide_signers: true');
     }
-    return value;
+    if (flags.hide_signers && signers.some((signer) => signer.verification_method === 'DigitalCertificate')) {
+        throw new ValidationError('hide_signers cannot be combined with a DigitalCertificate signer');
+    }
+    return flags;
 }
 
 function normaliseApprovers(
@@ -230,6 +243,10 @@ function validateSigningOrder(
             throw new ValidationError(`${label} steps must be contiguous starting at 1`);
         }
     }
+    validateCertificateSteps(signers, label);
+}
+
+function validateCertificateSteps(signers: readonly IAssignmentCostSigner[], label: string): void {
     for (const signer of signers) {
         if (signer.verification_method !== 'DigitalCertificate') continue;
         const peers = signers.filter((candidate) => candidate.step === signer.step);
@@ -273,12 +290,12 @@ function validateDigitalCertificateMethod(
  * @param payload - Assignment method, signer references, and optional message,
  * expiration, copy-receiver signer IDs, or collect-field placements.
  * @returns A JSON-ready body shaped as
- * `{ method, signers?: [{ id, verification_method?, notification_methods?, embedded?, step?, sign_as? }], approvers?, allow_handoff?, message?, expires_at?, copy_receiver_ids?, reminder?, require_scroll_to_end?, require_signature_image?, entries?, max_total_credits? }`
+ * `{ method, signers?: [{ id, verification_method?, notification_methods?, embedded?, step?, sign_as? }], approvers?, allow_handoff?, message?, expires_at?, copy_receiver_ids?, reminder?, require_scroll_to_end?, require_signature_image?, hide_signers?, hide_signer_count?, entries?, max_total_credits? }`
  * (`signers` absent only for a collect assignment that names none);
  * `copy_receivers` goes on the wire as `copy_receiver_ids`.
  * @throws {ValidationError} If a virtual assignment has no signer, a signer
  * list or reference is malformed, a collect assignment places no field or a
- * field without `display_settings`, or a
+ * field without `display_settings`, or lists a signer without a field, or a
  * `DigitalCertificate` signer is combined with `method: 'collect'`. The last
  * case has `errors.code === 'digital_certificate_requires_virtual_method'`.
  *
@@ -322,20 +339,24 @@ export function buildAssignmentPayload(
                 entries: payload.entries,
             });
         }
-        if (fields.some((field) => field.display_settings === undefined)) {
-            throw new ValidationError('Every collect field requires display_settings');
+        assertPlaced(fields);
+        // Scheduling would accept a listed signer without a field and fail when sending.
+        const placed = new Set(fields.map((field) => field.signer_id));
+        if (normalisedSigners.some(({ id }) => !id || !placed.has(id))) {
+            throw new ValidationError('Each listed collect signer needs at least one field');
         }
     }
     const {
         message, reminder, expires_at, copy_receivers, max_total_credits,
-        require_scroll_to_end, require_signature_image,
     } = payload;
     if (message !== undefined && typeof message !== 'string') {
         throw new ValidationError('message must be a string');
     }
     assertAutomaticReminder(reminder);
-    assertOptIn(require_scroll_to_end, 'require_scroll_to_end');
-    assertOptIn(require_signature_image, 'require_signature_image');
+    const flags = {
+        ...optIns(payload, 'allow_handoff', 'require_scroll_to_end', 'require_signature_image'),
+        ...hiddenSigners(payload, normalisedSigners),
+    };
     // The API reads `null`, `0` and `''` as no deadline; `''` is sent as `null`.
     const expiresAt = expires_at === '' ? null : expires_at;
     if (expiresAt !== undefined && expiresAt !== null) {
@@ -345,15 +366,13 @@ export function buildAssignmentPayload(
         ? undefined
         : requireIdList(copy_receivers, 'copy_receivers');
 
-    // The assignment body (created now or scheduled) is the one whose ceiling may be `null` (none).
-    if (max_total_credits !== null) assertCreditCeiling(max_total_credits);
+    assertCreditCeiling(max_total_credits);
 
     const body = cleanParams({
         method,
         // `collect` may omit signers: the API takes them from the placed fields.
         signers: normalisedSigners.length > 0 ? normalisedSigners : undefined,
         approvers: normaliseApprovers(payload.approvers, normalisedSigners),
-        allow_handoff: handoffPermission(payload.allow_handoff),
         message,
         expires_at: expiresAt,
         // The API reads only `copy_receiver_ids`; a `copy_receivers` key is ignored.
@@ -362,11 +381,16 @@ export function buildAssignmentPayload(
         entries,
         max_total_credits,
     });
-    if (require_scroll_to_end !== undefined) body['require_scroll_to_end'] = require_scroll_to_end;
-    if (require_signature_image !== undefined) body['require_signature_image'] = require_signature_image;
     if (reminder === null) body['reminder'] = null;
     if (expiresAt === null) body['expires_at'] = null;
-    return body;
+    return { ...body, ...flags };
+}
+
+/** Creation places a field only from its `display_settings`; an estimate reads none. */
+export function assertPlaced(fields: IAssignmentEntry['fields']): void {
+    if (fields.some((field) => field.display_settings === undefined)) {
+        throw new ValidationError('Every collect field requires display_settings');
+    }
 }
 
 /**
@@ -376,11 +400,10 @@ export function buildAssignmentPayload(
  * `collect`, the field-placement entries.
  * @returns A JSON-ready `{ method, signers, approvers?, allow_handoff?, entries? }` request body. Signer
  * IDs let the API price a contact with two capacities once. The API
- * keeps every `DigitalCertificate` signer alone in its step when it estimates,
- * so the signing order is checked as it is for creation.
- * @throws {ValidationError} If the estimate has no signer descriptor, or a
- * collect estimate has no placement entry, or the signing order is invalid,
- * or a `DigitalCertificate` signer is combined with `method: 'collect'`. The last case has `errors.code ===
+ * keeps every `DigitalCertificate` signer alone in its step when it estimates;
+ * other step gaps are accepted here and refused on creation.
+ * @throws {ValidationError} If the estimate has no signer descriptor, a
+ * `DigitalCertificate` signer shares a step, or a `DigitalCertificate` signer is combined with `method: 'collect'`. The last case has `errors.code ===
  * 'digital_certificate_requires_virtual_method'`.
  *
  * @example
@@ -407,20 +430,20 @@ export function buildAssignmentEstimatePayload(
     const entries = payload.entries === undefined
         ? undefined
         : normaliseAssignmentEntries(payload.entries);
-    if (method === 'collect' && (!entries || entries.length === 0)) {
-        throw new ValidationError('At least one field-placement entry is required for a collect cost estimate');
-    }
 
     const normalisedSigners = Array.from(signers, normaliseEstimateSigner);
     validateDigitalCertificateMethod(method, normalisedSigners);
-    validateSigningOrder(normalisedSigners, 'assignment cost signers');
-    return cleanParams({
-        method,
-        signers: normalisedSigners,
-        approvers: normaliseApprovers(payload.approvers, normalisedSigners),
-        allow_handoff: handoffPermission(payload.allow_handoff),
-        entries,
-    });
+    validateCertificateSteps(normalisedSigners, 'assignment cost signers');
+    return {
+        ...cleanParams({
+            method,
+            signers: normalisedSigners,
+            approvers: normaliseApprovers(payload.approvers, normalisedSigners),
+            entries,
+        }),
+        ...optIns(payload, 'allow_handoff'),
+        ...hiddenSigners(payload, normalisedSigners),
+    };
 }
 
 function extractSignerRefs(payload: ICreateAssignmentPayload): SignerReference[] {
@@ -536,7 +559,14 @@ export function normaliseAssignmentEntries(entries: unknown): IAssignmentEntry[]
                     `entry ${entryIndex + 1} field ${fieldIndex + 1}`,
                 );
             }
-            return projected;
+            const name = descriptor['field_name'];
+            if (name !== undefined) {
+                if (name !== null && (typeof name !== 'string' || [...name].length > 255)) {
+                    throw new ValidationError('field_name must be text of at most 255 characters or null');
+                }
+                projected.field_name = name;
+            }
+            return { ...projected, ...optIns(descriptor, 'field_required') };
         });
         return { page_id: pageId, fields };
     });
@@ -724,6 +754,8 @@ export class AssignmentResource extends BaseResource {
      *   "allow_handoff": true,
      *   "require_scroll_to_end": true,
      *   "require_signature_image": true,
+     *   "hide_signers": true,
+     *   "hide_signer_count": true,
      *   "message": "Please sign this document.",
      *   "expires_at": "2027-12-31T23:59:59Z",
      *   "copy_receiver_ids": [
@@ -745,7 +777,8 @@ export class AssignmentResource extends BaseResource {
      * `verification_method` (Email by default or Whatsapp). List a signer ID too.
      * All must approve before signing begins. One rejection stops the document.
      * @param payload.allow_handoff - Paid plans. Let verified, non-embedded Email or
-     * Whatsapp signers transfer once. Original invitation channels and fees apply.
+     * Whatsapp signers transfer once per document; whoever receives it cannot pass it on.
+     * Original invitation channels and fees apply.
      * @param payload.reminder - `daily` or `weekly` automatic e-mail reminders,
      * or `null`/omitted for none. Paid plans only; at most five per signer,
      * sent from 09:00 to 18:00 São Paulo time on weekdays to signers whose
@@ -764,6 +797,11 @@ export class AssignmentResource extends BaseResource {
      * codes and equal channels, step and embedded setting. The contact signs once.
      * @param payload.entries[].fields[].sign_as - With two capacities, label each field
      * and place at least one per capacity.
+     * @param payload.entries[].fields[].field_name - The field's name on this document, up to
+     * 255 characters without HTML; its own when null or omitted.
+     * @param payload.entries[].fields[].field_required - Whether this document needs the
+     * value; the field's own setting when null or omitted. Neither applies to
+     * signature, initial and signatureDate fields, which are always required.
      * @param payload.require_scroll_to_end - Require the signer to scroll to the end.
      * False, null or omission leaves signing unrestricted.
      * @param payload.require_signature_image - Refuse a signature with
@@ -771,6 +809,12 @@ export class AssignmentResource extends BaseResource {
      * (`signerDocuments.uploadSignature()`); one from an earlier document counts.
      * It matters for `virtual`, since `collect` always needs one. Certificate signers
      * and approvers need none. False, null or omission leaves it off.
+     * @param payload.hide_signers - Paid plans. Hide the signers from each other: each
+     * one's page, copy and messages leave the others out. Not hidden: who sent the
+     * document, names written in it, and anyone from approvers and copy receivers
+     * (a signer who is also a copy receiver gets the whole document). Not with a `DigitalCertificate` signer. False, null or omission leaves it off.
+     * @param payload.hide_signer_count - Only with `hide_signers: true`: do not tell signers
+     * how many they are. `documents.verify()` then returns null counts.
      * @param options - `idempotencyKey`: sent as the `Idempotency-Key` header, new
      * for each assignment you mean to create. A retry with the same key returns the
      * assignment the first request created, as it stands now, and sends and charges
@@ -852,7 +896,7 @@ export class AssignmentResource extends BaseResource {
      * @throws {ValidationError} If `documentId` is missing, a `virtual`
      * request has no signer, a `collect` request places no field, a signer
      * reference is invalid, `DigitalCertificate` is combined with `collect`,
-     * or `reminder`, a signing requirement or the idempotency key is invalid. The certificate case has `errors.code ===
+     * or `reminder`, a signing or hiding option or the idempotency key is invalid. The certificate case has `errors.code ===
      * 'digital_certificate_requires_virtual_method'`.
      * @throws {ApiError} `400` for an invalid assignment or unmet verification
      * precondition; `403` (`PlanRestricted` for a method, Embed, or automatic
@@ -863,7 +907,8 @@ export class AssignmentResource extends BaseResource {
      * first request with that key runs: try again); `429` (`FreePlanEmailLimit`)
      * when the free plan's daily signer e-mail limit has no room for the
      * invitations: `Retry-After` gives the seconds until it has (often hours),
-     * and nothing is created or charged; `503` when the free plan's limit
+     * or `FreePlanEmailLimitExceeded` when they are more than a whole day
+     * allows (do not retry). Nothing is created or charged; `503` when the free plan's limit
      * could not be checked (nothing kept or charged; retry shortly).
      *
      * @example
@@ -907,7 +952,7 @@ export class AssignmentResource extends BaseResource {
      *
      * Estimates without approvers need no signer IDs. Use `{}` for email, or set
      * `verification_method` and `notification_methods`. Optional `step` and
-     * `sign_as` are validated as on creation. Include the same contact ID on
+     * `sign_as` are checked, but gaps between steps are refused only on creation. Include the same contact ID on
      * both entries when estimating a signer acting in two capacities.
      * `DigitalCertificate` remains subject to the feature and identity
      * requirements. It is valid only with `method: 'virtual'`; the SDK refuses
@@ -936,12 +981,14 @@ export class AssignmentResource extends BaseResource {
      * @param documentId - The document the assignment would be created on.
      * @param payload - `method`, signer channel descriptors (required for
      * either method: the API prices the listed signers), and `collect`-mode
-     * `entries`. Send
+     * `entries` (optional here, except for a contact listed twice). Send
      * each signer's creation `step` too: the API keeps every
      * `DigitalCertificate` signer alone in its step when it estimates.
      * @param payload.signers[].id - Contact ID for pricing two capacities together.
      * @param payload.approvers - Price the same reviewers as creation. Include a signer ID.
      * @param payload.allow_handoff - Use the same transfer permission as creation.
+     * @param payload.hide_signers - Checked as on creation; the price stays the same.
+     * @param payload.hide_signer_count - Checked as on creation.
      * @param payload.signers[].embedded - Use the same setting as on creation.
      * @param payload.signers[].sign_as - Capacity for this entry, validated as on creation.
      * @returns an {@link ICostEstimate} with `total_credits`, balances, a
@@ -964,14 +1011,12 @@ export class AssignmentResource extends BaseResource {
      * }
      * ```
      * @throws {ValidationError} If `documentId` is missing, the request has no
-     * signer entry, a `collect` request has no field-placement entry, the
-     * signing order is invalid, or the request combines `DigitalCertificate`
-     * with `collect`.
-     * The last case has `errors.code ===
-     * 'digital_certificate_requires_virtual_method'`.
+     * signer entry, or a `DigitalCertificate` signer shares a step or is combined
+     * with `hide_signers` or `collect` (`errors.code ===
+     * 'digital_certificate_requires_virtual_method'`).
      * @throws {ApiError} `400` for signers, methods or steps creation would
      * refuse, or a document that cannot take an assignment; `403`
-     * (`PlanRestricted` for a method the plan lacks, `FreePlanSignerLimit` for
+     * (`PlanRestricted` for a method or option the plan lacks, `FreePlanSignerLimit` for
      * a free workspace above three signers, `InsufficientScope`); `404` for a
      * document outside the workspace.
      *

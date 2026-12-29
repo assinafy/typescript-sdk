@@ -210,8 +210,8 @@ export interface AssinafyClientOptions {
  */
 export interface ICreateSignerPayload {
     full_name: string;
-    email?: string;
-    whatsapp_phone_number?: string;
+    email?: string | null;
+    whatsapp_phone_number?: string | null;
     /** Compatibility alias normalized to `whatsapp_phone_number` before sending. */
     phone?: string;
     /** Compatibility input the API ignores; use `government_id`. Non-digits are stripped. */
@@ -220,7 +220,13 @@ export interface ICreateSignerPayload {
      * CPF (11 digits) or CNPJ (14 characters, letters allowed). Sent as given;
      * the API strips formatting and returns the normalized value.
      */
-    government_id?: string;
+    government_id?: string | null;
+}
+
+/** Options of a creation route that deduplicates retries. */
+export interface IIdempotencyOptions {
+    /** New for each item you mean to create; a retry with the same key returns the first one. */
+    idempotencyKey?: string;
 }
 
 /** Payload for updating a signer. */
@@ -241,6 +247,12 @@ export interface IUpdateSignerPayload {
      * clears it.
      */
     government_id?: string | null;
+    /**
+     * With a new email or WhatsApp number, also replace the links already sent
+     * to the old one that open with no code to type, except those of a request the
+     * signer already finished. Not while clearing it.
+     */
+    cancel_previous_links?: boolean | null;
 }
 
 /** Signer object as returned by the API. */
@@ -395,11 +407,19 @@ export interface IAssignmentApprover {
     verification_method?: 'Email' | 'Whatsapp';
 }
 
-interface IAssignmentWorkflow {
+/** Keep the signers of a request from learning about each other. */
+export interface IHiddenSignersOptions {
+    /** Paid plans. Hide the signers from each other. Not with a `DigitalCertificate` signer. */
+    hide_signers?: boolean | null;
+    /** Only with `hide_signers: true`: do not tell signers how many they are. */
+    hide_signer_count?: boolean | null;
+}
+
+interface IAssignmentWorkflow extends IHiddenSignersOptions {
     /** Paid plans. All reviewers must approve before the first signing step. */
     approvers?: IAssignmentApprover[];
-    /** Permit one transfer by a verified Email or Whatsapp signer. Defaults to false. */
-    allow_handoff?: boolean;
+    /** Permit one transfer by a verified Email or Whatsapp signer. Null or omission: no. */
+    allow_handoff?: boolean | null;
 }
 
 /** Payload for creating an assignment. */
@@ -487,6 +507,13 @@ export interface IAssignmentEntry {
         sign_as?: SignerCapacity;
         /** Rectangle and presentation metadata for this field. */
         display_settings?: IDisplaySettings;
+        /**
+         * The field's name on this document, up to 255 characters without HTML. Null
+         * or omission keeps its own. Not used for signature, initial or signatureDate fields.
+         */
+        field_name?: string | null;
+        /** Whether this document needs the value. Null or omission keeps the field's own setting. */
+        field_required?: boolean | null;
     }>;
 }
 
@@ -515,7 +542,7 @@ export interface IEstimateAssignmentCostPayload extends IAssignmentWorkflow {
      * the default Email channel.
      */
     signers: IAssignmentCostSigner[];
-    /** Required for `collect`. */
+    /** Optional, except for a contact listed twice on a `collect` request. */
     entries?: IAssignmentEntry[];
 }
 
@@ -620,6 +647,8 @@ export interface IAssignmentItem {
     } | null;
     signer: ISigner;
     field: IFieldDefinition | null;
+    /** Name this document gave the field, already in `field.name`; `null` when it has its own. */
+    field_name?: string | null;
     /** Collect settings or a documented legacy/non-object wire value. */
     display_settings?: AssignmentDisplaySettings;
     /** Captured field value; its wire type depends on the field definition. */
@@ -652,6 +681,10 @@ export interface IAssignment {
     expiration?: string;
     message?: string | null;
     signers: IAssignmentSigner[];
+    /** Present only when sent with `hide_signers`: a signer's code reads only their own entries. */
+    hide_signers?: true;
+    /** Present only when sent with `hide_signer_count`. */
+    hide_signer_count?: true;
     /** Expanded copy-receiver objects returned by the API. */
     copy_receivers?: Array<Record<string, unknown>>;
     items?: IAssignmentItem[];
@@ -890,8 +923,8 @@ export interface IDocumentContract {
     owner_id: string | null;
     metadata: Record<string, string> | null;
     external_references: IDocumentContractExternalReference[];
-    /** Present only when `contracts.list({ expand: 'document' })` is used. */
-    document?: IDocumentDetailsResponse;
+    /** Present with `expand: 'document'` on `contracts.list()` and `listRelated()`; without `pages` or `assignment`. */
+    document?: IRenameDocumentResponse;
     /** Present on single-contract and related-family reads. */
     amendments?: IDocumentContractAmendment[];
     created_at: string;
@@ -967,15 +1000,15 @@ export interface IRenewDocumentContractPayload {
     value?: number | null;
     /** Current contract term; makes a renewal safe to repeat. */
     term?: number;
-    /** Optional optimistic-concurrency value read from the contract. */
-    updated_at?: string;
+    /** Optional optimistic-concurrency value read from the contract; null checks nothing. */
+    updated_at?: string | null;
 }
 
 /** Body accepted by `contracts.terminate()`. */
 export interface ITerminateDocumentContractPayload {
     reason?: string | null;
-    /** Optional optimistic-concurrency value read from the contract. */
-    updated_at?: string;
+    /** Optional optimistic-concurrency value read from the contract; null checks nothing. */
+    updated_at?: string | null;
 }
 
 /** Paginated workspace contract list. */
@@ -1138,8 +1171,24 @@ export interface IDocumentActivity {
     message: string;
     /** Event-specific payload. Object for most events, occasionally `[]` or `null`. */
     payload?: Record<string, unknown> | unknown[] | null;
-    /** Request origin (`ip` / `user-agent`) when available; `null` for system events. */
-    origin: { ip?: string | null; 'user-agent'?: string } | string | null;
+    /** Request origin when available; `null` for system events. */
+    origin: {
+        ip?: string | null;
+        'user-agent'?: string;
+        /** Where the address is, when known: any of these keys. */
+        location?: {
+            city?: string;
+            region?: string;
+            region_code?: string;
+            postal_code?: string;
+            country?: string;
+            continent?: string;
+            latitude?: string;
+            longitude?: string;
+            timezone?: string;
+            metro_code?: string;
+        };
+    } | string | null;
     created_at: string;
 }
 
@@ -1167,6 +1216,8 @@ export interface IListParams {
 /** Query parameters accepted by `signers.list`. */
 export interface ISignerListParams extends IListParams {
     search?: string;
+    /** `full_name` (default) or `updated_at`; prefix with `-` for descending. */
+    sort?: string;
 }
 
 /** Query parameters accepted by `templates.list`. */
@@ -1176,6 +1227,8 @@ export interface ITemplateListParams extends IListParams {
     status?: string | number;
     /** Comma-separated IDs of tags that must all be present. */
     tags?: string;
+    /** Include each template's `default_document_tags`. */
+    expand?: 'default_document_tags' | AnyString;
 }
 
 /**
@@ -1192,9 +1245,9 @@ export interface ICreateWorkspacePayload {
     /** Who signers see as the notification sender (`User` is the API default). */
     notification_sender_type?: NotificationSenderType;
     /** 6-char hex, no leading `#` (e.g. `'ff0066'`). */
-    primary_color?: string;
+    primary_color?: string | null;
     /** 6-char hex, no leading `#` (e.g. `'0066ff'`). */
-    secondary_color?: string;
+    secondary_color?: string | null;
 }
 
 /** Workspace update payload. Colours follow the same 6-char-no-`#` rule as {@link ICreateWorkspacePayload}. */
@@ -1394,7 +1447,8 @@ export interface IWebhookEventTypeInfo {
 export interface IWebhookDispatch {
     resource?: string;
     id: string;
-    event: WebhookDeliveryEventType | AnyString;
+    /** `null` when the activity behind the delivery no longer exists. */
+    event: WebhookDeliveryEventType | AnyString | null;
     activity_id: number;
     /** Endpoint the delivery went to; `null` once that endpoint is deleted. */
     endpoint_id?: string | null;
@@ -1413,7 +1467,7 @@ export interface IWebhookDispatch {
     /** Milliseconds the endpoint took; `null` when no request was sent or before it was measured. */
     duration_ms?: number | null;
     http_status: number | null;
-    /** Receiving endpoint body, truncated by Assinafy to 2,000 characters. */
+    /** Receiving endpoint body, cut by Assinafy after 2,000 bytes. */
     response_body: string | null;
     error: string | null;
     /** ISO-8601 UTC timestamp, e.g. `'2026-07-15T20:04:36Z'`. */
@@ -1459,10 +1513,11 @@ export interface IUploadAndRequestSignaturesSigner {
 
 /** Template role definition. */
 export interface ITemplateRole {
+    /** Only when a role is created or updated. */
+    resource?: string;
     id: string;
     name: string;
-    /** Role kind, e.g. `Editor` or `Signer`. */
-    assignment_type?: string;
+    assignment_type?: 'Editor' | 'Signer' | 'CopyReceiver' | AnyString;
     created_at?: string;
     updated_at?: string;
     [key: string]: unknown;
@@ -1569,8 +1624,6 @@ export interface ITemplateSigner extends ITemplateCostSigner {
     name?: string;
     /** E.164 number, or a Brazilian one without `+`, used when the email does not match an existing signer. */
     whatsapp_phone_number?: string;
-    /** Sign inside your app (see {@link SignerReference}); Email, Whatsapp or Bypass verification. */
-    embedded?: boolean;
 }
 
 /**
@@ -1580,6 +1633,8 @@ export interface ITemplateSigner extends ITemplateCostSigner {
  */
 export interface ITemplateCostSigner {
     role_id: string;
+    /** Sign inside your app (see {@link SignerReference}); Email, Whatsapp or Bypass verification. */
+    embedded?: boolean;
     /** One capacity per signer role. The API ignores it for copy receivers. */
     sign_as?: SignerCapacity | null;
     verification_method?: AssignmentVerificationMethod;
@@ -1588,12 +1643,15 @@ export interface ITemplateCostSigner {
 }
 
 /** Options for creating a document from a template. */
-export interface ICreateDocumentFromTemplateOptions {
-    name?: string;
-    message?: string;
+export interface ICreateDocumentFromTemplateOptions extends IHiddenSignersOptions {
+    /** Null or omission uses the template's name. */
+    name?: string | null;
+    /** Null or omission sends no message; the template's own is not used. */
+    message?: string | null;
     /** ISO date/date-time or Unix seconds. Null, zero or empty text sets no deadline. */
     expires_at?: string | number | null;
-    editor_fields?: Array<{ field_id: string; value: string }>;
+    /** One non-empty value per field placed on the template's editor role. */
+    editor_fields?: Array<{ field_id: string; value: string | number | true }>;
     /**
      * Tag names to attach to the new document. Names that don't exist yet are
      * auto-created; the template's default-document-tags are always merged in.
@@ -1606,9 +1664,9 @@ export interface ICreateDocumentFromTemplateOptions {
     team_id?: string | null;
     /**
      * Refuse with `409 CreditCeilingExceeded` above this many credits. A cost
-     * that rises after acceptance ends the document `failed` instead.
+     * that rises after acceptance ends the document `failed` instead. `null` sets no ceiling.
      */
-    max_total_credits?: number;
+    max_total_credits?: number | null;
     /** Require each non-certificate signer to have a stored signature image before signing. */
     require_signature_image?: boolean | null;
     /** New per document; a retry with the same key returns the first document without charging again. */
@@ -1627,16 +1685,15 @@ export interface IDocumentStatusInfo {
     description?: string;
 }
 
-/** Item returned by `GET /public/documents/{id}`. */
-export interface IPublicDocumentInfo
-    extends Partial<Omit<IDocumentDetailsResponse, 'id' | 'name'>> {
-    resource?: string;
+/** Public document summary, returned by `documents.getPublic()` and `sendToken()`. */
+export interface IPublicDocumentInfo {
+    resource: string;
     id: string;
     name: string;
-    /** Optional compatibility response field. */
-    page_count?: string | number;
-    /** Optional compatibility response field. */
-    created_by?: string;
+    /** Number of pages, as text. */
+    page_count: string;
+    /** Name of who sent it, or of the workspace. */
+    created_by: string;
     [key: string]: unknown;
 }
 
@@ -1651,6 +1708,7 @@ export interface IDocumentVerification {
     agreement_code?: string | null;
     status: DocumentStatus | AnyString | null;
     page_count: string | null;
+    /** `null`, as `completed_count`, for a document sent with `hide_signer_count`. */
     signer_count: string | null;
     completed_count: number | null;
     completed_at: string | null;
@@ -1669,7 +1727,7 @@ export interface IDocumentVerification {
  *
  * ```jsonc
  * {
- *   "document": { "resource": "document", "id": "a1b2…", "name": "Contract.pdf", "page_count": 3, "created_by": "Jane Doe" },
+ *   "document": { "resource": "document", "id": "a1b2…", "name": "Contract.pdf", "page_count": "3", "created_by": "Jane Doe" },
  *   "channel": "email",
  *   "recipient": "signer@example.com"
  * }
@@ -1677,13 +1735,7 @@ export interface IDocumentVerification {
  */
 export interface ISendTokenResult {
     /** Summary of the document the token unlocks. */
-    document: {
-        resource: string;
-        id: string;
-        name: string;
-        page_count: number;
-        created_by: string;
-    };
+    document: IPublicDocumentInfo;
     /** Channel the token was sent through. */
     channel: string;
     /** Address the token was sent to. */
@@ -2128,6 +2180,8 @@ export type IUpdatePushPreferences = Partial<Record<PushPreferenceEvent, boolean
 
 /** An origin allowed to embed the workspace's signing pages. */
 export interface IEmbedOrigin {
+    /** Only when an origin is created or updated. */
+    resource?: string;
     id: string;
     /** Exact `scheme://host[:port]`, lowercased, without a trailing `/` or default port. */
     origin: string;
@@ -2220,18 +2274,18 @@ export interface IEnvelopeDocumentInput {
 }
 
 /** Body for `POST /accounts/{accountId}/envelopes` and its cost estimate. */
-export interface ICreateEnvelopePayload {
+export interface ICreateEnvelopePayload extends IHiddenSignersOptions {
     /** 1–255 characters without `<`; replaces document names in invitations. */
     name: string;
     message?: string | null;
     /** Paid plans. Allow one transfer of a verified signer's pending documents together. */
-    allow_handoff?: boolean;
+    allow_handoff?: boolean | null;
     /** Automatic e-mail reminders for the whole envelope; `null` or omission disables them. */
     reminder?: AutomaticReminderFrequency | null;
     /** Require a stored signature image on every document, later additions included. Certificate signers need none. */
     require_signature_image?: boolean | null;
-    /** Refuse with `409 CreditCeilingExceeded` when the total would exceed it. Ignored by the estimate. */
-    max_total_credits?: number;
+    /** Refuse with `409 CreditCeilingExceeded` when the total would exceed it. Null sets no ceiling. Ignored by the estimate. */
+    max_total_credits?: number | null;
     /** 1–20 signers; each must be on at least one document. */
     signers: IEnvelopeSignerInput[];
     /** 1–20 documents, in envelope order. */
@@ -2240,8 +2294,8 @@ export interface ICreateEnvelopePayload {
 
 /** Body for `POST /accounts/{accountId}/envelopes/{envelopeId}/documents`. */
 export interface IAddEnvelopeDocumentPayload extends IEnvelopeDocumentInput {
-    /** Refuse with `409 CreditCeilingExceeded` when this document costs more. */
-    max_total_credits?: number;
+    /** Refuse with `409 CreditCeilingExceeded` when this document costs more; null sets no ceiling. */
+    max_total_credits?: number | null;
 }
 
 /** Body for `PATCH /accounts/{accountId}/envelopes/{envelopeId}`; send only what changes. */
@@ -2324,8 +2378,8 @@ interface ISignerTransfer {
 /** Sender replacement with an existing workspace contact. */
 export interface IReplaceSignerPayload extends ISignerTransfer {
     signer_id: string;
-    /** Maximum invitation cost, including zero. */
-    max_total_credits?: number;
+    /** Maximum invitation cost, including zero; null sets no ceiling. */
+    max_total_credits?: number | null;
 }
 
 /** A verified signer must supply a new recipient for every channel in the preview. */
@@ -2442,12 +2496,12 @@ export interface ITeam {
 export interface ICreateTeamPayload {
     /** Up to 64 characters. */
     name: string;
-    /** Defaults to `team`. */
-    visibility?: TeamVisibility;
+    /** Defaults to `team`, also for null. */
+    visibility?: TeamVisibility | null;
 }
 
 /** Body of `teams.update()`: only the fields that change. */
-export type IUpdateTeamPayload = Partial<ICreateTeamPayload>;
+export type IUpdateTeamPayload = { name?: string; visibility?: TeamVisibility };
 
 /**
  * A member's credentials in the workspace and whether each sees every team

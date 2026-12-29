@@ -1,10 +1,14 @@
-import type { ICreateTagPayload, IDeleteTagResponse, ITag, IUpdateTagPayload } from '../types';
+import type { ICreateTagPayload, IDeleteTagResponse, IIdempotencyOptions, ITag, IUpdateTagPayload } from '../types';
 import { ValidationError } from '../errors';
-import { assertNonEmptyString, assertRecord, cleanListParams, expandParam } from '../utils';
+import { assertNonEmptyString, assertRecord, cleanListParams, expandParam, idempotencyConfig } from '../utils';
 import { BaseResource } from './base';
 
-const TAG_EXPANSIONS = ['in_use', 'documents_count', 'templates_count', 'default_for_templates_count'] as const;
-const TAG_EXPANSION_SET = new Set(TAG_EXPANSIONS);
+/** Usage details that tag lists can include. */
+export type TagExpansion = 'in_use' | 'documents_count' | 'templates_count' | 'default_for_templates_count';
+
+export const TAG_EXPANSIONS: ReadonlySet<string> = new Set<TagExpansion>([
+    'in_use', 'documents_count', 'templates_count', 'default_for_templates_count',
+]);
 
 /**
  * Workspace-scoped tags used to label documents and templates.
@@ -22,7 +26,7 @@ export class TagResource extends BaseResource {
     /**
      * List the workspace's tags (`GET /accounts/{accountId}/tags`).
      *
-     * Tags come back ordered alphabetically by name, 20 per page by default
+     * Tags come back ordered by name unless `sort` is given, 20 per page by default
      * (at most 50 with `per-page`). Pass an optional case-insensitive `search`
      * substring to filter by name. Only the requested page is returned: ask
      * for `page: 2`, `page: 3`, … until a page holds fewer tags than the page
@@ -30,6 +34,7 @@ export class TagResource extends BaseResource {
      *
      * @param params - Optional filters and paging.
      * @param params.search - Optional case-insensitive tag-name substring.
+     * @param params.sort - `name` (default), `created_at` or `updated_at`; prefix with `-` for descending.
      * @param params.expand - Usage details to include. Document counts and `in_use` reflect team visibility.
      * @param params.page - Page number, starting at 1.
      * @param params.per-page - Tags per page (default 20; a larger value than
@@ -76,7 +81,8 @@ export class TagResource extends BaseResource {
             search?: string;
             page?: number;
             'per-page'?: number;
-            expand?: Array<typeof TAG_EXPANSIONS[number]>;
+            sort?: 'name' | '-name' | 'created_at' | '-created_at' | 'updated_at' | '-updated_at';
+            expand?: TagExpansion[];
         } = {},
         accountId?: string,
     ): Promise<ITag[]> {
@@ -88,8 +94,9 @@ export class TagResource extends BaseResource {
         return this.call('Failed to list tags', () =>
             this.http.get(`/accounts/${this.pathSegment(id, 'Account ID')}/tags`, {
                 params: cleanListParams({
-                    ...expandParam(params.expand, TAG_EXPANSION_SET),
+                    ...expandParam(params.expand, TAG_EXPANSIONS),
                     search: params.search,
+                    sort: params.sort,
                     page: params.page,
                     'per-page': params['per-page'],
                 }),
@@ -116,6 +123,9 @@ export class TagResource extends BaseResource {
      * @param payload - `name` (required, max 64 characters; trimmed with
      * internal whitespace collapsed) and optional `color`.
      * @param accountId - Override the client's default account ID.
+     * @param options - `idempotencyKey`: new for each tag you mean to create, sent as
+     * `Idempotency-Key`. A retry with the same key returns the first tag instead of
+     * creating another, and lets the SDK replay a `429`.
      * @returns The created tag:
      * ```jsonc
      * {
@@ -127,11 +137,12 @@ export class TagResource extends BaseResource {
      *   "updated_at": "2026-07-19T17:24:46Z"
      * }
      * ```
-     * @throws {ValidationError} If `payload` is not an object, `name` is empty,
-     * or no account ID is available.
-     * @throws {ApiError} `409` if a tag with the same name already exists
-     * (case-insensitive).
-     * An unknown workspace returns `404`.
+     * @throws {ValidationError} If `payload` is not an object, `name` or the
+     * idempotency key is empty, or no account ID is available.
+     * @throws {ApiError} `409` if a tag with the same name already exists,
+     * ignoring case and accents, or with `code` `IdempotencyKeyInUse` while the
+     * first request with that key runs. An unknown workspace returns `404`, as
+     * does a key whose tag was deleted.
      *
      * @example
      * ```ts
@@ -139,8 +150,14 @@ export class TagResource extends BaseResource {
      * // → tag.color === 'ff8800'  (the leading '#' is stripped by the API)
      * ```
      */
-    async create(payload: ICreateTagPayload, accountId?: string): Promise<ITag> {
+    async create(
+        payload: ICreateTagPayload,
+        accountId?: string,
+        options: IIdempotencyOptions = {},
+    ): Promise<ITag> {
         assertRecord(payload, 'tag payload');
+        assertRecord(options, 'tag options');
+        const config = idempotencyConfig(options.idempotencyKey);
         assertNonEmptyString(payload.name, 'Tag name');
         validateTagColor(payload.color);
         const id = this.accountId(accountId);
@@ -150,6 +167,7 @@ export class TagResource extends BaseResource {
             this.http.post(
                 `/accounts/${this.pathSegment(id, 'Account ID')}/tags`,
                 body,
+                config,
             ),
         );
     }
@@ -188,8 +206,9 @@ export class TagResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `payload` is not an object, `tagId` is
      * missing, or no account ID is available.
-     * @throws {ApiError} `404` if the tag does not exist; `409` if another tag
-     * already uses the new name.
+     * @throws {ApiError} `403` unless the member is an owner or organizer; `404` if
+     * the tag does not exist; `409` if another tag already uses the new name,
+     * ignoring case and accents.
      *
      * @example
      * ```ts
@@ -205,13 +224,15 @@ export class TagResource extends BaseResource {
     async update(tagId: string, payload: IUpdateTagPayload, accountId?: string): Promise<ITag> {
         assertRecord(payload, 'tag payload');
         if (payload.name !== undefined) assertNonEmptyString(payload.name, 'Tag name');
-        validateTagColor(payload.color);
+        // An empty string clears the color too.
+        const color = payload.color === '' ? null : payload.color;
+        validateTagColor(color);
         const id = this.accountId(accountId);
         const tid = this.requireId(tagId, 'Tag ID');
         // Don't strip `color: null` — null is the documented "clear color" signal.
         const body: Record<string, unknown> = {};
         if (payload.name !== undefined) body['name'] = payload.name;
-        if ('color' in payload) body['color'] = payload.color;
+        if (color !== undefined) body['color'] = color;
         return this.call('Failed to update tag', () =>
             this.http.put(
                 `/accounts/${this.pathSegment(id, 'Account ID')}/tags/${this.pathSegment(tid, 'Tag ID')}`,

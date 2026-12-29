@@ -227,7 +227,7 @@ Discovery and identity, when you need them:
 ```ts
 await client.oauth.getProtectedResourceMetadata();   // RFC 9728, at the host root
 await client.oauth.getAuthorizationServerMetadata(); // RFC 8414, on auth.assinafy.com.br
-await client.oauth.getUserInfo(tokens.access_token); // OIDC claims; needs `openid`
+await client.oauth.getUserInfo(tokens.access_token); // OIDC claims; request `openid` in `scopes`
 ```
 
 ### Scopes
@@ -330,16 +330,17 @@ that the signer viewed the assignment. Writes are not replayed by default, and
 `PUT` and `PATCH` never are. A non-empty `Idempotency-Key` opts a `POST` into SDK replay. When
 the server asks to wait longer than the retry cap (30 s) — the free plan's daily
 signer e-mail limit answers `429 FreePlanEmailLimit` with a wait of hours — the
-`ApiError` is thrown at once instead. Assignment, envelope and template
-document creation deduplicate it server-side, so
-`assignments.create(…, { idempotencyKey })`, `envelopes.create(…, { idempotencyKey })`
-and `documents.createFromTemplate(…, { idempotencyKey })` are safe to retry; other
-routes ignore the header. No other HTTP status is retried.
+`ApiError` is thrown at once instead. These methods take `{ idempotencyKey }` and are
+safe to retry, because the API deduplicates the key: `assignments.create`,
+`envelopes.create`, `documents.createFromTemplate`, `documents.upload`,
+`workspaces.create`, and, as the third argument after `accountId`, `signers.create`,
+`fields.create`, `tags.create` and `teams.create`. Other routes ignore the header. No other HTTP status is retried.
 
 Store the key before sending and reuse it after a lost response. The API then returns
 the first request's result, whatever the new body says, and sends and charges nothing
 again. `409 IdempotencyKeyInUse` means that request is still running, so wait and try
-again. An OAuth token needs `documents:read` for the key to count on assignments.
+again, and `404` means what the key created was deleted. An OAuth token needs the scope
+that reads the created item (`documents:read` for assignments), or its key is ignored.
 
 ### Factories
 
@@ -602,8 +603,8 @@ type SignerShape = {
 };
 ```
 
-When an email is present, `signers.create()` first looks up that email in the
-workspace and reuses the matching signer; a name-only or phone-only request
+When a contact of the workspace already has that email, `signers.create()`
+returns it (this lookup needs `documents:read` with OAuth); a name-only or phone-only request
 always creates a new signer.
 
 ### 4. Price, then request signatures
@@ -888,18 +889,14 @@ await client.documents.getPublic(doc.id);
 // Body: { channel: 'email', recipient: 'signer@example.com' } (email only)
 await client.documents.sendToken(doc.id, 'signer@example.com');
 
-// The current OpenAPI contract requires existing tag IDs.
-const contractsTag = await client.tags.create({ name: 'Contracts' });
-const quarterTag = await client.tags.create({ name: '2026-Q1' });
-const urgentTag = await client.tags.create({ name: 'Urgent' });
-await client.documents.listTags(doc.id);
-await client.documents.replaceTags(doc.id, [contractsTag.id, quarterTag.id]); // [] detaches all
-await client.documents.addTags(doc.id, [urgentTag.id]);                         // append
-await client.documents.detachTag(doc.id, urgentTag.id); // → { detached: true }
+// Tags attach by name (created when missing) and detach by ID.
+await client.documents.replaceTags(doc.id, ['Contracts', '2026-Q1']); // [] detaches all
+await client.documents.addTags(doc.id, ['Urgent']);                   // append; returns every tag with its id
+await client.documents.detachTag(doc.id, tagId); // → { detached: true }
+await client.documents.listTags(doc.id, undefined, { expand: ['documents_count'] });
 ```
 
-Check the IDs returned by tag writes. Some servers interpret IDs as names.
-Stop on a mismatch and [check the attached tags](COMPATIBILITY.md#document-tags).
+Names match ignoring case and accents. See [document tags](COMPATIBILITY.md#document-tags).
 
 Uploads are validated locally: `.pdf`, `.doc`, `.docx` and `.odt` files up to
 25 MB whose bytes begin with that format's signature (`%PDF-`, the ZIP header
@@ -976,7 +973,7 @@ An ineligible plan pauses erasure until eligibility returns.
 | `setPeriod('P12M')` | `{"period":"P12M"}` | Saved period, one of P3M, P6M, P12M, P24M or P60M |
 | `setPeriod(null)` | `{"period":null}` | `{"period":null}` |
 | `keep(documentId)` | None | `{"deletes_on":null,"kept":true}` permanently exempts the document |
-| `restore(documentId)` | None | A hidden document returns to its team with `{"deletes_on":null,"kept":true}` |
+| `restore(documentId)` | None | Shown again under the team it is filed under now, with `{"deletes_on":null,"kept":true}` |
 
 Restore leaves a visible document unchanged. Manual deletion returns `404`.
 Once erasure starts, restoration returns `410`. A hash can still verify after
@@ -1008,7 +1005,7 @@ const contract = await client.contracts.set(document.id, {
   external_references: [{ system: 'crm', id: '98765' }],
 });
 
-// 2. Read or synchronize the portfolio. `updated_at` moves after every change.
+// 2. Read or synchronize the portfolio. `updated_at` has second precision.
 const current = await client.contracts.get(document.id);
 const endingSoon = await client.contracts.list({
   status: ['active'],
@@ -1111,6 +1108,8 @@ await client.signers.update(signerId, {
   full_name: 'Updated Signer',
   government_id: '390.533.447-05', // sent unchanged; the API normalizes formatting
 });
+// A new address, also replacing the links already sent to the old one; resend the notification after
+await client.signers.update(signerId, { email: 'new@example.com', cancel_previous_links: true });
 await client.signers.delete(signerId);
 
 const existing = await client.signers.findByEmail('signer@example.com');
@@ -1181,6 +1180,29 @@ await client.signerDocuments.signMultiple([documentId], accessCode);
 
 Without a stored image, `sign()` and `signMultiple()` answer `400 SignatureMissing`
 and sign nothing. An image the signer stored for an earlier document counts.
+
+Set `hide_signers: true` (paid plans) so signers do not learn about each other: each
+one's page, copy and messages leave the others out. The sender's name and any name
+written in the document still show, and approvers and copy receivers get the whole
+document, also when they are signers. Add `hide_signer_count: true` to
+hide how many they are. Both work on assignments, envelopes, scheduled sends, template
+documents and their estimates, but not with a digital certificate signer (`400`).
+
+A `collect` field can carry its own name and required flag on one document:
+
+```ts
+await client.assignments.create(documentId, {
+  method: 'collect',
+  hide_signers: true,
+  signers: [{ id: firstSignerId }, { id: secondSignerId }],
+  entries: [{ page_id: pageId, fields: [
+    { signer_id: firstSignerId, field_id: textFieldId, field_name: 'Job title', field_required: false,
+      display_settings: { left: 100, top: 100, width: 300, height: 40, fontSize: 12 } },
+    { signer_id: secondSignerId, field_id: textFieldId, // keeps the field's own name and setting
+      display_settings: { left: 100, top: 200, width: 300, height: 40, fontSize: 12 } },
+  ] }],
+}, { idempotencyKey: storedKey });
+```
 
 ```ts
 // List every assignment in the workspace.
@@ -1313,7 +1335,7 @@ if (role === 'approver') {
 Implement `confirmHandoff` in your app. Show every pending document and collect
 a new recipient for the listed channels. A verified, non-embedded Email or
 WhatsApp signer can transfer once when permitted. The workspace pays for the
-new invitation at the original channel rate. Envelopes support handoff and
+new invitation at the current rate of the original channel. Envelopes support handoff and
 exclude reviewers. Scheduled sends inherit the same rules.
 
 The original sender can also select an **existing** contact with the required
@@ -1629,8 +1651,8 @@ await client.tags.delete(tag.id, { force: true });        // detach everywhere, 
 
 Attach/detach tags on a specific document via `client.documents.listTags / replaceTags / addTags / detachTag` (see [Documents](#documents)).
 
-The published attachment contract takes tag IDs: create or list the tag first
-and send its ID. See [document tag compatibility](COMPATIBILITY.md#document-tags).
+Attaching takes tag names and creates the missing ones; detaching takes the tag's ID.
+See [document tags](COMPATIBILITY.md#document-tags).
 
 ### Workspaces
 
@@ -1705,7 +1727,7 @@ await client.workspaces.delete(restrictedAccountId, { force: true });
 ### Teams
 
 Teams split what a workspace sees. A document, envelope or template filed under a team is
-seen by its members (or, with `visibility: 'sender'`, only by its sender) and by
+seen by its members (or, with `visibility: 'sender'`, only by its sender, templates aside) and by
 owners; one under no team is seen by everyone. Creating teams, adding members
 and filing into a team need the Teams plan feature (`403 PlanRestricted`);
 listing, removing and taking items out never do. Team management is
@@ -1847,18 +1869,14 @@ const endpoint = await client.webhooks.createEndpoint({
 
 const secret = endpoint.secret; // 'whsec_…'; store securely at creation
 await client.webhooks.listEndpoints();                                  // IWebhookEndpoint[]
-await client.webhooks.listEndpoints(undefined, { url: endpoint.url });   // exact URL filter
+await client.webhooks.listEndpoints(undefined, { url: 'https://example.com/webhooks/assinafy' }); // exact URL filter
 await client.webhooks.getEndpoint(endpoint.id);
-await client.webhooks.updateEndpoint(endpoint.id, { is_active: false }); // only the fields sent
-await client.webhooks.rotateEndpointSecret(endpoint.id); // the old secret stops at once
+// Rotate at once, the old secret stopping now: rotateEndpointSecret(endpoint.id).
 // Or keep the old secret signing beside the new one for 24 hours while the receiver switches:
 // → { secret: 'whsec_…', previous_secret_expires_at: '2026-11-12T14:00:00Z' }
-await client.webhooks.rotateEndpointSecret(endpoint.id, undefined, { keep_previous: true });
+const { secret: newSecret } = await client.webhooks.rotateEndpointSecret(endpoint.id, undefined, { keep_previous: true }); // store it
 // One signed `webhook_test` delivery now (also to a held endpoint); 10 per 10 minutes.
 const attempt = await client.webhooks.testEndpoint(endpoint.id); // IWebhookDispatch, kind: 'manual'
-await client.webhooks.deleteEndpoint(endpoint.id);       // frees the plan slot
-// Alternative when the integration kept only the registered URL:
-// await client.webhooks.deleteEndpointByUrl(endpoint.url);
 
 await client.webhooks.listEventTypes();
 const history = await client.webhooks.listDispatches({
@@ -1867,7 +1885,13 @@ const history = await client.webhooks.listDispatches({
   page: 1,
   'per-page': 20,
 }); // { data: IWebhookDispatch[], meta?: PaginationMeta }
-const retried = await client.webhooks.retryDispatch(dispatchId); // IWebhookDispatch
+const failed = history.data.find((item) => item.event !== 'webhook_test'); // An endpoint test cannot be retried
+if (failed) await client.webhooks.retryDispatch(failed.id); // IWebhookDispatch
+
+await client.webhooks.updateEndpoint(endpoint.id, { is_active: false }); // only the fields sent
+await client.webhooks.deleteEndpoint(endpoint.id);       // frees the plan slot
+// Alternative when the integration kept only the registered URL:
+// await client.webhooks.deleteEndpointByUrl('https://example.com/webhooks/assinafy');
 ```
 
 New or changed webhook URLs must use HTTPS. `createEndpoint()` returns `403`
@@ -1881,7 +1905,7 @@ when another endpoint of the workspace already uses the same `url`. When
 and returns that new secret once; `false` discards it.
 
 The earlier routes remain and act on the account's oldest endpoint:
-`register()` (create or update), `get()` (`IWebhookSubscription | null`) and
+`register()` (create or update), `get()` (`url` is `null` while there is no endpoint) and
 `inactivate()`.
 
 Assinafy delivers each event as an HTTP `POST` with
@@ -1894,7 +1918,7 @@ other statuses are final. After ten failed deliveries in a row, `is_held`
 becomes true and the oldest missed event is probed after 3, 15, and 60 minutes,
 then every six hours. Success resumes delivery and replays missed events oldest
 first. `retryDispatch()` sends once immediately, even while held. Dispatch
-history keeps the first 2,000 response characters for seven days.
+history keeps the first 2,000 response bytes for seven days.
 
 Each history or retry result is an `IWebhookDispatch`:
 
@@ -1902,7 +1926,7 @@ Each history or retry result is an `IWebhookDispatch`:
 type WebhookDispatchShape = {
   resource?: string;
   id: string;
-  event: string;
+  event: string | null;
   activity_id: number;
   endpoint_id?: string | null; // null once the endpoint is deleted
   endpoint: string | null;
@@ -2188,8 +2212,10 @@ Besides the codes named in each section, these refusals carry an
 | `EmailVerificationRequired`, `WhatsappVerificationRequired`, `IdentityVerificationRequired`, `TermsNotAccepted` | `400` | A signer route needs that step first |
 | `SignatureImageInvalid`, `SignatureImageBlank` | `400` | Signature upload: the file is not PNG or JPEG, or the image is blank |
 | `InvalidEmail` | `400` | Signer create/update or `confirmData()`: the address cannot receive messages |
+| `InactiveWorkspaceMember` | `403` | The member's access to the workspace was deactivated |
 | `FreeWorkspaceLimit` | `403` | Creating an additional workspace without a paid plan |
 | `FreePlanEmailLimit` | `429` | `scheduledSends.sendNow()` reached the free plan's daily signer e-mail limit; read `Retry-After`. Nothing is charged, the send stays pending, and the SDK never retries it automatically |
+| `FreePlanEmailLimitExceeded` | `429` | The request alone invites more signers by e-mail than the free plan allows in a day; do not retry. Nothing is sent or charged |
 
 ## API host
 

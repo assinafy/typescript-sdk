@@ -729,8 +729,8 @@ export class OAuthResource extends BaseResource {
      * `null` when their scope was not granted.
      * @throws {ValidationError} If `accessToken` is supplied but empty.
      * @throws {ApiError} `401` when the token is missing, expired or revoked;
-     * `403` when the `openid` scope was not granted — its `WWW-Authenticate`
-     * header names the scope to reconnect with.
+     * `403` with `code` `InsufficientScope` when the `openid` scope was not granted
+     * (there may be no `challenge`: reconnect asking for `openid`).
      *
      * @example
      * ```ts

@@ -69,7 +69,7 @@ describe('FieldsResource', () => {
             name: 'My Field',
             internal_secret: 'do-not-send',
         } as never);
-        expect(calls[0]).toEqual({ method: 'POST', url: '/accounts/acc/fields', body: { type: 'text', name: 'My Field' }, config: undefined });
+        expect(calls[0]).toEqual({ method: 'POST', url: '/accounts/acc/fields', body: { type: 'text', name: 'My Field' }, config: {} });
     });
 
     test('sends choice labels, radio layout and an explicit menu reset', async () => {
@@ -80,7 +80,7 @@ describe('FieldsResource', () => {
         const update = { choices: ['Quarterly', 'Yearly'], display: null, is_required: false };
         await fields.update('f1', update);
         expect(calls).toEqual([
-            { method: 'POST', url: '/accounts/acc/fields', body: field, config: undefined },
+            { method: 'POST', url: '/accounts/acc/fields', body: field, config: {} },
             { method: 'PUT', url: '/accounts/acc/fields/f1', body: update },
         ]);
     });
@@ -124,10 +124,11 @@ describe('FieldsResource', () => {
         expect(result).toEqual({ type: 'text', success: true, error_message: '' });
     });
 
-    test('validateMultiple rejects empty arrays', async () => {
-        const { http } = mockHttp();
+    test('validateMultiple sends an empty batch and rejects holes', async () => {
+        const { http, calls } = mockHttp();
         const fields = new FieldsResource(http, 'acc');
-        await expect(fields.validateMultiple([])).rejects.toThrow(ValidationError);
+        await fields.validateMultiple([]);
+        expect(calls[0]).toMatchObject({ body: [] });
         await expect(fields.validateMultiple(new Array(1))).rejects.toThrow(ValidationError);
     });
 

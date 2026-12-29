@@ -113,12 +113,14 @@ export abstract class BaseResource {
      * @param formOptions - `name` (display name) and optional `team_id`.
      * @param labels - `errorLabel` for the request failure, `missingId` for a
      * `2xx` that returned no id.
+     * @param config - Extra headers, such as an `Idempotency-Key`.
      */
     protected async uploadFile<T extends { id?: string }>(
         path: string,
         source: DocumentUploadSource,
         formOptions: UploadFormOptions,
         labels: { errorLabel: string; missingId: string },
+        config: { headers?: Record<string, string> } = {},
     ): Promise<T> {
         const { buffer, fileName } = await loadSource(source, { maxBytes: MAX_UPLOAD_BYTES });
         validateUpload(buffer, fileName);
@@ -127,7 +129,7 @@ export abstract class BaseResource {
 
         const form = buildUploadForm(buffer, fileName, formOptions);
         const result = await this.call<T>(labels.errorLabel, () =>
-            this.http.post(path, form, { headers: { 'Content-Type': MULTIPART_CONTENT_TYPE } }),
+            this.http.post(path, form, { headers: { ...config.headers, 'Content-Type': MULTIPART_CONTENT_TYPE } }),
         );
 
         if (!result?.id) {

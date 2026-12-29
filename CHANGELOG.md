@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-29
+
+### Added
+
+- Keep signers from learning about each other with `hide_signers`, and hide how many
+  they are with `hide_signer_count`, on assignments, envelopes, scheduled sends,
+  documents created from templates and their cost estimates.
+- Name a placed field and choose whether it is required on one document with
+  `field_name` and `field_required`.
+- Pass `{ idempotencyKey }` when uploading documents and creating workspaces, signers,
+  fields, tags and teams, so a repeated request returns the first result.
+- Replace links already sent to a contact's old address with `cancel_previous_links`
+  on `signers.update()`.
+- Sort tags, include usage details in `documents.listTags()`, and include default
+  document tags in `templates.list()`.
+- Pass `embedded`, `hide_signers` and `hide_signer_count` to
+  `documents.estimateCostFromTemplate()`.
+- Send numbers and `true` as template editor values.
+
+### Changed
+
+- `documents.addTags()` and `replaceTags()` are documented to take tag names, which is
+  how the API reads them. Missing tags are created. `detachTag()` still takes an ID.
+- `documents.getPublic()` is typed as the name, page count and sender the API returns.
+  Page counts there and in `sendToken()` are strings.
+- `IWebhookDispatch.event` can be `null`.
+
+### Fixed
+
+- Accept `null` for `allow_handoff`, credit ceilings, template document names and
+  messages, signer contacts, team visibility and contract `updated_at`.
+- Estimate a `collect` assignment without field placements.
+- Accept `null` colors when creating a workspace.
+- A `429` with `FreePlanEmailLimitExceeded` is thrown at once, since no wait lifts it.
+- Price assignments whose signing steps have gaps.
+- `signers.create()` sends the request before looking for an existing contact, so an
+  idempotency key always returns its own signer and an OAuth token with only
+  `documents:write` can create one. When several contacts share the email, the `400`
+  is thrown instead of picking one.
+- `signers.findByEmail()` throws the `404` of an unknown workspace.
+- `documents.waitUntilReady()` waits as long as a `429` asks.
+- `uploadAndRequestSignatures()` accepts signers with different emails and one phone.
+- A `collect` request needs a field for each listed signer, and envelope fields need
+  `display_settings`, before it can be scheduled.
+- `documents.cancel()` and expanded contract documents are typed without the pages and
+  assignment the API leaves out.
+- The order of a contract's dates is checked by the API, which knows whether the
+  document is a contract or an amendment.
+- `fields.validateMultiple()` accepts an empty list, `tags.update()` an empty color and
+  signers a seven-digit international phone.
+
 ## [4.7.0] - 2026-12-24
 
 ### Added

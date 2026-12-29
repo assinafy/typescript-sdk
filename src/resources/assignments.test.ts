@@ -39,7 +39,8 @@ describe('assignment workflow', () => {
         const resource = new AssignmentResource(http);
         for (const options of [
             { signers: new Array(1) }, { approvers: new Array(1) }, { entries: new Array(1) },
-            { allow_handoff: 1 }, { allow_handoff: null }, { approvers: {} }, { approvers: [null] },
+            { allow_handoff: 1 }, { hide_signers: 'yes' }, { hide_signer_count: true },
+            { hide_signers: null, hide_signer_count: true }, { approvers: {} }, { approvers: [null] },
             { approvers: [{ id: ' ' }] }, { approvers: [{ id: 's' }] }, { approvers: [{ id: 'a' }, { id: 'a' }] },
             { approvers: [{ id: 'r', verification_method: 'Bypass' }] },
         ]) {
@@ -111,7 +112,36 @@ describe('assignment capacities and notification history', () => {
         expect(() => buildAssignmentEstimatePayload({ signers: [{ id: ' ' }] })).toThrow(ValidationError);
     });
 
-    test.each(['require_scroll_to_end', 'require_signature_image'] as const)('accepts a boolean or null %s', (key) => {
+    test('hides signers and their number on every send and estimate, never with a certificate signer', () => {
+        for (const flags of [
+            { hide_signers: true }, { hide_signers: true, hide_signer_count: true },
+            { hide_signers: false, hide_signer_count: false }, { hide_signers: null, hide_signer_count: null },
+        ]) {
+            const payload = { signers: [{ id: 's' }], ...flags };
+            expect(buildAssignmentPayload(payload)).toEqual({ method: 'virtual', ...payload });
+            expect(buildAssignmentEstimatePayload(payload)).toEqual({ method: 'virtual', ...payload });
+        }
+        const certificate = { signers: [{ id: 's', verification_method: 'DigitalCertificate' as const }], hide_signers: true };
+        expect(() => buildAssignmentPayload(certificate)).toThrow(ValidationError);
+        expect(() => buildAssignmentEstimatePayload(certificate)).toThrow(ValidationError);
+    });
+
+    test('names a placed field and sets whether this document requires it', () => {
+        const display_settings = { left: 0, top: 0, width: 1, height: 1, fontSize: 10 };
+        const build = (options: object) => buildAssignmentPayload({
+            method: 'collect', entries: [{ page_id: 'p', fields: [{ signer_id: 's', field_id: 'f', display_settings, ...options }] }],
+        })['entries'];
+        for (const options of [
+            { field_name: 'x'.repeat(255), field_required: false }, { field_name: null, field_required: null }, { field_required: true },
+        ]) {
+            expect(build(options)).toEqual([{ page_id: 'p', fields: [{ signer_id: 's', field_id: 'f', display_settings, ...options }] }]);
+        }
+        for (const invalid of [{ field_name: 1 }, { field_name: 'x'.repeat(256) }, { field_required: 'false' }]) {
+            expect(() => build(invalid)).toThrow(ValidationError);
+        }
+    });
+
+    test.each(['allow_handoff', 'require_scroll_to_end', 'require_signature_image'] as const)('accepts a boolean or null %s', (key) => {
         for (const value of [false, true, null]) {
             expect(buildAssignmentPayload({ signers: ['s'], [key]: value })[key]).toBe(value);
         }
@@ -326,9 +356,18 @@ describe('buildAssignmentPayload', () => {
                 'DigitalCertificate assignment cost signers must be alone in their step',
             );
         }
-        expect(() => buildAssignmentEstimatePayload({ signers: [{ ...certificate, step: 1 }, certificate] })).toThrow(
-            'assignment cost signers must all define step when any signer defines it',
-        );
+        // Step gaps are priced; only creation refuses them.
+        const signers = [{ id: 'a', step: 1 }, { id: 'b', step: 3 }];
+        expect(buildAssignmentEstimatePayload({ signers })).toEqual({ method: 'virtual', signers });
+        expect(() => buildAssignmentPayload({ signers })).toThrow('contiguous');
+    });
+
+    test('a collect assignment places a field for every listed signer', () => {
+        const display_settings = { left: 1, top: 1, width: 10, height: 10, fontSize: 12 };
+        const entries = [{ page_id: 'page-1', fields: [{ signer_id: 'a', field_id: 'f', display_settings }] }];
+        expect(buildAssignmentPayload({ method: 'collect', signers: ['a'], entries })['signers']).toEqual([{ id: 'a' }]);
+        expect(() => buildAssignmentPayload({ method: 'collect', signers: ['a', 'b'], entries }))
+            .toThrow('Each listed collect signer needs at least one field');
     });
 
     test('rejects certificate collect payloads with a stable code', () => {
@@ -426,8 +465,9 @@ describe('buildAssignmentPayload', () => {
         })).toThrow(ValidationError);
     });
 
-    test('requires entries for collect requests', () => {
-        expect(() => buildAssignmentEstimatePayload({ method: 'collect', signers: [{}] })).toThrow(ValidationError);
+    test('requires entries to send a collect request, not to price it', () => {
+        // An estimate prices the listed signers, so its entries are optional.
+        expect(buildAssignmentEstimatePayload({ method: 'collect', signers: [{}] })).toEqual({ method: 'collect', signers: [{}] });
         expect(() => buildAssignmentPayload({ method: 'collect', signers: ['a'] })).toThrow(
             ValidationError,
         );

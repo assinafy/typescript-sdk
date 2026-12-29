@@ -6,6 +6,7 @@ import type {
     IUpdateNotificationPolicyPayload,
     IAccountTheme,
     ICreateWorkspacePayload,
+    IIdempotencyOptions,
     IDocumentStatsParams,
     IDocumentStatsRow,
     IWorkspaceListItem,
@@ -15,7 +16,7 @@ import type {
 } from '../types';
 import { ValidationError } from '../errors';
 import { documentStatsParams } from '../support/stats';
-import { assertBooleanMap, assertNonEmptyString, assertRecord } from '../utils';
+import { assertBooleanMap, assertNonEmptyString, assertRecord, idempotencyConfig } from '../utils';
 import { BaseResource } from './base';
 import { buildFileForm, loadSource, validateFileNotEmpty } from './upload';
 
@@ -61,6 +62,9 @@ export class WorkspaceResource extends BaseResource {
      * optional `notification_sender_type` (`User` or `Account`). Optional brand
      * colours use six hex characters without
      * a leading `#`.
+     * @param options - `idempotencyKey`: new for each workspace you mean to create, sent as
+     * `Idempotency-Key`. A retry with the same key returns the first workspace instead of
+     * creating another, and lets the SDK replay a `429`.
      * @returns The created workspace. Read
      * `roles`, `is_delete_allowed` and `limits` with {@link WorkspaceResource.get}:
      * ```jsonc
@@ -78,7 +82,8 @@ export class WorkspaceResource extends BaseResource {
      * @throws {ApiError} `400` when a colour is not exactly 6 hex characters
      * (or carries a leading `#`); `403` with `code` `FreeWorkspaceLimit` when
      * the user already owns a free workspace and neither owns a paid one nor
-     * has a user contract.
+     * has a user contract; `409` with `code` `IdempotencyKeyInUse` while the first
+     * request with that key runs; `404` when the workspace it created was deleted.
      *
      * @example
      * ```ts
@@ -90,19 +95,24 @@ export class WorkspaceResource extends BaseResource {
      * });
      * ```
      */
-    async create(payload: ICreateWorkspacePayload): Promise<IWorkspaceResponse> {
+    async create(
+        payload: ICreateWorkspacePayload,
+        options: IIdempotencyOptions = {},
+    ): Promise<IWorkspaceResponse> {
         assertRecord(payload, 'workspace payload');
+        assertRecord(options, 'workspace options');
+        const config = idempotencyConfig(options.idempotencyKey);
         assertNonEmptyString(payload.name, 'name');
         validateWorkspaceSender(payload.notification_sender_type);
-        validateWorkspaceColor(payload.primary_color, 'primary_color', false);
-        validateWorkspaceColor(payload.secondary_color, 'secondary_color', false);
+        validateWorkspaceColor(payload.primary_color, 'primary_color');
+        validateWorkspaceColor(payload.secondary_color, 'secondary_color');
         const body: ICreateWorkspacePayload = { name: payload.name };
         if (payload.notification_sender_type !== undefined) {
             body.notification_sender_type = payload.notification_sender_type;
         }
         if (payload.primary_color !== undefined) body.primary_color = payload.primary_color;
         if (payload.secondary_color !== undefined) body.secondary_color = payload.secondary_color;
-        return this.call('Failed to create workspace', () => this.http.post('/accounts', body));
+        return this.call('Failed to create workspace', () => this.http.post('/accounts', body, config));
     }
 
     /**
@@ -664,8 +674,8 @@ export class WorkspaceResource extends BaseResource {
         assertRecord(payload, 'workspace payload');
         if (payload.name !== undefined) assertNonEmptyString(payload.name, 'name');
         validateWorkspaceSender(payload.notification_sender_type);
-        validateWorkspaceColor(payload.primary_color, 'primary_color', true);
-        validateWorkspaceColor(payload.secondary_color, 'secondary_color', true);
+        validateWorkspaceColor(payload.primary_color, 'primary_color');
+        validateWorkspaceColor(payload.secondary_color, 'secondary_color');
         const id = this.requireId(accountId, 'Account ID');
         const body: IUpdateWorkspacePayload = {};
         const requireMfa = payload.require_mfa;
@@ -749,11 +759,11 @@ function validateWorkspaceSender(value: unknown): void {
     }
 }
 
-function validateWorkspaceColor(value: unknown, name: string, nullable: boolean): void {
-    if (value === undefined || (nullable && value === null)) return;
+function validateWorkspaceColor(value: unknown, name: string): void {
+    if (value == null) return;
     if (typeof value !== 'string' || !/^[0-9a-fA-F]{6}$/.test(value)) {
         throw new ValidationError(
-            `${name} must be exactly six hexadecimal characters without a leading #${nullable ? ', or null' : ''}`,
+            `${name} must be exactly six hexadecimal characters without a leading #, or null`,
         );
     }
 }

@@ -228,23 +228,16 @@ export function isEmail(value: unknown): value is string {
     return typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value);
 }
 
-/** Require a syntactically plausible email address at a public boundary. */
-export function assertEmail(value: unknown, label = 'email'): asserts value is string {
-    if (!isEmail(value)) {
-        throw new ValidationError(`${label} must be a valid email address`, { [label]: value });
-    }
-}
-
 /**
  * Plausible `whatsapp_phone_number`: E.164 (`+5511999998888`) or a Brazilian
  * number without `+` (`(11) 99999-8888`), as the API normalizes both. Only
- * digits, spaces, `+`, `-`, `_` and parentheses, and 8 to 15 digits; the API
+ * digits, spaces, `+`, `-`, `_` and parentheses, and 7 to 15 digits; the API
  * decides whether the number exists.
  */
 export function isPhoneNumber(value: unknown): value is string {
     if (typeof value !== 'string' || !/^[\d\s()+_-]+$/u.test(value)) return false;
     const digits = value.replaceAll(/\D/gu, '').length;
-    return digits >= 8 && digits <= 15;
+    return digits >= 7 && digits <= 15;
 }
 
 /**
@@ -373,26 +366,43 @@ export function requireIdList(value: unknown, label: string): string[] {
 
 /**
  * Validate an optional `max_total_credits` ceiling: a finite number of credits,
- * zero or more. The API refuses a send above it with `409 CreditCeilingExceeded`
+ * zero or more; `null` sets none. The API refuses a send above it with `409 CreditCeilingExceeded`
  * and charges nothing.
  */
 export function assertCreditCeiling(value: unknown): void {
-    if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
-        throw new ValidationError('max_total_credits must be a finite number of credits, zero or more');
+    if (value != null && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+        throw new ValidationError('max_total_credits must be a finite number of credits, zero or more, or null');
     }
 }
 
-/** Validate a signing requirement that is on only when `true`; `null` or omission leaves it off. */
-export function assertOptIn(value: unknown, label: string): void {
-    if (value !== undefined && value !== null && typeof value !== 'boolean') {
-        throw new ValidationError(`${label} must be a boolean or null`);
+/** Read the named boolean-or-null options once each and return those given, `null` included. */
+export function optIns<K extends string>(
+    source: { [P in K]?: unknown },
+    ...names: K[]
+): { [P in K]?: boolean | null } {
+    const given: { [P in K]?: boolean | null } = {};
+    for (const name of names) {
+        const value: unknown = source[name];
+        if (value === undefined) continue;
+        if (value !== null && typeof value !== 'boolean') {
+            throw new ValidationError(`${name} must be a boolean or null`);
+        }
+        given[name] = value;
     }
+    return given;
+}
+
+/** Read each named property once, so the values validated are the values sent. */
+export function pick<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
+    return Object.fromEntries(keys.map((key) => [key, source[key]])) as Pick<T, K>;
 }
 
 /**
  * Request config carrying an optional `Idempotency-Key`. Only routes that
- * deduplicate the key server-side (assignment, envelope and template-document
- * creation) accept it; with it, the SDK's 429 replay is safe for those POSTs.
+ * deduplicate the key server-side accept it (creation of a workspace, document,
+ * signer, tag, field, team, assignment, envelope or template document); with
+ * it, the SDK's 429 replay is safe for those POSTs. An OAuth token needs the
+ * scope that reads the created item, or its key is ignored.
  */
 export function idempotencyConfig(key: unknown): { headers?: Record<string, string> } {
     if (key === undefined) return {};

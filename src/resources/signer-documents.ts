@@ -508,7 +508,8 @@ export class SignerDocumentsResource extends BaseResource {
      *   step or is outside the code's envelope, or with `code` `EmailVerificationRequired`,
      *   `WhatsappVerificationRequired`, `IdentityVerificationRequired`, or
      *   `SignerDataUnconfirmed` / `TermsNotAccepted` (a digital-certificate
-     *   signer); nothing is declined then. `401` for an invalid code; `403` for an
+     *   signer). A document that changes meanwhile also answers `400` or `409`
+     *   after earlier ones were declined: read each one before retrying. `401` for an invalid code; `403` for an
      *   approver's code (use `decline()`); `404`
      *   naming listed IDs that do not exist; `410` once the code is closed.
      *

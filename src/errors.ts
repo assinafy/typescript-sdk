@@ -68,13 +68,14 @@ export class ApiError extends AssinafyError {
      *   `SignatureImageBlank`, `InvalidEmail`.
      * - `403`: `PlanRestricted` (offer the upgrade, don't retry),
      *   `FreePlanSignerLimit` (a free workspace above three signers),
-     *   `FreeWorkspaceLimit`, `InsufficientScope`.
+     *   `FreeWorkspaceLimit`, `InsufficientScope`, `InactiveWorkspaceMember`.
      * - `409`: `DocumentNotReady` (retry with backoff), `DocumentClosed` (it
      *   won't reopen: don't retry), `CreditCeilingExceeded`,
      *   `IdempotencyKeyInUse`, `EnvelopeOpen`, `EnvelopeClosed`,
      *   `ContractChanged`, `NoContractTerms`, `SubscriptionChanged`, `TagInUse`.
      * - `429`: `FreePlanEmailLimit` (the free plan's daily signer e-mail limit;
-     *   `rateLimit.retryAfter` can be hours).
+     *   `rateLimit.retryAfter` can be hours), `FreePlanEmailLimitExceeded` (more
+     *   invitations than a whole day allows: don't retry).
      * - `embed_origins_missing` and other lowercase codes on embed refusals.
      *
      * @example

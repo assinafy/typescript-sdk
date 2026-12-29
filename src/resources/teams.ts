@@ -1,6 +1,7 @@
 import type {
     ICreateTeamPayload,
     IEnvelope,
+    IIdempotencyOptions,
     IRenameDocumentResponse,
     ITemplateDetailsResponse,
     ITeam,
@@ -9,15 +10,18 @@ import type {
     ITeamMoveResult,
     IUpdateCredentialReachPayload,
     IUpdateTeamPayload,
+    TeamVisibility,
 } from '../types';
 import { ValidationError } from '../errors';
-import { assertBooleanMap, assertNonEmptyString, assertRecord, cleanParams, requireIdList } from '../utils';
+import { assertBooleanMap, assertNonEmptyString, assertRecord, cleanParams, idempotencyConfig, requireIdList } from '../utils';
 import { BaseResource } from './base';
 
 /**
  * Teams split a workspace's documents, envelopes and templates: an item filed under a
  * team is seen by its members (or only by its sender, per the team's
  * `visibility`) and by owners; an item under no team is seen by everyone.
+ * `sender` visibility covers documents and envelopes: every member of the team
+ * sees its templates.
  *
  * Creating teams, adding members and filing into a team need the Teams plan
  * feature (`403 PlanRestricted`); listing, removing and taking items out of a
@@ -35,7 +39,7 @@ export class TeamResource extends BaseResource {
      * [{
      *   "id": "1000000000000000000000000001",
      *   "name": "Legal",
-     *   "visibility": "team",                   // or "sender": each item seen by its sender (and owners)
+     *   "visibility": "team",                   // or "sender": each document or envelope seen by its sender (and owners)
      *   "member_ids": ["1000000000000000000000000002"],
      *   "created_at": "2026-12-10T12:00:00Z",
      *   "updated_at": "2026-12-10T12:00:00Z"
@@ -60,8 +64,11 @@ export class TeamResource extends BaseResource {
      * Request body: `{ "name": "Legal", "visibility": "team" }`.
      *
      * @param payload - `name` (up to 64 characters) and optional `visibility`
-     * (`team`, the default, or `sender`).
+     * (`team`, the default also for null, or `sender`).
      * @param accountId - Override the client's default account ID.
+     * @param options - `idempotencyKey`: new for each team you mean to create, sent as
+     * `Idempotency-Key`. A retry with the same key returns the first team instead of
+     * creating another, and lets the SDK replay a `429`.
      * @returns The created {@link ITeam}, with an empty `member_ids`:
      * ```jsonc
      * {
@@ -73,21 +80,30 @@ export class TeamResource extends BaseResource {
      *   "updated_at": "2026-12-10T12:00:00Z"
      * }
      * ```
-     * @throws {ValidationError} If `name` is blank.
+     * @throws {ValidationError} If `name` or the idempotency key is blank.
      * @throws {ApiError} `400` for an invalid name or visibility; `403` for a
-     * non-owner or without the Teams feature (`PlanRestricted`).
-     * An unknown workspace returns `404`.
+     * non-owner or without the Teams feature (`PlanRestricted`); `409` with
+     * `code` `IdempotencyKeyInUse` while the first request with that key runs.
+     * An unknown workspace returns `404`, as does a key whose team was deleted.
      *
      * @example
      * ```ts
      * const team = await client.teams.create({ name: 'Legal', visibility: 'sender' });
      * ```
      */
-    async create(payload: ICreateTeamPayload, accountId?: string): Promise<ITeam> {
+    async create(
+        payload: ICreateTeamPayload,
+        accountId?: string,
+        options: IIdempotencyOptions = {},
+    ): Promise<ITeam> {
         assertRecord(payload, 'team payload');
-        const body = teamBody(payload);
+        assertRecord(options, 'team options');
+        const config = idempotencyConfig(options.idempotencyKey);
+        const { name, visibility } = payload;
+        // Null means the default, which only creation has.
+        const body = teamBody({ name, visibility: visibility ?? undefined });
         assertNonEmptyString(body['name'], 'name');
-        return this.call('Failed to create team', () => this.http.post(this.teamsPath(accountId), body));
+        return this.call('Failed to create team', () => this.http.post(this.teamsPath(accountId), body, config));
     }
 
     /**
@@ -160,8 +176,8 @@ export class TeamResource extends BaseResource {
      * Owners only.
      *
      * Request body: `{ "user_ids": ["1000000000000000000000000002"] }`.
-     * The answer lists each added member's credentials so their reach can be
-     * widened or narrowed with {@link TeamResource.setCredentialReach}.
+     * The answer lists the credentials of each member requested, already in the
+     * team or not (none for an OAuth application), so their reach can be widened or narrowed with {@link TeamResource.setCredentialReach}.
      *
      * @param teamId - Team ID.
      * @param userIds - Workspace member user IDs (at least one).
@@ -233,7 +249,8 @@ export class TeamResource extends BaseResource {
      *
      * Request body: `{ "team_id": "1000000000000000000000000004" }`, or
      * `{ "team_id": null }` for no team. Moving into a team needs the Teams
-     * feature; taking items out does not. Scheduled sends of the moved
+     * feature; taking items out does not. Documents hidden by retention move too:
+     * with `null`, restoring one shows it to the whole workspace. Scheduled sends of the moved
      * documents still go at their time.
      *
      * @param teamId - Team whose documents, envelopes and templates move.
@@ -487,7 +504,10 @@ export class TeamResource extends BaseResource {
  * the wire. A blank visibility would fall back to `team` server-side and widen
  * a sender-only team, so only the two values are accepted.
  */
-function teamBody(payload: IUpdateTeamPayload): Record<string, unknown> {
+function teamBody(payload: {
+    name?: string | undefined;
+    visibility?: TeamVisibility | undefined;
+}): Record<string, unknown> {
     const { name, visibility } = payload;
     if (visibility !== undefined && visibility !== 'team' && visibility !== 'sender') {
         throw new ValidationError('visibility must be team or sender');

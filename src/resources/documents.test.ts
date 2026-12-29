@@ -450,6 +450,24 @@ describe('DocumentResource.waitUntilReady error handling', () => {
         expect(calls).toBe(2);
     });
 
+    test('waits as long as a 429 asks, and surfaces it when that passes the deadline', async () => {
+        let calls = 0;
+        const limited = (retryAfter: number) => Object.assign(new ApiError('Too many requests', 429), { rateLimit: { retryAfter } });
+        const poll = (retryAfter: number, maxWaitMs: number) => new DocumentResource({
+            get: async () => {
+                if (++calls === 1) throw limited(retryAfter);
+                return envelope({ id: 'doc-1', status: 'metadata_ready' });
+            },
+        } as unknown as AxiosInstance, 'acc').waitUntilReady('doc-1', { maxWaitMs, pollIntervalMs: 1 });
+
+        const start = Date.now();
+        await poll(1, 5_000);
+        expect(Date.now() - start).toBeGreaterThanOrEqual(990);
+        calls = 0;
+        await expect(poll(45, 5_000)).rejects.toMatchObject({ statusCode: 429 });
+        expect(calls).toBe(1);
+    });
+
     test('still throws ValidationError on a terminal failure status', async () => {
         // 'failed' is a REAL terminal status in FAILED_STATUSES, so this exercises
         // the terminal branch (immediate throw) — not the timeout fallback that a
@@ -764,7 +782,7 @@ describe('DocumentResource.createFromTemplate', () => {
         for (const editor_fields of [
             null,
             [{}],
-            [{ field_id: 'field-1', value: 1 }],
+            [{ field_id: 'field-1', value: {} }],
         ]) {
             await expect(
                 resource.createFromTemplate(
@@ -826,8 +844,10 @@ describe('DocumentResource.estimateCostFromTemplate', () => {
         await new DocumentResource(ax, 'acc').estimateCostFromTemplate(
             'tmpl1',
             [{ role_id: 'role1', id: 'ignored', embedded: true, step: 2 } as never],
+            undefined,
+            { hide_signers: true, hide_signer_count: true },
         );
-        expect(body).toEqual({ signers: [{ role_id: 'role1', step: 2 }] });
+        expect(body).toEqual({ signers: [{ role_id: 'role1', embedded: true, step: 2 }], hide_signers: true, hide_signer_count: true });
         await expect(new DocumentResource(ax, 'acc').estimateCostFromTemplate(
             'tmpl1',
             [{ role_id: 'role1', step: 0 }],
@@ -1100,7 +1120,7 @@ describe('DocumentResource public request contracts', () => {
         ]);
     });
 
-    test('addTags posts a non-empty tag-id array and returns the attached tags', async () => {
+    test('addTags posts a non-empty tag-name array and returns the attached tags', async () => {
         let request: { url: string; body: unknown } | undefined;
         const tags = [{ id: 'tag-1', name: 'Urgent' }];
         const http = {
@@ -1110,10 +1130,10 @@ describe('DocumentResource public request contracts', () => {
             },
         } as unknown as AxiosInstance;
 
-        const result = await new DocumentResource(http, 'acc').addTags('doc-1', ['tag-1']);
+        const result = await new DocumentResource(http, 'acc').addTags('doc-1', ['Urgent']);
         expect(request).toEqual({
             url: '/accounts/acc/documents/doc-1/tags',
-            body: { tags: ['tag-1'] },
+            body: { tags: ['Urgent'] },
         });
         expect(result).toEqual(tags as never);
     });
@@ -1140,7 +1160,7 @@ describe('DocumentResource public request contracts', () => {
                     resource: 'document',
                     id: 'doc-1',
                     name: 'Agreement.pdf',
-                    page_count: 1,
+                    page_count: '1',
                     created_by: 'SDK Test',
                 });
             },
@@ -1152,7 +1172,7 @@ describe('DocumentResource public request contracts', () => {
         expect(verification.erased_at).toBe('2027-02-07T05:00:00Z');
         expect(verification.agreement_code).toBe('AGREEMENT-1');
         expect(await resource.statuses()).toEqual([{ code: 'metadata_ready', deletable: true }]);
-        expect((await resource.getPublic('doc-1')).page_count).toBe(1);
+        expect((await resource.getPublic('doc-1')).page_count).toBe('1');
         expect(urls).toEqual([
             '/documents/hash-1/verify',
             '/documents/statuses',
@@ -1167,7 +1187,7 @@ describe('DocumentResource public request contracts', () => {
                 resource: 'document',
                 id: 'doc-1',
                 name: 'Contract.pdf',
-                page_count: 3,
+                page_count: '3',
                 created_by: 'Jane Doe',
             },
             channel: 'email',
@@ -1345,6 +1365,20 @@ describe('DocumentResource envelope expansion, signed renders and template safeg
         }]);
     });
 
+    test('sends nullable template options, typed editor values and hidden signers', async () => {
+        const { http, calls } = recordingHttp({ id: 'doc-1' });
+        const options = {
+            name: null, message: null, max_total_credits: null, hide_signers: true, hide_signer_count: true,
+            editor_fields: [{ field_id: 'a', value: 'text' }, { field_id: 'b', value: 12.5 }, { field_id: 'c', value: true as const }],
+        };
+        const signers = [{ role_id: 'r', id: 's' }];
+        const resource = new DocumentResource(http, 'acc');
+        await resource.createFromTemplate('t', signers, options);
+        await resource.listTags('doc-1', undefined, { expand: ['in_use', 'documents_count'] });
+        expect(calls[0]!.body).toEqual({ signers, ...options });
+        expect(calls[1]!.config).toEqual({ params: { expand: 'in_use,documents_count' } });
+    });
+
     test('rejects unknown expansions, render artifacts and unsafe template options before requesting', async () => {
         const { http, calls } = recordingHttp();
         const resource = new DocumentResource(http, 'acc');
@@ -1358,6 +1392,13 @@ describe('DocumentResource envelope expansion, signed renders and template safeg
             () => resource.createFromTemplate('tmpl-1', signer, { max_total_credits: -1 }),
             () => resource.createFromTemplate('tmpl-1', signer, { idempotencyKey: '' }),
             () => resource.createFromTemplate('tmpl-1', signer, { require_signature_image: 'yes' as never }),
+            () => resource.createFromTemplate('tmpl-1', signer, { hide_signer_count: true }),
+            () => resource.createFromTemplate('tmpl-1', signer, { name: 1 as never }),
+            () => resource.createFromTemplate('tmpl-1', signer, { editor_fields: [{ field_id: 'f', value: false as never }] }),
+            () => resource.createFromTemplate('tmpl-1', signer, { editor_fields: [{ field_id: 'f', value: '' }] }),
+            () => resource.estimateCostFromTemplate('tmpl-1', signer, undefined, { hide_signers: 1 as never }),
+            () => resource.listTags('doc-1', undefined, { expand: ['color' as never] }),
+            () => resource.upload({ buffer: Buffer.from('%PDF-1.4'), fileName: 'a.pdf' }, { idempotencyKey: ' ' }),
             () => resource.createFromTemplate('tmpl-1', [{ role_id: 'role-1', id: 's', embedded: 'yes' as never }]),
             () => resource.createFromTemplate('tmpl-1', [
                 { role_id: 'role-1', id: 's', verification_method: 'DigitalCertificate', embedded: true },

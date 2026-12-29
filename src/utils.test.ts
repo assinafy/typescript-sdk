@@ -2,7 +2,6 @@ import { describe, test, expect } from 'bun:test';
 import {
     assertBooleanMap,
     assertCreditCeiling,
-    assertEmail,
     assertExpirationDate,
     assertRecord,
     assertDateTime,
@@ -14,6 +13,7 @@ import {
     handleAssinafyResponse,
     idempotencyConfig,
     isPhoneNumber,
+    pick,
     isEmail,
     MAX_LIST_PAGE_SIZE,
     assertTimestamp,
@@ -22,6 +22,12 @@ import {
 } from './utils';
 import { ApiError, AssinafyError, NetworkError, ValidationError } from './errors';
 import type { AxiosError } from 'axios';
+
+test('pick reads each property once', () => {
+    let reads = 0;
+    const picked = pick({ get updated_at() { return reads++ ? null : 'first'; } }, ['updated_at']);
+    expect([picked.updated_at, picked.updated_at, reads]).toEqual(['first', 'first', 1]);
+});
 
 describe('assertRecord', () => {
     test('rejects malformed JavaScript object inputs with ValidationError', () => {
@@ -429,23 +435,12 @@ describe('shared contact validation', () => {
         }
     });
 
-    test('assertEmail throws a labelled ValidationError', () => {
-        expect(() => assertEmail('ana@example.com')).not.toThrow();
-        expect(() => assertEmail('nope')).toThrow(ValidationError);
-        try {
-            assertEmail('nope', 'recipient');
-        } catch (err) {
-            expect((err as ValidationError).message).toBe('recipient must be a valid email address');
-            expect((err as ValidationError).errors).toEqual({ recipient: 'nope' });
-        }
-    });
-
     test('isPhoneNumber accepts E.164 and Brazilian numbers the API normalizes', () => {
-        for (const value of ['+5511999998888', '5511999998888', '(48) 99999-0000', '+55 11 99999-8888', '+12025550123']) {
+        for (const value of ['+5511999998888', '5511999998888', '(48) 99999-0000', '+55 11 99999-8888', '+12025550123', '+6907290']) {
             expect(isPhoneNumber(value)).toBe(true);
         }
         for (const value of [
-            '1234567',              // 7 digits, too short
+            '123456',               // 6 digits, too short
             '+1234567890123456',    // 16 digits, too long
             '+55 11 9999a-8888',    // letter
             'signer@example.com',
@@ -465,8 +460,8 @@ describe('shared contact validation', () => {
 
 describe('shared request guards', () => {
     test('assertCreditCeiling accepts zero or more credits and nothing else', () => {
-        for (const value of [undefined, 0, 1.5]) expect(() => assertCreditCeiling(value)).not.toThrow();
-        for (const value of [-1, Number.NaN, Number.POSITIVE_INFINITY, '1', null]) {
+        for (const value of [undefined, null, 0, 1.5]) expect(() => assertCreditCeiling(value)).not.toThrow();
+        for (const value of [-1, Number.NaN, Number.POSITIVE_INFINITY, '1']) {
             expect(() => assertCreditCeiling(value)).toThrow(ValidationError);
         }
     });

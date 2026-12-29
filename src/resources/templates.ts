@@ -84,7 +84,7 @@ export class TemplateResource extends BaseResource {
      */
     async create(
         source: DocumentUploadSource,
-        options: IDocumentUploadOptions = {},
+        options: Omit<IDocumentUploadOptions, 'idempotencyKey'> = {},
     ): Promise<ITemplateDetailsResponse> {
         assertRecord(options, 'template upload options');
         const id = this.accountId(options.accountId);
@@ -113,6 +113,7 @@ export class TemplateResource extends BaseResource {
      *
      * @param params - `search`, comma-separated `status` or `tags`, `sort` by
      * `name` or `updated_at` (prefix with `-` for descending order),
+     * `expand: 'default_document_tags'` to include those tags,
      * `page`, and `per-page` (the SDK normalizes
      * `per_page` → `per-page`, the only spelling the API honors).
      * @param accountId - Override the client's default account ID.
@@ -250,8 +251,8 @@ export class TemplateResource extends BaseResource {
      * @param templateId - The template to update.
      * @param payload - `name` and/or `message`; both optional.
      * @param accountId - Override the client's default account ID.
-     * @returns The updated template (full details, same shape as
-     * {@link TemplateResource.get}). Response shape:
+     * @returns The updated template, as {@link TemplateResource.get} without
+     * `default_document_tags`. Response shape:
      * ```jsonc
      * {
      *   "resource": "template",

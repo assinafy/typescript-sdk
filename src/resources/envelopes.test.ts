@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AxiosInstance } from 'axios';
 import { ValidationError } from '../errors';
 import type { ICreateEnvelopePayload, IEnvelope } from '../types';
-import { EnvelopeResource } from './envelopes';
+import { buildEnvelopePayload, EnvelopeResource } from './envelopes';
 
 /** Captured production response shape (IDs and contacts replaced). */
 const envelope: IEnvelope = {
@@ -92,6 +92,15 @@ const payload: ICreateEnvelopePayload = {
 };
 
 describe('EnvelopeResource', () => {
+    test('needs collect placements to create an envelope, not to price it', async () => {
+        const payload = { name: 'Deal', signers: [{ id: 's' }], documents: [{
+            id: 'd', method: 'collect' as const, signer_ids: ['s'],
+            entries: [{ page_id: 'p', fields: [{ signer_id: 's', field_id: 'f' }] }],
+        }] };
+        expect(() => buildEnvelopePayload(payload)).toThrow('Every collect field requires display_settings');
+        expect(buildEnvelopePayload(payload, true)['documents']).toEqual(payload.documents);
+    });
+
     test('keeps empty collect pages alongside pages with signer fields', async () => {
         const { resource, calls } = mockHttp();
         const request = structuredClone(payload);

@@ -20,17 +20,18 @@ import {
     assertCreditCeiling,
     assertDocumentArtifactName,
     assertNonEmptyString,
-    assertOptIn,
     assertRecord,
     assertTimestamp,
     cleanListParams,
     idempotencyConfig,
+    optIns,
     requireIdList,
 } from '../utils';
 import { BaseResource } from './base';
 import {
     assertAutomaticReminder,
-    handoffPermission,
+    hiddenSigners,
+    assertPlaced,
     normaliseAssignmentEntries,
     projectSignerOptions,
 } from './assignments';
@@ -171,8 +172,12 @@ export class EnvelopeResource extends BaseResource {
      * `400 SignatureMissing` until its signer has a stored signature image; a
      * document added later inherits it. Certificate signers need none. False,
      * null or omission leaves it off.
+     * @param payload.hide_signers - Paid plans. Hide the signers from each other on every
+     * document, later additions included: each one's page, copies and messages leave
+     * the others out. Not with a `DigitalCertificate` signer.
+     * @param payload.hide_signer_count - Only with `hide_signers: true`: do not tell signers how many they are.
      * @param payload.max_total_credits - Refuse with `409 CreditCeilingExceeded`
-     * above this many credits.
+     * above this many credits; null sets no ceiling.
      * @param payload.signers - 1–20 `{ id, verification_method?, notification_methods?, embedded?, sign_as? }`.
      * Each capacity applies across all documents for that signer, including later additions.
      * @param payload.documents - 1–20 `{ id, signer_ids, method?, entries?, expires_at?, copy_receiver_ids? }`,
@@ -191,8 +196,9 @@ export class EnvelopeResource extends BaseResource {
      * `409` (`CreditCeilingExceeded`, or `IdempotencyKeyInUse` while the first
      * request with that key runs); `429` (`FreePlanEmailLimit`) when the free
      * plan's daily signer e-mail limit has no room for the invitations:
-     * `Retry-After` gives the seconds until it has (often hours), and nothing
-     * is created or charged.
+     * `Retry-After` gives the seconds until it has (often hours), or
+     * `FreePlanEmailLimitExceeded` when they are more than a whole day allows
+     * (do not retry). Nothing is created or charged.
      *
      * @example
      * ```ts
@@ -266,7 +272,7 @@ export class EnvelopeResource extends BaseResource {
      * ```
      */
     async estimateCost(payload: ICreateEnvelopePayload, accountId?: string): Promise<ICostEstimate> {
-        const body = buildEnvelopePayload(payload);
+        const body = buildEnvelopePayload(payload, true);
         return this.call('Failed to estimate envelope cost', () =>
             this.http.post(`${this.envelopesPath(accountId)}/estimate-cost`, body),
         );
@@ -471,7 +477,8 @@ export class EnvelopeResource extends BaseResource {
      * (`EnvelopeClosed`, `CreditCeilingExceeded`); `429` (`FreePlanEmailLimit`)
      * when the free plan's daily signer e-mail limit has no room for the
      * invitations: `Retry-After` gives the seconds until it has (often hours),
-     * and nothing is added or charged.
+     * or `FreePlanEmailLimitExceeded` when they are more than a whole day
+     * allows (do not retry). Nothing is added or charged.
      *
      * @example
      * ```ts
@@ -609,18 +616,17 @@ export class EnvelopeResource extends BaseResource {
  * rules, the API refuses a broken envelope rule itself, creating and charging
  * nothing, and names each field in `ApiError.fieldErrors`.
  */
-export function buildEnvelopePayload(payload: ICreateEnvelopePayload): Record<string, unknown> {
+export function buildEnvelopePayload(payload: ICreateEnvelopePayload, estimate = false): Record<string, unknown> {
     assertRecord(payload, 'envelope payload');
     if ('approvers' in payload && payload.approvers !== undefined) {
         throw new ValidationError('Envelopes do not support approvers');
     }
-    const allowHandoff = handoffPermission(payload.allow_handoff);
-    const { name, message, reminder, max_total_credits, require_signature_image } = payload;
+    const { name, message, reminder, max_total_credits } = payload;
     assertNonEmptyString(name, 'name');
     assertMessage(message);
     assertAutomaticReminder(reminder);
     assertCreditCeiling(max_total_credits);
-    assertOptIn(require_signature_image, 'require_signature_image');
+    const flags = optIns(payload, 'allow_handoff', 'require_signature_image');
     const signers = records(payload.signers, 'signers').map((signer, index) => {
         const label = `signers[${index}]`;
         const id = signer['id'];
@@ -629,19 +635,17 @@ export function buildEnvelopePayload(payload: ICreateEnvelopePayload): Record<st
         return { id, ...projectSignerOptions(signer, label) };
     });
     const documents = records(payload.documents, 'documents')
-        .map((document, index) => buildEnvelopeDocument(document, `documents[${index}]`));
+        .map((document, index) => buildEnvelopeDocument(document, `documents[${index}]`, estimate));
 
-    const body: Record<string, unknown> = { name, signers, documents };
-    if (allowHandoff !== undefined) body['allow_handoff'] = allowHandoff;
+    const body: Record<string, unknown> = { name, signers, documents, ...flags, ...hiddenSigners(payload, signers) };
     if (message !== undefined) body['message'] = message;
     if (reminder !== undefined) body['reminder'] = reminder;
-    if (require_signature_image !== undefined) body['require_signature_image'] = require_signature_image;
     if (max_total_credits !== undefined) body['max_total_credits'] = max_total_credits;
     return body;
 }
 
 /** Project one envelope document (creation or `addDocument`). */
-function buildEnvelopeDocument(document: unknown, label: string): Record<string, unknown> {
+function buildEnvelopeDocument(document: unknown, label: string, estimate = false): Record<string, unknown> {
     assertRecord(document, label);
     const input = document as Partial<IEnvelopeDocumentInput>;
     assertNonEmptyString(input.id, `${label}.id`);
@@ -653,6 +657,7 @@ function buildEnvelopeDocument(document: unknown, label: string): Record<string,
     if (method === 'collect' && !entries?.length) {
         throw new ValidationError(`${label}.entries is required for collect documents`);
     }
+    if (method === 'collect' && !estimate) assertPlaced(entries?.flatMap((entry) => entry.fields) ?? []);
     if (input.expires_at != null && input.expires_at !== '') {
         assertTimestamp(input.expires_at, `${label}.expires_at`);
     }

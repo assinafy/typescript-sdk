@@ -272,20 +272,6 @@ describe('SignerResource', () => {
         expect(MAX_LIST_PAGE_SIZE).toBe(50);
     });
 
-    test('findByEmail returns null when the list request 404s', async () => {
-        // The 404 → null recovery branch: a 404 ApiError from list() is treated
-        // as "no such signer", not surfaced as an error.
-        const trackingAxios = {
-            ...mockAxios,
-            get: async () => {
-                throw new ApiError('Not found', 404, null);
-            },
-        } as unknown as AxiosInstance;
-        const resource = new SignerResource(trackingAxios, 'acc');
-        const result = await resource.findByEmail('nobody@example.com');
-        expect(result).toBeNull();
-    });
-
     test('get fetches a signer by id and returns it', async () => {
         let capturedUrl = '';
         const signer = {
@@ -314,8 +300,7 @@ describe('SignerResource', () => {
         await expect(resource.get('')).rejects.toThrow(ValidationError);
     });
 
-    test('create reuses an existing signer by email before posting', async () => {
-        let postCalled = false;
+    test('create reuses the signer the API reports as a duplicate', async () => {
         const trackingAxios = {
             ...mockAxios,
             get: async () => ({
@@ -327,8 +312,7 @@ describe('SignerResource', () => {
                 headers: {},
             }),
             post: async () => {
-                postCalled = true;
-                return { status: 200, data: { status: 200, data: { id: 'new' } } };
+                throw new ApiError('Um signatário com este e-mail já existe.', 400, null);
             },
         } as unknown as AxiosInstance;
 
@@ -341,7 +325,6 @@ describe('SignerResource', () => {
 
         expect(result.id).toBe('existing');
         expect(result.full_name).toBe('John');
-        expect(postCalled).toBe(false);
     });
 
     test('create maps phone to whatsapp_phone_number', async () => {
@@ -371,11 +354,10 @@ describe('SignerResource', () => {
 });
 
 describe('SignerResource.create duplicate-email race recovery', () => {
-    test('looks past a full substring-match page and reuses the exact signer without posting', async () => {
+    test('looks past a full substring-match page and reuses the exact signer', async () => {
         const exact = { id: 'exact', full_name: 'Example Signer', email: 'a@example.com' };
         for (const paginationHeaders of [true, false]) {
             const pages: number[] = [];
-            let posts = 0;
             const http = {
                 get: async (_url: string, config: { params: Record<string, unknown> }) => {
                     const page = Number(config.params['page'] ?? 1);
@@ -387,11 +369,10 @@ describe('SignerResource.create duplicate-email race recovery', () => {
                         headers: paginationHeaders ? { 'x-pagination-page-count': '2' } : {},
                     };
                 },
-                post: async () => { posts++; },
+                post: async () => { throw new ApiError('Um signatário com este e-mail já existe.', 400, null); },
             } as unknown as AxiosInstance;
             expect(await new SignerResource(http, 'acc').create({ full_name: 'Example Signer', email: exact.email })).toEqual(exact);
             expect(pages).toEqual([1, 2]);
-            expect(posts).toBe(0);
         }
     });
 
@@ -408,35 +389,23 @@ describe('SignerResource.create duplicate-email race recovery', () => {
     const list = (data: unknown[]) => ({ status: 200, data: { status: 200, data }, headers: {} });
     const existing = { id: 'signer-existing', full_name: 'Ana Souza', email: 'ana@example.com' };
 
-    /**
-     * findByEmail returns nothing (so create is attempted), then the POST fails —
-     * simulating another caller winning the race in between.
-     */
-    function raceHarness(postError: ApiError) {
-        let lookups = 0;
-        const http = {
-            get: async () => {
-                lookups++;
-                // First lookup: not found. Second (post-failure): found.
-                return lookups === 1 ? list([]) : list([existing]);
-            },
-            post: async () => {
-                throw postError;
-            },
-        } as unknown as AxiosInstance;
-        return { http, lookups: () => lookups };
-    }
+    const duplicateError = new ApiError('Um signatário com este e-mail já existe.', 400, null);
+    const create = (get: () => Promise<unknown>, calls: string[] = []) => new SignerResource({
+        get: async () => { calls.push('get'); return get(); },
+        post: async () => { calls.push('post'); throw duplicateError; },
+    } as unknown as AxiosInstance, 'acc').create({ full_name: 'Ana Souza', email: 'ana@example.com' });
 
     test('recovers from the 400 this API returns for a duplicate email', async () => {
-        // Regression: the guard previously matched only 409, but the live API
-        // answers a duplicate email with 400 — so recovery never fired.
-        const h = raceHarness(new ApiError('Um signatário com este e-mail já existe.', 400, null));
-        const result = await new SignerResource(h.http, 'acc').create({
-            full_name: 'Ana Souza',
-            email: 'ana@example.com',
-        });
-        expect(result.id).toBe('signer-existing');
-        expect(h.lookups()).toBe(2);
+        const calls: string[] = [];
+        expect((await create(async () => list([existing]), calls)).id).toBe('signer-existing');
+        // Posting first lets the API decide whether an address belongs to a contact of its own.
+        expect(calls).toEqual(['post', 'get']);
+    });
+
+    test('keeps the 400 when several contacts share the address or the lookup is refused', async () => {
+        const typedBySigner = { ...existing, id: 'signer-other', email: 'ANA@example.com' };
+        await expect(create(async () => list([typedBySigner, existing]))).rejects.toBe(duplicateError);
+        await expect(create(async () => { throw new ApiError('Forbidden', 403, null); })).rejects.toBe(duplicateError);
     });
 
     test('rethrows an unrelated 400 instead of swallowing it', async () => {
@@ -455,7 +424,7 @@ describe('SignerResource.create duplicate-email race recovery', () => {
         await expect(
             new SignerResource(http, 'acc').create({ full_name: 'X', email: 'x@example.com' }),
         ).rejects.toThrow(ApiError);
-        expect(lookups).toBe(2);
+        expect(lookups).toBe(1);
     });
 
     test('rethrows a 500 without attempting recovery', async () => {
@@ -472,7 +441,7 @@ describe('SignerResource.create duplicate-email race recovery', () => {
         await expect(
             new SignerResource(http, 'acc').create({ full_name: 'X', email: 'x@example.com' }),
         ).rejects.toThrow(ApiError);
-        expect(lookups).toBe(1); // no second lookup — 500 is not a duplicate signal
+        expect(lookups).toBe(0); // no lookup — 500 is not a duplicate signal
     });
 });
 
@@ -544,7 +513,7 @@ describe('SignerResource public request contracts', () => {
         expect(url).toBe('/accounts/account%2Froot/signers/signer%2F1');
     });
 
-    test('findByEmail propagates list failures other than 404', async () => {
+    test('findByEmail propagates list failures', async () => {
         const error = new ApiError('Server unavailable', 503, null);
         let calls = 0;
         const http = {
@@ -622,6 +591,19 @@ describe('SignerResource clearing fields on update', () => {
             () => resource.update('signer-1', { government_id: '---' }),
         ];
         for (const request of requests) await expect(request()).rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toHaveLength(0);
+    });
+
+    test('update sends cancel_previous_links beside a change, never as the only one', async () => {
+        const { http, calls } = recordingHttp({ id: 's' });
+        const resource = new SignerResource(http, 'acc');
+        for (const cancel_previous_links of [true, false, null]) {
+            await resource.update('s', { email: 'new@example.com', cancel_previous_links });
+            expect(calls.pop()!.body).toEqual({ email: 'new@example.com', cancel_previous_links });
+        }
+        await expect(resource.update('s', { cancel_previous_links: true })).rejects.toBeInstanceOf(ValidationError);
+        await expect(resource.update('s', { email: 'new@example.com', cancel_previous_links: 1 as never }))
+            .rejects.toBeInstanceOf(ValidationError);
         expect(calls).toHaveLength(0);
     });
 });

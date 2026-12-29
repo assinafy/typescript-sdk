@@ -414,6 +414,22 @@ describe('AssinafyClient', () => {
         expect(calls).toBe(1);
     });
 
+    test('does not retry a keyed 429 that no wait lifts', async () => {
+        const client = new AssinafyClient({ apiKey: 'k', accountId: 'acc' });
+        let calls = 0;
+        client.getAxiosInstance().defaults.adapter = async (config) => {
+            calls++;
+            throw Object.assign(new Error('429'), {
+                isAxiosError: true,
+                config,
+                response: { status: 429, headers: {}, config, data: { status: 429, code: 'FreePlanEmailLimitExceeded' } },
+            });
+        };
+        await expect(client.assignments.create('doc-1', { signers: ['s1'] }, { idempotencyKey: 'key-1' }))
+            .rejects.toMatchObject({ statusCode: 429, code: 'FreePlanEmailLimitExceeded' });
+        expect(calls).toBe(1);
+    });
+
     test('does not retry a non-idempotent 429 without an idempotency key', async () => {
         const client = new AssinafyClient({ apiKey: 'k', accountId: 'acc', maxRetries: 2 });
         const ax = client.getAxiosInstance();
@@ -919,6 +935,20 @@ describe('AssinafyClient', () => {
                 ).rejects.toBeInstanceOf(ValidationError);
             }
             expect(requests).toBe(0);
+        });
+
+        test('accepts signers with different emails and one shared phone', async () => {
+            const client = new AssinafyClient({ apiKey: 'k', accountId: 'acc' });
+            let requests = 0;
+            client.getAxiosInstance().defaults.adapter = async () => {
+                requests++;
+                throw new Error('offline');
+            };
+            await expect(client.uploadAndRequestSignatures({ source: pdf, signers: [
+                { name: 'First', email: 'first@example.com', phone: '+15555550101' },
+                { name: 'Second', email: 'second@example.com', phone: '+15555550101' },
+            ] })).rejects.toThrow('offline');
+            expect(requests).toBe(1);
         });
 
         test('creates a virtual assignment before waiting for document processing', async () => {
