@@ -544,7 +544,8 @@ export class WorkspaceResource extends BaseResource {
      * @param accountId - Account whose logo should be removed.
      * @returns Resolves when the API acknowledges deletion.
      * @throws {ValidationError} If `accountId` is empty.
-     * @throws {ApiError} If the API rejects the request.
+     * @throws {ApiError} If the API rejects the request. After a `500` the logo is still
+     * there: retry later.
      * @example
      * ```ts
      * await client.workspaces.deleteLogo('acc_example');

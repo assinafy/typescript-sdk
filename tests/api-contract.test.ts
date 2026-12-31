@@ -15,7 +15,7 @@ import { SDK_USER_AGENT } from '../src/support/transport';
 const SPEC_URL = 'https://api.assinafy.com.br/v1/docs/openapi.json';
 const COVERAGE_FILE = new URL('../docs/API_COVERAGE.md', import.meta.url);
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const EXPECTED_CONTRACT_FINGERPRINT = '959a4a049b47e0ae8d5d98978b2bf9c2b6f82e2fba33c82559c1a51269a34490';
+const EXPECTED_CONTRACT_FINGERPRINT = '108b720f49c82b1d91da6b9fa9998c52d1573ae93396521a6577ec529ecd01f8';
 const NON_CONTRACT_KEYS = new Set([
     'description',
     'summary',
@@ -979,6 +979,20 @@ function validateSchedulingStructure(spec: OpenApiDocument): number {
     check(at(spec, 'paths', '/v1/documents/{documentId}/watchers', 'put', 'requestBody',
         'content', 'application/json', 'schema', 'properties', 'watcher_ids', 'maxItems') === 10,
     'watcher sets must be bounded to ten contacts');
+    const item = at(schemaOf(spec, 'AssignmentItem'), 'properties');
+    check(at(item, 'signer', 'oneOf', 1, 'type') === 'null', 'item signers must be nullable (IAssignmentItem)');
+    check([item, at(schemaOf(spec, 'TemplateFieldPlacement'), 'properties')].every((properties) =>
+        at(properties, 'display_settings', '$ref') === '#/components/schemas/StoredDisplaySettings')
+        && ['left', 'top', 'width', 'height', 'fontSize'].every((name) =>
+            sameMembers(at(schemaOf(spec, 'StoredDisplaySettings'), 'properties', name, 'type'), ['number', 'string'])),
+    'stored placements must return numbers or text (AssignmentDisplaySettings)');
+    check(sameMembers(keysOf(at(schemaOf(spec, 'DocumentContractAmendment'), 'properties', 'terms', 'properties')), [
+        'value', 'currency', 'start_date', 'end_date', 'auto_renew', 'renewal_term_months', 'notice_period_days',
+        'counterparty_name', 'counterparty_taxpayer_id', 'metadata',
+    ]), 'contract amendment terms changed');
+    check(sameMembers(keysOf(at(schemaOf(spec, 'RequestLocation'), 'properties')), [
+        'city', 'region', 'region_code', 'postal_code', 'country', 'continent', 'latitude', 'longitude', 'timezone', 'metro_code',
+    ]), 'request location keys changed (IRequestOrigin)');
     const scheduled = at(spec, 'components', 'schemas', 'ScheduledSend');
     check(sameMembers(at(scheduled, 'properties', 'status', 'enum'),
         ['pending', 'processing', 'sent', 'cancelled', 'failed'])

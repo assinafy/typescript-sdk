@@ -125,7 +125,7 @@ export abstract class BaseResource {
         const { buffer, fileName } = await loadSource(source, { maxBytes: MAX_UPLOAD_BYTES });
         validateUpload(buffer, fileName);
 
-        this.logger.info('Uploading file', { path, fileName, size: buffer.byteLength });
+        this.logger.info('Uploading file', { size: buffer.byteLength });
 
         const form = buildUploadForm(buffer, fileName, formOptions);
         const result = await this.call<T>(labels.errorLabel, () =>

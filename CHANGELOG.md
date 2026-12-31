@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.9.0] - 2026-12-31
+
+### Added
+
+- `FieldValue` and `IRequestOrigin` types.
+- Known keys for the `terms` of a contract amendment.
+- Address location and browser on the `origin` of a webhook delivery.
+
+### Changed
+
+- An assignment item's `signer` is typed as nullable: it is `null` once the contact is
+  deleted.
+- Stored field placements are typed with numbers that can come back as text, on
+  assignment items and template pages.
+- `copy_receivers` on an assignment is typed as a list of contacts.
+- The value of an assignment item is typed as `FieldValue`.
+- Method documentation covers the 1,000-name tag limit, declined identity checks when
+  resending, embed session refusals and rate limits, and field type changes.
+
+### Fixed
+
+- `signers.create()` throws the `400` when another field is invalid. It used to return
+  the existing contact with that e-mail, hiding the error.
+- A webhook event's `payload` can be an empty array, and the stored `payload` of a
+  dispatch is a plain object, since its dates are text.
+- Upload log entries carry only the file size.
+
 ## [4.8.0] - 2026-12-29
 
 ### Added

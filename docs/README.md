@@ -648,7 +648,7 @@ type AssignmentShape = {
   expiration?: string;
   message?: string | null;
   signers: IAssignmentSigner[];
-  copy_receivers?: Array<Record<string, unknown>>;
+  copy_receivers?: ISigner[];
   items?: IAssignmentItem[];
   summary?: {
     signer_count: number;
@@ -1515,8 +1515,8 @@ const { url, expires_at } = await client.embed.createSession(documentId, assignm
   Com verificação `Bypass` e notificação `Bypass` (habilitadas por conta) nada é enviado e nenhum
   código é pedido.
 - `createSession()` responde `409` com `ApiError.code` `document_not_ready` (tente de novo em
-  instantes), `already_signed`, `document_unavailable` ou `embed_origins_missing`, e `429` após 30
-  sessões por signatário por hora.
+  instantes), `already_signed`, `document_unavailable` ou `embed_origins_missing`, `403` para um
+  membro que não é proprietário nem organizador, e `429` após 30 sessões por signatário por hora.
 - Os eventos do iframe são indicações de interface. Confirme o resultado pelos webhooks ou lendo o
   documento antes de liberar qualquer coisa.
 
@@ -1614,7 +1614,8 @@ await client.tags.delete(tag.id, { force: true });        // desanexa de tudo e 
 Anexe/desanexe tags em um documento específico com `client.documents.listTags / replaceTags /
 addTags / detachTag` (veja [Documentos](#documentos)).
 
-Ao anexar, envie nomes de tags; as que faltam são criadas. Ao desanexar, envie o ID da tag.
+Ao anexar, envie até 1.000 nomes de tags; as que faltam são criadas. Ao desanexar, envie o ID
+da tag.
 Veja as [tags de documentos](COMPATIBILITY.md#document-tags).
 
 ### Workspaces

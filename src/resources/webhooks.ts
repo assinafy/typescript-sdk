@@ -416,7 +416,8 @@ export class WebhookResource extends BaseResource {
      * document as it is today), not copied from the original delivery, so it
      * can differ from the stored `payload`. The `webhook-id` header matches the
      * original delivery's, so a receiver deduplicating on it sees the same event.
-     * The attempt is never retried automatically. OAuth tokens need the
+     * The attempt is never retried automatically. One that gets through lifts the
+     * pause of an active endpoint. OAuth tokens need the
      * `webhooks:write` scope.
      *
      * @param dispatchId - The dispatch (delivery history) ID to re-send, as

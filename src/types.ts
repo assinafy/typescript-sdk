@@ -482,17 +482,20 @@ export interface IDisplaySettings {
 }
 
 /**
- * Assignment-item rendering metadata. Collect items use
- * {@link IDisplaySettings}; older virtual responses can contain an empty array
- * or another JSON primitive instead.
+ * Where a stored field sits on its page: the {@link IDisplaySettings} it was sent
+ * with, whose numbers come back as text when they were sent as text. An empty array,
+ * empty text or `null` marks an item with no place on a page, as in a `virtual` assignment.
  */
 export type AssignmentDisplaySettings =
-    | IDisplaySettings
-    | unknown[]
+    | {
+        [K in keyof IDisplaySettings]?: IDisplaySettings[K] extends number ? number | string : string;
+    }
+    | []
     | string
-    | number
-    | boolean
     | null;
+
+/** What a signer gave a field. Only a `signature` or `initial` can hold a list or an object. */
+export type FieldValue = string | number | boolean | null | FieldValue[] | { [key: string]: FieldValue };
 
 /**
  * A field-placement entry for a `collect`-method assignment: one page and the
@@ -645,14 +648,17 @@ export interface IAssignmentItem {
         width: number;
         download_url: string;
     } | null;
-    signer: ISigner;
+    /** Signer responsible for the item; `null` once their contact is deleted. */
+    signer: ISigner | null;
     field: IFieldDefinition | null;
     /** Name this document gave the field, already in `field.name`; `null` when it has its own. */
     field_name?: string | null;
-    /** Collect settings or a documented legacy/non-object wire value. */
     display_settings?: AssignmentDisplaySettings;
-    /** Captured field value; its wire type depends on the field definition. */
-    value: unknown | null;
+    /**
+     * Captured value, `null` until completed: text for most fields, a boolean for a
+     * `checkbox`, a number when sent as one, and `SIGNED` for a `virtual` signature.
+     */
+    value: FieldValue;
     completed?: boolean;
     [key: string]: unknown;
 }
@@ -685,8 +691,8 @@ export interface IAssignment {
     hide_signers?: true;
     /** Present only when sent with `hide_signer_count`. */
     hide_signer_count?: true;
-    /** Expanded copy-receiver objects returned by the API. */
-    copy_receivers?: Array<Record<string, unknown>>;
+    /** Contacts who receive a signed copy. */
+    copy_receivers?: ISigner[];
     items?: IAssignmentItem[];
     summary?: {
         signer_count: number;
@@ -760,8 +766,9 @@ export interface IWebhookPayload {
     type?: string;
     message?: string | null;
     /** Event parameters. An event without any can carry `[]` or `null`. */
-    payload?: Record<string, unknown> | null;
-    origin?: Record<string, unknown> | null;
+    payload?: Record<string, unknown> | [] | null;
+    /** Who made the request; `null` for system events. */
+    origin?: IRequestOrigin | null;
     /**
      * Unix timestamp in seconds on a delivery. The delivery-history
      * endpoints return the stored payload with every `*_at` as an ISO string.
@@ -944,8 +951,20 @@ export interface IDocumentContractAmendment {
     document_status: DocumentStatus | AnyString;
     apply_error: string | null;
     currency: string | null;
-    /** Only the parent terms this instrument changes. */
-    terms: Record<string, unknown> | null;
+    /** Only the parent terms this instrument changes, as sent: a number or boolean sent as text stays text. */
+    terms: {
+        value?: number | string;
+        currency?: string;
+        start_date?: string;
+        end_date?: string;
+        auto_renew?: boolean | number | string;
+        renewal_term_months?: number | string;
+        notice_period_days?: number | string;
+        counterparty_name?: string;
+        counterparty_taxpayer_id?: string | number;
+        /** A `null` value removes the key; `[]` empties the metadata. */
+        metadata?: Record<string, string | number | boolean | null> | [];
+    } | null;
     /** Parent fields moved by the instrument, as `{ from, to }`. */
     changes: Record<string, { from: unknown; to: unknown }> | null;
     applied_at: string | null;
@@ -1164,6 +1183,26 @@ export interface IDocumentDetailsResponse {
     activities?: Array<IDocumentActivity>;
 }
 
+/** Where a request came from. */
+export interface IRequestOrigin {
+    /** `null` when the request carried no client address. */
+    ip?: string | null;
+    'user-agent'?: string | null;
+    /** Where the address is, when known: any of these keys. */
+    location?: {
+        city?: string;
+        region?: string;
+        region_code?: string;
+        postal_code?: string;
+        country?: string;
+        continent?: string;
+        latitude?: string;
+        longitude?: string;
+        timezone?: string;
+        metro_code?: string;
+    };
+}
+
 /** One immutable activity event returned by `documents.activities()`. */
 export interface IDocumentActivity {
     id: number;
@@ -1172,23 +1211,7 @@ export interface IDocumentActivity {
     /** Event-specific payload. Object for most events, occasionally `[]` or `null`. */
     payload?: Record<string, unknown> | unknown[] | null;
     /** Request origin when available; `null` for system events. */
-    origin: {
-        ip?: string | null;
-        'user-agent'?: string;
-        /** Where the address is, when known: any of these keys. */
-        location?: {
-            city?: string;
-            region?: string;
-            region_code?: string;
-            postal_code?: string;
-            country?: string;
-            continent?: string;
-            latitude?: string;
-            longitude?: string;
-            timezone?: string;
-            metro_code?: string;
-        };
-    } | string | null;
+    origin: (IRequestOrigin & { 'user-agent'?: string }) | string | null;
     created_at: string;
 }
 
@@ -1330,6 +1353,7 @@ export interface IDocumentStatsRow {
     period: string;
     documents_uploaded: number;
     documents_sent: number;
+    /** People who only approve a document are not counted. */
     signature_requests: number;
     signature_requests_notification_email: number;
     signature_requests_notification_whatsapp: number;
@@ -1454,7 +1478,8 @@ export interface IWebhookDispatch {
     endpoint_id?: string | null;
     /** URL that received the request. */
     endpoint: string | null;
-    payload: IWebhookPayload | Record<string, unknown> | null;
+    /** Body sent, its dates as ISO text; `null` unless a workspace owner reads it. */
+    payload: Record<string, unknown> | null;
     delivered: boolean;
     /** Stable `webhook-id` header across attempts for this event and endpoint. */
     webhook_id?: string | null;
@@ -1462,13 +1487,17 @@ export interface IWebhookDispatch {
     attempt?: number | null;
     /** `scheduled` delivery, recovery `probe` to a paused endpoint, or `manual` (retry or test delivery). */
     kind?: 'scheduled' | 'probe' | 'manual' | AnyString;
-    /** Whether another automatic attempt follows this entry. */
+    /**
+     * Whether another automatic attempt follows this entry. It can stay `true` on the
+     * last one when a later attempt could not be prepared.
+     */
     will_retry?: boolean;
     /** Milliseconds the endpoint took; `null` when no request was sent or before it was measured. */
     duration_ms?: number | null;
     http_status: number | null;
     /** Receiving endpoint body, cut by Assinafy after 2,000 bytes. */
     response_body: string | null;
+    /** Why it failed. For an owner it can quote the endpoint's response. */
     error: string | null;
     /** ISO-8601 UTC timestamp, e.g. `'2026-07-15T20:04:36Z'`. */
     created_at: string;
@@ -1600,8 +1629,7 @@ export interface ITemplateFieldPlacement {
     field_id?: string;
     role_id?: string;
     label?: string;
-    /** Opaque rendering metadata; the current schema intentionally leaves it untyped. */
-    display_settings?: unknown;
+    display_settings?: AssignmentDisplaySettings;
     created_at?: string;
     updated_at?: string;
 }
@@ -1655,6 +1683,7 @@ export interface ICreateDocumentFromTemplateOptions extends IHiddenSignersOption
     /**
      * Tag names to attach to the new document. Names that don't exist yet are
      * auto-created; the template's default-document-tags are always merged in.
+     * Up to 1,000 names.
      */
     tags?: string[];
     /**
@@ -1816,6 +1845,7 @@ export interface ICreateFieldPayload {
     choices?: string[];
     /** Choice layout. Omitting it on create or sending null selects a dropdown. */
     display?: 'menu' | 'radio' | null;
+    /** Checked only on `text`, `personName` and `companyName` values, of up to 10,000 characters. */
     regex?: string | null;
     is_required?: boolean;
     is_active?: boolean;

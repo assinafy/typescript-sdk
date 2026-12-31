@@ -5,6 +5,10 @@ import { MAX_LIST_PAGE_SIZE } from '../utils';
 import type { AxiosInstance } from 'axios';
 import { recordingHttp } from '../testing/recording-http';
 
+const duplicateEmail = (...others: string[]) => new ApiError('Um signatário com este e-mail já existe.', 400, {
+    errors: ['email', ...others].map((field) => ({ field, code: 'Invalid', message: 'Inválido.' })),
+});
+
 describe('SignerResource', () => {
     let mockAxios: AxiosInstance;
     let signerResource: SignerResource;
@@ -312,7 +316,7 @@ describe('SignerResource', () => {
                 headers: {},
             }),
             post: async () => {
-                throw new ApiError('Um signatário com este e-mail já existe.', 400, null);
+                throw duplicateEmail();
             },
         } as unknown as AxiosInstance;
 
@@ -369,7 +373,7 @@ describe('SignerResource.create duplicate-email race recovery', () => {
                         headers: paginationHeaders ? { 'x-pagination-page-count': '2' } : {},
                     };
                 },
-                post: async () => { throw new ApiError('Um signatário com este e-mail já existe.', 400, null); },
+                post: async () => { throw duplicateEmail(); },
             } as unknown as AxiosInstance;
             expect(await new SignerResource(http, 'acc').create({ full_name: 'Example Signer', email: exact.email })).toEqual(exact);
             expect(pages).toEqual([1, 2]);
@@ -389,7 +393,7 @@ describe('SignerResource.create duplicate-email race recovery', () => {
     const list = (data: unknown[]) => ({ status: 200, data: { status: 200, data }, headers: {} });
     const existing = { id: 'signer-existing', full_name: 'Ana Souza', email: 'ana@example.com' };
 
-    const duplicateError = new ApiError('Um signatário com este e-mail já existe.', 400, null);
+    const duplicateError = duplicateEmail();
     const create = (get: () => Promise<unknown>, calls: string[] = []) => new SignerResource({
         get: async () => { calls.push('get'); return get(); },
         post: async () => { calls.push('post'); throw duplicateError; },
@@ -408,9 +412,19 @@ describe('SignerResource.create duplicate-email race recovery', () => {
         await expect(create(async () => { throw new ApiError('Forbidden', 403, null); })).rejects.toBe(duplicateError);
     });
 
+    test('keeps the 400 when another field is invalid too', async () => {
+        for (const error of [duplicateEmail('government_id'), new ApiError('CPF inválido.', 400, {
+            errors: [{ field: 'government_id', code: 'Invalid', message: 'CPF inválido.' }],
+        })]) {
+            const http = { get: async () => list([existing]), post: async () => { throw error; } } as unknown as AxiosInstance;
+            await expect(new SignerResource(http, 'acc').create({
+                full_name: 'Ana Souza', email: existing.email, government_id: '11111111111',
+            })).rejects.toBe(error);
+        }
+    });
+
     test('rethrows an unrelated 400 instead of swallowing it', async () => {
-        // A malformed-payload 400 must not be masked: the lookup finds nothing,
-        // so the original error surfaces.
+        // Only a failed `email` is worth a lookup.
         let lookups = 0;
         const http = {
             get: async () => {
@@ -424,7 +438,7 @@ describe('SignerResource.create duplicate-email race recovery', () => {
         await expect(
             new SignerResource(http, 'acc').create({ full_name: 'X', email: 'x@example.com' }),
         ).rejects.toThrow(ApiError);
-        expect(lookups).toBe(1);
+        expect(lookups).toBe(0);
     });
 
     test('rethrows a 500 without attempting recovery', async () => {

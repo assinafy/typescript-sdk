@@ -991,7 +991,7 @@ export class DocumentResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `tags` is not an array, `documentId` is
      * missing, or no account ID is available.
-     * @throws {ApiError} `400` for an invalid name, `404` for an unknown workspace
+     * @throws {ApiError} `400` for an invalid name or more than 1,000 names, `404` for an unknown workspace
      * or document, `409` while another request changes the document's tags.
      *
      * @example
@@ -1041,7 +1041,7 @@ export class DocumentResource extends BaseResource {
      * ```
      * @throws {ValidationError} If `tags` is empty or not an array,
      * `documentId` is missing, or no account ID is available.
-     * @throws {ApiError} `400` for an invalid name, `404` for an unknown workspace
+     * @throws {ApiError} `400` for an invalid name or more than 1,000 names, `404` for an unknown workspace
      * or document, `409` while another request changes the document's tags.
      *
      * @example
@@ -1179,7 +1179,7 @@ export class DocumentResource extends BaseResource {
      * date-time. Unix seconds are also accepted. Null, zero or empty text sets no deadline.
      * @param options.editor_fields - Template editor values as `{ field_id, value }` entries.
      * A value is non-empty text, a number or `true`.
-     * @param options.tags - Tag names attached to the generated document.
+     * @param options.tags - Up to 1,000 tag names attached to the generated document.
      * @param options.team_id - A team template always files documents in its own team.
      * Otherwise choose a team or use null for none.
      * @param options.require_signature_image - Refuse a signature with
@@ -1221,7 +1221,7 @@ export class DocumentResource extends BaseResource {
      * deadline, editor field, tag, credit ceiling, or idempotency key is
      * invalid.
      * @throws {ApiError} `400` if the signers/roles are invalid, the template
-     * is not ready, or placed signer fields conflict with `DigitalCertificate`;
+     * is not ready or its file could not be processed, or placed signer fields conflict with `DigitalCertificate`;
      * `403` with `code` `FreePlanSignerLimit` (a free workspace above three
      * signers), `PlanRestricted` (a verification or notification method the
      * plan lacks), or `InsufficientScope` (an OAuth token without

@@ -452,7 +452,8 @@ export class SignerDocumentsResource extends BaseResource {
      *   stored signature image) or `ScrollToEndRequired`. Every listed document is
      *   checked before any is signed;
      *   `401` for an invalid code; `403` for an approver's code (use `approve()`); `404` naming listed IDs that do not exist;
-     *   `410` once the code is closed.
+     *   `409` when the signer was replaced, handed a listed document off or got a new
+     *   link meanwhile; `410` once the code is closed.
      *
      * @example
      * ```ts
@@ -630,7 +631,8 @@ export class SignerDocumentsResource extends BaseResource {
      * { "status": 200, "message": "", "data": [] }
      * ```
      * @throws {ValidationError} For missing code, IDs, name, contact details or invalid reason.
-     * @throws {ApiError} `400` for invalid or existing contact details, `401`/`403`
+     * @throws {ApiError} `400` for invalid or existing contact details, or while another
+     * save of the same contact runs, `401`/`403`
      * for unavailable access, `409` for a changed scope, `410` for a closed code.
      * @example
      * ```ts
@@ -910,7 +912,8 @@ export class SignerDocumentsResource extends BaseResource {
      * @throws {ValidationError} If `signerAccessCode` or `verificationCode` is
      *   missing.
      * @throws {ApiError} `400` for a wrong OTP or while the signer's step has not
-     *   started; `401` for an invalid access code; `410` once the code is
+     *   started; `401` for an invalid access code; `409` when the signer was replaced
+     *   or their contact changed meanwhile (use the new link); `410` once the code is
      *   closed; `429` once 5 wrong codes arrive within 15 minutes of the first,
      *   until those 15 minutes end (the right code is refused meanwhile too).
      *
@@ -973,7 +976,8 @@ export class SignerDocumentsResource extends BaseResource {
      * or a supplied value is malformed.
      * @throws {ApiError} `400` when a contact the signer's methods need is missing,
      * invalid or not theirs (`code` `InvalidEmail` for a newly supplied
-     * undeliverable e-mail), or their step has not started; `401` for an invalid
+     * undeliverable e-mail), another save of the same contact is still running, or
+     * their step has not started; `401` for an invalid
      * code; `404` for a document the code does not reach; `410` once the code is
      * closed.
      *

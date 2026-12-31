@@ -784,7 +784,8 @@ export class AssignmentResource extends BaseResource {
      * sent from 09:00 to 18:00 São Paulo time on weekdays to signers whose
      * notification method is `Email`. The interval starts at the invitation or
      * latest reminder, and each dispatch costs the same as a manual e-mail
-     * reminder. Signing, closure, expiry, a permanent bounce/spam report, or
+     * reminder. Signing, closure, expiry, a permanent bounce/spam report, a
+     * declined or abandoned identity check, or
      * the signer's `stopReminders()` call ends the automatic reminders.
      * `expires_at` accepts a date (ending at 23:59 UTC), a date-time without
      * an offset (UTC), an offset-aware date-time, or Unix seconds, at least one
@@ -1051,7 +1052,8 @@ export class AssignmentResource extends BaseResource {
      * or Unix seconds. Null, zero or empty text clears the deadline.
      * Date-only values end at 23:59 UTC;
      * date-times without offsets are UTC. `null` is intentionally not stripped
-     * from the body.
+     * from the body. Pending signers invited by e-mail whose turn has come are
+     * told by e-mail, unless the deadline is the one already set.
      *
      * Request body (`application/json`):
      * ```jsonc
@@ -1143,11 +1145,15 @@ export class AssignmentResource extends BaseResource {
      * @throws {ValidationError} If any of the three IDs is missing.
      * @throws {ApiError} `400` when the document is not pending signature or
      * its deadline has passed, the signer is not on the assignment, already
-     * signed or waits for an earlier step, was reminded less than 2 minutes ago
+     * signed, waits for an earlier step or had their identity check declined or
+     * abandoned (they need a new assignment), was reminded less than 2 minutes ago
      * or is being reminded now, was already reminded 10 times in the 24 hours
      * since the first of those reminders (for an envelope document, reminders
      * through the envelope or any of its documents count), or credits are
-     * short; `403`; `404`. The same verification code is resent, so an open
+     * short; `403`; `404`; `429` with `code` `FreePlanEmailLimit` when the free
+     * plan's daily e-mail limit has no room (wait `Retry-After`); `503` when that
+     * limit could not be checked: no e-mail goes out, but the attempt counts as a
+     * reminder, so wait at least 2 minutes. The same verification code is resent, so an open
      * embed frame keeps working; envelope signers can be reminded of every
      * document at once with `envelopes.resendNotification()`.
      *

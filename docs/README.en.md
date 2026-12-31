@@ -673,7 +673,7 @@ type AssignmentShape = {
   expiration?: string;
   message?: string | null;
   signers: IAssignmentSigner[];
-  copy_receivers?: Array<Record<string, unknown>>;
+  copy_receivers?: ISigner[];
   items?: IAssignmentItem[];
   summary?: {
     signer_count: number;
@@ -1553,7 +1553,8 @@ const { url, expires_at } = await client.embed.createSession(documentId, assignm
   (enabled per account) nothing is sent and no code is asked.
 - `createSession()` answers `409` with `ApiError.code` `document_not_ready`
   (retry shortly), `already_signed`, `document_unavailable` or
-  `embed_origins_missing`, and `429` after 30 sessions per signer per hour.
+  `embed_origins_missing`, `403` for a member who is not an owner or organizer, and
+  `429` after 30 sessions per signer per hour.
 - Frame events are UI hints. Confirm the outcome from webhooks or by reading the
   document before unlocking anything.
 
@@ -1651,7 +1652,8 @@ await client.tags.delete(tag.id, { force: true });        // detach everywhere, 
 
 Attach/detach tags on a specific document via `client.documents.listTags / replaceTags / addTags / detachTag` (see [Documents](#documents)).
 
-Attaching takes tag names and creates the missing ones; detaching takes the tag's ID.
+Attaching takes up to 1,000 tag names and creates the missing ones; detaching takes the
+tag's ID.
 See [document tags](COMPATIBILITY.md#document-tags).
 
 ### Workspaces

@@ -259,8 +259,10 @@ export class FieldsResource extends BaseResource {
      * @throws {ValidationError} If `fieldId` or the account ID is missing, or a
      * value has the wrong type.
      * @throws {ApiError} `400` for a standard field (`signature`, `initial`,
-     * `signatureDate`), which cannot be updated, or a `type` that is standard or
-     * not a manageable type; `404` if the field does not exist.
+     * `signatureDate`), which cannot be updated, a `type` that is standard or not a
+     * manageable type, a field in use turned into or out of a `checkbox` or `choice`,
+     * or one with an answer like `2026-12-31` on a document not certified yet turned
+     * into or out of a `date`; `404` if the field does not exist.
      *
      * @example
      * ```ts

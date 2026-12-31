@@ -137,9 +137,11 @@ export class EmbedResource extends BaseResource {
      * ```
      * @throws {ValidationError} If an ID is missing or invalid.
      * @throws {ApiError} `400` (`embed_not_enabled_for_signer`), `403`
-     * (`PlanRestricted`), `404` for an unknown document, assignment or signer,
+     * (`PlanRestricted`, or a member who is not an owner or organizer), `404`
+     * for an unknown document, assignment or signer,
      * `409` (`already_signed`, `document_not_ready` — retry shortly,
-     * `document_unavailable`, `embed_origins_missing`), `429` past 30 per hour.
+     * `document_unavailable`, `embed_origins_missing`), `429`
+     * past 30 per hour or for too many requests (wait `Retry-After`).
      *
      * @example
      * ```ts

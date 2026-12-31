@@ -548,9 +548,12 @@ export class EnvelopeResource extends BaseResource {
      * { "is_sent": true, "envelope_id": "100000000000000000000000000f", "signer_id": "1000000000000000000000000011" }
      * ```
      * @throws {ValidationError} If an ID is missing or invalid.
-     * @throws {ApiError} `400` when the signer has nothing left to sign or credits
-     * are short, `404` when the signer is not on the envelope, `409`
-     * (`EnvelopeClosed`).
+     * @throws {ApiError} `400` when the signer has nothing left to sign, had their
+     * identity check declined or abandoned (they need a new request), was reminded too
+     * recently or too often, or credits are short; `404` when the signer is not on the
+     * envelope; `409` (`EnvelopeClosed`); `429` with `code` `FreePlanEmailLimit` when the
+     * free plan's daily e-mail limit has no room (wait `Retry-After`); `503` when that limit
+     * could not be checked: no e-mail goes out, but the attempt counts as a reminder.
      *
      * @example
      * ```ts

@@ -75,7 +75,8 @@ export class SignerResource extends BaseResource {
      * account ID is available.
      * @throws {ApiError} `400` with `code` `InvalidEmail` when the API finds the
      * e-mail undeliverable, or `400` for another invalid field; a duplicate
-     * e-mail is not an error (the existing signer is returned). `409` with
+     * e-mail alone is not an error (the existing signer is returned), but with another
+     * invalid field the `400` is thrown. `409` with
      * `code` `IdempotencyKeyInUse` while the first request with that key runs.
      * An unknown workspace returns `404`, as does a key whose signer was deleted.
      *
@@ -119,12 +120,13 @@ export class SignerResource extends BaseResource {
                 ),
             );
         } catch (err) {
-            // The API answers a duplicate e-mail with 400 ("Um signatário com este
-            // e-mail já existe."). The only contact with that address is reused.
+            // The API answers a duplicate e-mail with 400 and `email` as the failed
+            // field. Another failed field is the caller's to fix. The only contact with that address is reused.
             // Several (a signer can type another contact's address) name no one, so
             // the 400 stands, as it does when the lookup itself fails (a token
             // without `documents:read`).
-            if (err instanceof ApiError && err.statusCode === 400 && payload.email) {
+            if (err instanceof ApiError && err.statusCode === 400 && payload.email
+                && err.fieldErrors?.every(({ field }) => field === 'email')) {
                 const [duplicate, ...others] = await this.matchesByEmail(payload.email, 2, id).catch(() => []);
                 if (duplicate && others.length === 0) {
                     this.logger.info('Signer already exists, using existing signer');
@@ -254,7 +256,8 @@ export class SignerResource extends BaseResource {
      * field or carries a malformed value, or no account ID is available.
      * @throws {ApiError} `400` for an invalid field (`code` `InvalidEmail` for an
      * undeliverable new e-mail), `cancel_previous_links` with a contact being cleared, or when the change would replace an e-mail or
-     * WhatsApp number the signer verified on an in-flight document; `403` when a
+     * WhatsApp number the signer verified on an in-flight document, or while another
+     * save of the same contact runs; `403` when a
      * role, membership or OAuth scope refuses it; `404` if the signer does not
      * exist.
      *
